@@ -2,7 +2,7 @@
 
 A collection of SourceMod plugins for Left 4 Dead 2 servers that fixes bugs which appear when multiple survivors share the same character or when more than four survivors are active.
 
-Languages: [English](English/) | [Simplified Chinese](简体中文版/)
+Languages: [English](English/) | [简体中文](简体中文版/)
 
 ## Plugins
 
