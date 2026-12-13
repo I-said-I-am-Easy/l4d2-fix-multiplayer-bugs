@@ -1,0 +1,9 @@
+﻿/.vs
+/.build
+sdk/
+!sdk/.sln
+!sdk/.vcxproj
+!sdk/.filters
+!sdk/.user
+/build
+!source/sdk

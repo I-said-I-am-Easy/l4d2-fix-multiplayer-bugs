@@ -1,0 +1,107 @@
+"VoteCFG"
+{
+//	"Console chat"	// vote feature
+//	{
+//		"Say test"	// action option
+//		{
+//			// Because of the KeyValues file format, if a command needs double quotes, use two single quotes '' instead of the double quotes "
+//			// Put the command first; anything after it is optional and can be a note or left empty, but the double quotes must not be removed
+//			"say ''test1''"	"test"	// command
+//			"wait 1000;say ''test2''"	""
+//		}
+//		"Say haha"
+//		{
+//			"say ''haha1''"	   "test"
+//			"wait 1000;say ''haha2''"	""
+//			"wait 2000;say ''haha3''"	""
+//		}
+//	}
+
+     "︗︗︗︗Multiplayer voting example (this is the default menu)︗︗︗︗"
+     {}  
+
+	"★Menu guide★"//2;6
+	{
+	// Entries may also be left empty; add a short note if you like. Keep it short because the game has a byte limit and longer text will not be displayed.
+		"︗︗︗Menu guide︗︗︗"//1;7
+		{}
+		"The multi-function menu contains most of the server's settings."//2;7
+		{}
+		"When an option is selected, selecting it again cancels it."//2;7
+		{}
+		"Options marked (forced initialization) have very high priority,"//3;7
+		{}
+		"and other smaller options are ignored after one is selected,"//4;7
+		{}
+		"when several (forced initialization) options are selected, only one of them is executed."//5;7
+		{}
+		"︘︘︘︘︘︘︘︘︘"  //7;7
+		{}
+		
+	}
+		"Multiplayer mode (wipe restart)"
+	  	{
+	  	// "exec" runs a cfg file relative to the game's cfg folder. For example, "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg" runs the commands in left4dead2/cfg/All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg. The path must not contain Chinese characters or spaces!
+	  	   "Disable multi-survivor handling (enabling the following multi-survivor options may hide L4D1 characters in the Tab menu)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg"  "Enable"
+		   }
+		   "4 survivors"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/4.cfg"  "4 survivors"
+		   }
+		   "5 survivors"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/5.cfg"  "5 survivors"
+		   }
+		   "6 survivors"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/6.cfg"  "6 survivors"
+		   }
+		   "7 survivors"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/7.cfg"  "7 survivors"
+		   }
+		   "8 survivors"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/8.cfg"  "8 survivors"
+		   }
+		   "0 infected players (infected-team players)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_0.cfg"  "0 infected players"
+		   }
+		   "1 infected player (infected-team player)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_1.cfg"  "1 infected player"
+		   }
+		   "2 infected players (infected-team players)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_2.cfg"  "2 infected players"
+		   }
+		   "3 infected players (infected-team players)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_3.cfg"  "3 infected players"
+		   }
+		   "4 infected players (infected-team players)"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_4.cfg"  "4 infected players"
+		   }
+	  	}
+	  	
+    	"︘︘︘︘︘︘︘︘︘︘︘︘︘︘︘︘"
+     {}
+		"Menu selection"
+	  	{
+		   "Switch to the default menu"
+		   {
+		   // Use two single quotes instead of double quotes here
+		   "All_round_vote_cfg_datafile ''data/All_round_data/All_round_vote/All_round_vote_cfg/All_round_vote_cfg_default.txt''" "Switch to the default menu"
+		   }
+		   "Switch to the lizi menu"
+		   {
+		   // Use two single quotes instead of double quotes here
+		   "All_round_vote_cfg_datafile ''data/lizi.txt''" "Switch to the lizi menu"
+		   }
+	  	}
+	  	
+}

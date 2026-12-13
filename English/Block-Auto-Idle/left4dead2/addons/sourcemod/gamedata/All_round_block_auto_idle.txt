@@ -1,0 +1,49 @@
+"Games"
+{
+	"#default"
+	{
+		"Offsets"
+		{
+			"OS"
+			{
+				"linux"		"1"
+				"windows"	"0"
+			}
+		}
+	}
+
+	"left4dead2"
+	{
+		"Functions"
+		{
+			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this)
+			 *
+			 * The only entry point that turns a player into an idle player. Disassembly confirms (2243):
+			 *   Its only E8 caller is CTerrorPlayer::PreThink @0x009c7ed2
+			 *   Internally the function calls SurvivorBot::SetHumanSpectator() to complete the idle transition
+			 *
+			 * Superceding at the entry point blocks every engine-initiated idle,
+			 * while a manual go_away_from_keyboard from the player is preserved through an allow window.
+			 */
+			"DD::CTerrorPlayer::GoAwayFromKeyboard"
+			{
+				"signature"	"CTerrorPlayer::GoAwayFromKeyboard"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
+		}
+
+		"Signatures"
+		{
+			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this) */
+			"CTerrorPlayer::GoAwayFromKeyboard"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer18GoAwayFromKeyboardEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x2A\x8B\x2A\x8B\x90\x2A\x2A\x2A\x2A\x8B"
+				/* ? ? ? ? ? ? 53 56 57 8B ? 8B ? 8B 90 ? ? ? ? 8B */
+			}
+		}
+	}
+}

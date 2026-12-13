@@ -1,0 +1,805 @@
+"Phrases"
+{
+	"KickDeadBots"
+	{
+		"chi"	"尝试踢出死亡的感染机器人..."
+		"zho"	"嘗試踢出死亡的感染機器人..."
+		"en"	"Trying to kick dead infected bots..."
+		"jp"	"死亡した感染Botをキックしています..."
+	}
+	"KickedBots"
+	{
+		"#format"	"{1:d}"
+		"chi"	"已踢出 {1} 个机器人。"
+		"zho"	"已踢出 {1} 個機器人。"
+		"en"	"Kicked {1} bots."
+		"jp"	"{1} 体のBotをキックしました。"
+	}
+	"FFReset"
+	{
+		"chi"	"友伤系数已被重置为默认值"
+		"zho"	"友傷係數已被重置為預設值"
+		"en"	"Friendly-fire multiplier reset to default."
+		"jp"	"フレンドリーファイア倍率をデフォルトに戻しました。"
+	}
+	"FFSet"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"友伤系数已被设置为 {green}{1}"
+		"zho"	"友傷係數已被設定為 {green}{1}"
+		"en"	"Friendly-fire multiplier set to {green}{1}."
+		"jp"	"フレンドリーファイア倍率を {green}{1} に設定しました。"
+	}
+	"AimFail"
+	{
+		"chi"	"获取准心处位置失败！请重新尝试。"
+		"zho"	"取得準心處位置失敗！請重新嘗試。"
+		"en"	"Failed to get the crosshair position. Try again."
+		"jp"	"照準位置の取得に失敗しました。もう一度お試しください。"
+	}
+	"TargetInvalid"
+	{
+		"chi"	"目标玩家已失效"
+		"zho"	"目標玩家已失效"
+		"en"	"Target player is invalid."
+		"jp"	"対象プレイヤーは無効です。"
+	}
+	"OnlySurvivorIdle"
+	{
+		"chi"	"只有生还者才能进行闲置"
+		"zho"	"只有生還者才能進行閒置"
+		"en"	"Only survivors can go idle."
+		"jp"	"サバイバーのみアイドルになれます。"
+	}
+	"AlreadyInTeam"
+	{
+		"chi"	"玩家已在目标队伍中"
+		"zho"	"玩家已在目標隊伍中"
+		"en"	"That player is already on the target team."
+		"jp"	"そのプレイヤーはすでに対象チームにいます。"
+	}
+	"SpeedAll"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"的武器操纵性已被设置为 {green}{1}x"
+		"zho"	"的武器操縱性已被設定為 {green}{1}x"
+		"en"	"weapon handling set to {green}{1}x."
+		"jp"	"武器操作性を {green}{1}x に設定しました。"
+	}
+	"SpeedTarget"
+	{
+		"#format"	"{1:N},{2:.1f}"
+		"chi"	"{olive}{1}{default} 的武器操纵性已被设置为 {green}{2}x"
+		"zho"	"{olive}{1}{default} 的武器操縱性已被設定為 {green}{2}x"
+		"en"	"weapon handling for {olive}{1}{default} set to {green}{2}x."
+		"jp"	"{olive}{1}{default} の武器操作性を {green}{2}x に設定しました。"
+	}
+
+	"MainTitle"
+	{
+		"chi"	"多功能插件:"
+		"zho"	"多功能插件:"
+		"en"	"Utility Menu:"
+		"jp"	"多機能メニュー:"
+	}
+	"Weapons"
+	{
+		"chi"	"武器"
+		"zho"	"武器"
+		"en"	"Weapons"
+		"jp"	"武器"
+	}
+	"Items"
+	{
+		"chi"	"物品"
+		"zho"	"物品"
+		"en"	"Items"
+		"jp"	"アイテム"
+	}
+	"Infect"
+	{
+		"chi"	"感染"
+		"zho"	"感染"
+		"en"	"Infected"
+		"jp"	"感染者"
+	}
+	"Misc"
+	{
+		"chi"	"杂项"
+		"zho"	"雜項"
+		"en"	"Misc"
+		"jp"	"その他"
+	}
+	"TeamControl"
+	{
+		"chi"	"团队控制"
+		"zho"	"團隊控制"
+		"en"	"Team Control"
+		"jp"	"チーム操作"
+	}
+	"WeaponHandling"
+	{
+		"chi"	"武器操纵性"
+		"zho"	"武器操縱性"
+		"en"	"Weapon Handling"
+		"jp"	"武器操作性"
+	}
+	"DebugOn"
+	{
+		"chi"	"开启调试模式"
+		"zho"	"開啟除錯模式"
+		"en"	"Enable debug mode"
+		"jp"	"デバッグモードを有効化"
+	}
+	"DebugOff"
+	{
+		"chi"	"关闭调试模式"
+		"zho"	"關閉除錯模式"
+		"en"	"Disable debug mode"
+		"jp"	"デバッグモードを無効化"
+	}
+	"武器"
+	{
+		"chi"	"武器"
+		"zho"	"武器"
+		"en"	"Weapons"
+		"jp"	"武器"
+	}
+	"枪械"
+	{
+		"chi"	"枪械"
+		"zho"	"槍械"
+		"en"	"Guns"
+		"jp"	"銃器"
+	}
+	"近战"
+	{
+		"chi"	"近战"
+		"zho"	"近戰"
+		"en"	"Melee"
+		"jp"	"近接武器"
+	}
+	"物品"
+	{
+		"chi"	"物品"
+		"zho"	"物品"
+		"en"	"Items"
+		"jp"	"アイテム"
+	}
+	"感染"
+	{
+		"chi"	"感染"
+		"zho"	"感染"
+		"en"	"Infected"
+		"jp"	"感染者"
+	}
+	"杂项"
+	{
+		"chi"	"杂项"
+		"zho"	"雜項"
+		"en"	"Misc"
+		"jp"	"その他"
+	}
+	"目标玩家"
+	{
+		"chi"	"目标玩家"
+		"zho"	"目標玩家"
+		"en"	"Target player"
+		"jp"	"対象プレイヤー"
+	}
+	"目标装备"
+	{
+		"chi"	"目标装备"
+		"zho"	"目標裝備"
+		"en"	"Target equipment"
+		"jp"	"対象装備"
+	}
+	"目标特感类型"
+	{
+		"chi"	"目标特感类型"
+		"zho"	"目標特感類型"
+		"en"	"Target SI class"
+		"jp"	"対象特殊感染者"
+	}
+	"友伤"
+	{
+		"chi"	"友伤"
+		"zho"	"友傷"
+		"en"	"Friendly fire"
+		"jp"	"フレンドリーファイア"
+	}
+	"传送谁"
+	{
+		"chi"	"传送谁"
+		"zho"	"傳送誰"
+		"en"	"Teleport who"
+		"jp"	"誰をテレポート"
+	}
+	"传送到哪里"
+	{
+		"chi"	"传送到哪里"
+		"zho"	"傳送到哪裡"
+		"en"	"Teleport where"
+		"jp"	"テレポート先"
+	}
+	"目标队伍"
+	{
+		"chi"	"目标队伍"
+		"zho"	"目標隊伍"
+		"en"	"Target team"
+		"jp"	"対象チーム"
+	}
+	"倍率"
+	{
+		"chi"	"倍率"
+		"zho"	"倍率"
+		"en"	"Multiplier"
+		"jp"	"倍率"
+	}
+	"手枪"
+	{
+		"chi"	"手枪"
+		"zho"	"手槍"
+		"en"	"Pistol"
+		"jp"	"ピストル"
+	}
+	"马格南"
+	{
+		"chi"	"马格南"
+		"zho"	"馬格南"
+		"en"	"Magnum"
+		"jp"	"マグナム"
+	}
+	"UZI微冲"
+	{
+		"chi"	"UZI微冲"
+		"zho"	"UZI衝鋒槍"
+		"en"	"UZI SMG"
+		"jp"	"UZI SMG"
+	}
+	"MAC微冲"
+	{
+		"chi"	"MAC微冲"
+		"zho"	"MAC衝鋒槍"
+		"en"	"MAC SMG"
+		"jp"	"MAC SMG"
+	}
+	"木喷"
+	{
+		"chi"	"木喷"
+		"zho"	"木製霰彈槍"
+		"en"	"Pump shotgun"
+		"jp"	"ポンプショットガン"
+	}
+	"铁喷"
+	{
+		"chi"	"铁喷"
+		"zho"	"鉻製霰彈槍"
+		"en"	"Chrome shotgun"
+		"jp"	"クロームショットガン"
+	}
+	"M16步枪"
+	{
+		"chi"	"M16步枪"
+		"zho"	"M16步槍"
+		"en"	"M16 rifle"
+		"jp"	"M16ライフル"
+	}
+	"三连步枪"
+	{
+		"chi"	"三连步枪"
+		"zho"	"三連發步槍"
+		"en"	"Desert rifle"
+		"jp"	"デザートライフル"
+	}
+	"一代连喷"
+	{
+		"chi"	"一代连喷"
+		"zho"	"一代連發霰彈槍"
+		"en"	"Auto shotgun (L4D1)"
+		"jp"	"オートショットガン (L4D1)"
+	}
+	"二代连喷"
+	{
+		"chi"	"二代连喷"
+		"zho"	"二代戰鬥霰彈槍"
+		"en"	"Combat shotgun (L4D2)"
+		"jp"	"コンバットショットガン (L4D2)"
+	}
+	"木狙"
+	{
+		"chi"	"木狙"
+		"zho"	"木製狙擊槍"
+		"en"	"Hunting rifle"
+		"jp"	"ハンティングライフル"
+	}
+	"军狙"
+	{
+		"chi"	"军狙"
+		"zho"	"軍用狙擊槍"
+		"en"	"Military sniper"
+		"jp"	"ミリタリースナイパー"
+	}
+	"鸟狙"
+	{
+		"chi"	"鸟狙"
+		"zho"	"鳥狙"
+		"en"	"Scout"
+		"jp"	"スカウト"
+	}
+	"榴弹发射器"
+	{
+		"chi"	"榴弹发射器"
+		"zho"	"榴彈發射器"
+		"en"	"Grenade launcher"
+		"jp"	"グレネードランチャー"
+	}
+	"生命值"
+	{
+		"chi"	"生命值"
+		"zho"	"生命值"
+		"en"	"Health"
+		"jp"	"体力"
+	}
+	"燃烧瓶"
+	{
+		"chi"	"燃烧瓶"
+		"zho"	"燃燒瓶"
+		"en"	"Molotov"
+		"jp"	"火炎瓶"
+	}
+	"管状炸弹"
+	{
+		"chi"	"管状炸弹"
+		"zho"	"管狀炸彈"
+		"en"	"Pipe bomb"
+		"jp"	"パイプボム"
+	}
+	"胆汁瓶"
+	{
+		"chi"	"胆汁瓶"
+		"zho"	"膽汁瓶"
+		"en"	"Bile jar"
+		"jp"	"胆汁ジャー"
+	}
+	"医疗包"
+	{
+		"chi"	"医疗包"
+		"zho"	"醫療包"
+		"en"	"First aid kit"
+		"jp"	"救急キット"
+	}
+	"电击器"
+	{
+		"chi"	"电击器"
+		"zho"	"電擊器"
+		"en"	"Defibrillator"
+		"jp"	"除細動器"
+	}
+	"燃烧弹药包"
+	{
+		"chi"	"燃烧弹药包"
+		"zho"	"燃燒彈藥包"
+		"en"	"Incendiary ammo pack"
+		"jp"	"焼夷弾薬パック"
+	}
+	"高爆弹药包"
+	{
+		"chi"	"高爆弹药包"
+		"zho"	"高爆彈藥包"
+		"en"	"Explosive ammo pack"
+		"jp"	"爆発弾薬パック"
+	}
+	"肾上腺素"
+	{
+		"chi"	"肾上腺素"
+		"zho"	"腎上腺素"
+		"en"	"Adrenaline"
+		"jp"	"アドレナリン"
+	}
+	"止痛药"
+	{
+		"chi"	"止痛药"
+		"zho"	"止痛藥"
+		"en"	"Pain pills"
+		"jp"	"鎮痛剤"
+	}
+	"汽油桶"
+	{
+		"chi"	"汽油桶"
+		"zho"	"汽油桶"
+		"en"	"Gas can"
+		"jp"	"ガソリン缶"
+	}
+	"煤气罐"
+	{
+		"chi"	"煤气罐"
+		"zho"	"瓦斯罐"
+		"en"	"Propane tank"
+		"jp"	"プロパンタンク"
+	}
+	"氧气瓶"
+	{
+		"chi"	"氧气瓶"
+		"zho"	"氧氣瓶"
+		"en"	"Oxygen tank"
+		"jp"	"酸素ボンベ"
+	}
+	"烟花箱"
+	{
+		"chi"	"烟花箱"
+		"zho"	"煙花箱"
+		"en"	"Fireworks crate"
+		"jp"	"花火箱"
+	}
+	"可乐瓶"
+	{
+		"chi"	"可乐瓶"
+		"zho"	"可樂瓶"
+		"en"	"Cola bottles"
+		"jp"	"コーラ瓶"
+	}
+	"圣诞老人"
+	{
+		"chi"	"圣诞老人"
+		"zho"	"聖誕老人"
+		"en"	"Gnome"
+		"jp"	"ノーム"
+	}
+	"普通弹药"
+	{
+		"chi"	"普通弹药"
+		"zho"	"普通彈藥"
+		"en"	"Ammo"
+		"jp"	"通常弾薬"
+	}
+	"燃烧弹药"
+	{
+		"chi"	"燃烧弹药"
+		"zho"	"燃燒彈藥"
+		"en"	"Incendiary ammo"
+		"jp"	"焼夷弾薬"
+	}
+	"高爆弹药"
+	{
+		"chi"	"高爆弹药"
+		"zho"	"高爆彈藥"
+		"en"	"Explosive ammo"
+		"jp"	"爆発弾薬"
+	}
+	"激光瞄准器"
+	{
+		"chi"	"激光瞄准器"
+		"zho"	"雷射瞄準器"
+		"en"	"Laser sight"
+		"jp"	"レーザーサイト"
+	}
+	"婚纱Witch"
+	{
+		"chi"	"婚纱Witch"
+		"zho"	"婚紗Witch"
+		"en"	"Bride Witch"
+		"jp"	"花嫁ウィッチ"
+	}
+	"普通僵尸"
+	{
+		"chi"	"普通僵尸"
+		"zho"	"普通殭屍"
+		"en"	"Common infected"
+		"jp"	"一般感染者"
+	}
+	"倒地"
+	{
+		"chi"	"倒地"
+		"zho"	"倒地"
+		"en"	"Incapacitate"
+		"jp"	"ダウン"
+	}
+	"剥夺"
+	{
+		"chi"	"剥夺"
+		"zho"	"剝奪"
+		"en"	"Strip items"
+		"jp"	"装備剥奪"
+	}
+	"复活"
+	{
+		"chi"	"复活"
+		"zho"	"復活"
+		"en"	"Revive"
+		"jp"	"蘇生"
+	}
+	"传送"
+	{
+		"chi"	"传送"
+		"zho"	"傳送"
+		"en"	"Teleport"
+		"jp"	"テレポート"
+	}
+	"伤害免疫"
+	{
+		"chi"	"伤害免疫"
+		"zho"	"傷害免疫"
+		"en"	"Damage immunity"
+		"jp"	"ダメージ無効"
+	}
+	"召唤尸潮"
+	{
+		"chi"	"召唤尸潮"
+		"zho"	"召喚屍潮"
+		"en"	"Panic event"
+		"jp"	"パニックイベント"
+	}
+	"剔除所有Bot"
+	{
+		"chi"	"剔除所有Bot"
+		"zho"	"剔除所有Bot"
+		"en"	"Kick all bots"
+		"jp"	"全Botキック"
+	}
+	"处死所有特感"
+	{
+		"chi"	"处死所有特感"
+		"zho"	"處死所有特感"
+		"en"	"Kill all SI"
+		"jp"	"全特殊感染者を倒す"
+	}
+	"特感控制免疫"
+	{
+		"chi"	"特感控制免疫"
+		"zho"	"特感控制免疫"
+		"en"	"SI control immunity"
+		"jp"	"特殊感染者操作無効"
+	}
+	"处死所有生还"
+	{
+		"chi"	"处死所有生还"
+		"zho"	"處死所有生還者"
+		"en"	"Kill all survivors"
+		"jp"	"全サバイバーを倒す"
+	}
+	"传送所有生还到起点"
+	{
+		"chi"	"传送所有生还到起点"
+		"zho"	"傳送所有生還者到起點"
+		"en"	"Teleport survivors to start"
+		"jp"	"全サバイバーを開始地点へ"
+	}
+	"传送所有生还到终点"
+	{
+		"chi"	"传送所有生还到终点"
+		"zho"	"傳送所有生還者到終點"
+		"en"	"Teleport survivors to end"
+		"jp"	"全サバイバーを終点へ"
+	}
+	"所有"
+	{
+		"chi"	"所有"
+		"zho"	"所有"
+		"en"	"All"
+		"jp"	"すべて"
+	}
+	"所有生还者"
+	{
+		"chi"	"所有生还者"
+		"zho"	"所有生還者"
+		"en"	"All survivors"
+		"jp"	"全サバイバー"
+	}
+	"所有感染者"
+	{
+		"chi"	"所有感染者"
+		"zho"	"所有感染者"
+		"en"	"All infected"
+		"jp"	"全感染者"
+	}
+	"所有装备"
+	{
+		"chi"	"所有装备"
+		"zho"	"所有裝備"
+		"en"	"All equipment"
+		"jp"	"全装備"
+	}
+	"恢复默认"
+	{
+		"chi"	"恢复默认"
+		"zho"	"恢復預設"
+		"en"	"Restore default"
+		"jp"	"デフォルトに戻す"
+	}
+	"鼠标指针处"
+	{
+		"chi"	"鼠标指针处"
+		"zho"	"滑鼠指標處"
+		"en"	"At crosshair"
+		"jp"	"照準位置"
+	}
+	"0.0(简单)"
+	{
+		"chi"	"0.0(简单)"
+		"zho"	"0.0（簡單）"
+		"en"	"0.0 (Easy)"
+		"jp"	"0.0（簡単）"
+	}
+	"0.1(普通)"
+	{
+		"chi"	"0.1(普通)"
+		"zho"	"0.1（普通）"
+		"en"	"0.1 (Normal)"
+		"jp"	"0.1（普通）"
+	}
+	"0.3(困难)"
+	{
+		"chi"	"0.3(困难)"
+		"zho"	"0.3（困難）"
+		"en"	"0.3 (Hard)"
+		"jp"	"0.3（難しい）"
+	}
+	"0.5(专家)"
+	{
+		"chi"	"0.5(专家)"
+		"zho"	"0.5（專家）"
+		"en"	"0.5 (Expert)"
+		"jp"	"0.5（エキスパート）"
+	}
+	"1.0(恢复默认)"
+	{
+		"chi"	"1.0(恢复默认)"
+		"zho"	"1.0（恢復預設）"
+		"en"	"1.0 (Restore default)"
+		"jp"	"1.0（デフォルトに戻す）"
+	}
+
+	"DamageImmuneOn"
+	{
+		"#format"	"{1:N}"
+		"chi"	"已启用 {olive}{1}{default} 的伤害免疫"
+		"zho"	"已啟用 {olive}{1}{default} 的傷害免疫"
+		"en"	"Damage immunity {green}enabled{default} for {olive}{1}{default}."
+		"jp"	"{olive}{1}{default} のダメージ無効を{green}有効{default}にしました。"
+	}
+	"DamageImmuneOff"
+	{
+		"#format"	"{1:N}"
+		"chi"	"已禁用 {olive}{1}{default} 的伤害免疫"
+		"zho"	"已停用 {olive}{1}{default} 的傷害免疫"
+		"en"	"Damage immunity {green}disabled{default} for {olive}{1}{default}."
+		"jp"	"{olive}{1}{default} のダメージ無効を{green}無効{default}にしました。"
+	}
+	"SIControlOn"
+	{
+		"#format"	"{1:N}"
+		"chi"	"已启用 {olive}{1}{default} 的特感控制免疫"
+		"zho"	"已啟用 {olive}{1}{default} 的特感控制免疫"
+		"en"	"SI control immunity {green}enabled{default} for {olive}{1}{default}."
+		"jp"	"{olive}{1}{default} の特殊感染者操作無効を{green}有効{default}にしました。"
+	}
+	"SIControlOff"
+	{
+		"#format"	"{1:N}"
+		"chi"	"已禁用 {olive}{1}{default} 的特感控制免疫"
+		"zho"	"已停用 {olive}{1}{default} 的特感控制免疫"
+		"en"	"SI control immunity {green}disabled{default} for {olive}{1}{default}."
+		"jp"	"{olive}{1}{default} の特殊感染者操作無効を{green}無効{default}にしました。"
+	}
+
+	"DebugModeOn"
+	{
+		"chi"	"调试模式已开启。"
+		"zho"	"除錯模式已開啟。"
+		"en"	"Debug mode enabled."
+		"jp"	"デバッグモードを有効にしました。"
+	}
+	"DebugModeOff"
+	{
+		"chi"	"调试模式已关闭。"
+		"zho"	"除錯模式已關閉。"
+		"en"	"Debug mode disabled."
+		"jp"	"デバッグモードを無効にしました。"
+	}
+	"斧头"
+	{
+		"chi"	"斧头"
+		"zho"	"斧頭"
+		"en"	"Axe"
+		"jp"	"斧"
+	}
+	"平底锅"
+	{
+		"chi"	"平底锅"
+		"zho"	"平底鍋"
+		"en"	"Frying pan"
+		"jp"	"フライパン"
+	}
+	"砍刀"
+	{
+		"chi"	"砍刀"
+		"zho"	"砍刀"
+		"en"	"Machete"
+		"jp"	"マチェーテ"
+	}
+	"棒球棒"
+	{
+		"chi"	"棒球棒"
+		"zho"	"棒球棒"
+		"en"	"Baseball bat"
+		"jp"	"バット"
+	}
+	"撬棍"
+	{
+		"chi"	"撬棍"
+		"zho"	"撬棍"
+		"en"	"Crowbar"
+		"jp"	"バール"
+	}
+	"球拍"
+	{
+		"chi"	"球拍"
+		"zho"	"球拍"
+		"en"	"Cricket bat"
+		"jp"	"クリケットバット"
+	}
+	"警棍"
+	{
+		"chi"	"警棍"
+		"zho"	"警棍"
+		"en"	"Tonfa"
+		"jp"	"トンファー"
+	}
+	"武士刀"
+	{
+		"chi"	"武士刀"
+		"zho"	"武士刀"
+		"en"	"Katana"
+		"jp"	"刀"
+	}
+	"电吉他"
+	{
+		"chi"	"电吉他"
+		"zho"	"電吉他"
+		"en"	"Electric guitar"
+		"jp"	"エレキギター"
+	}
+	"小刀"
+	{
+		"chi"	"小刀"
+		"zho"	"小刀"
+		"en"	"Knife"
+		"jp"	"ナイフ"
+	}
+	"高尔夫球棍"
+	{
+		"chi"	"高尔夫球棍"
+		"zho"	"高爾夫球棍"
+		"en"	"Golf club"
+		"jp"	"ゴルフクラブ"
+	}
+	"铁铲"
+	{
+		"chi"	"铁铲"
+		"zho"	"鐵鏟"
+		"en"	"Shovel"
+		"jp"	"シャベル"
+	}
+	"草叉"
+	{
+		"chi"	"草叉"
+		"zho"	"草叉"
+		"en"	"Pitchfork"
+		"jp"	"ピッチフォーク"
+	}
+	"盾牌"
+	{
+		"chi"	"盾牌"
+		"zho"	"盾牌"
+		"en"	"Shield"
+		"jp"	"盾"
+	}
+	"电锯"
+	{
+		"chi"	"电锯"
+		"zho"	"電鋸"
+		"en"	"Chainsaw"
+		"jp"	"チェーンソー"
+	}
+}

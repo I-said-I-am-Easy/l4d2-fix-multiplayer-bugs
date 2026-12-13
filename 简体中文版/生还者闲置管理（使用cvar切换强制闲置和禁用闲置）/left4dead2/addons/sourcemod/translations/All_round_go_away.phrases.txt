@@ -1,0 +1,42 @@
+"Phrases"
+{
+	"FreeLook"
+	{
+		"chi"		"当前为自由视角。"
+		"zho"		"目前為自由視角。"
+		"en"		"Free look camera."
+		"jp"		"フリールック視点です。"
+	}
+
+	"FirstPerson"
+	{
+		"chi"		"当前为第一人称视角。"
+		"zho"		"目前為第一人稱視角。"
+		"en"		"First-person view."
+		"jp"		"一人称視点です。"
+	}
+
+	"ThirdPerson"
+	{
+		"chi"		"当前为第三人称视角。"
+		"zho"		"目前為第三人稱視角。"
+		"en"		"Third-person view."
+		"jp"		"三人称視点です。"
+	}
+
+	"HintFreeLook"
+	{
+		"chi"		"闲置状态快速双击右键可以进入自由视角"
+		"zho"		"閒置狀態快速雙擊右鍵可以進入自由視角"
+		"en"		"Double-tap right-click while idle to enter free look."
+		"jp"		"アイドル中に右クリックを素早く2回でフリールックに入れます。"
+	}
+
+	"Join3Disabled"
+	{
+		"chi"	"战役模式已禁用加入感染者阵营（jointeam 3）。"
+		"zho"	"戰役模式已停用加入感染者陣營（jointeam 3）。"
+		"en"	"Joining the infected team (jointeam 3) is disabled in Campaign mode."
+		"jp"	"キャンペーンモードでは感染者陣営への参加（jointeam 3）は無効です。"
+	}
+}

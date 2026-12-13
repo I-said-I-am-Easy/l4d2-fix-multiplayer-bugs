@@ -1,0 +1,40 @@
+"Phrases"
+{
+	"NoSave"
+	{
+		"chi"	"你当前没有可放弃的过关存档"
+		"zho"	"你目前沒有可放棄的過關存檔"
+		"en"	"You have no checkpoint save to discard."
+		"jp"	"破棄できるチェックポイントセーブがありません。"
+	}
+	"SaveDiscardFail"
+	{
+		"chi"	"存档放弃失败，请稍后再试。"
+		"zho"	"存檔放棄失敗，請稍後再試。"
+		"en"	"Failed to discard the save. Try again later."
+		"jp"	"セーブの破棄に失敗しました。後でもう一度お試しください。"
+	}
+	"SaveDiscarded"
+	{
+		"chi"	"您已成功放弃过关存档，后续团灭重启它将作为公共存档分配。"
+		"zho"	"您已成功放棄過關存檔，後續團滅重啟它將作為公共存檔分配。"
+		"en"	"Checkpoint save discarded. It will be treated as a public save on the next wipe restart."
+		"jp"	"チェックポイントセーブを破棄しました。次回の全滅リスタートでは公共セーブとして扱われます。"
+	}
+
+	"SaveLocked"
+	{
+		"chi"	"游戏正在保存过关数据，暂时不能放弃存档，请等待下一张地图开始。"
+		"zho"	"遊戲正在儲存過關資料，暫時不能放棄存檔，請等待下一張地圖開始。"
+		"en"	"The game is currently saving checkpoint data. You cannot discard your save until the next map starts."
+		"jp"	"ゲームがチェックポイントデータを保存中です。次のマップが始まるまでセーブを破棄できません。"
+	}
+	"PrefixHint"
+	{
+		"chi"	"[提示]"
+		"zho"	"[提示]"
+		"en"	"[Hint]"
+		"jp"	"[ヒント]"
+	}
+}
+

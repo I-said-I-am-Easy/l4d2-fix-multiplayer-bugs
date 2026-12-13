@@ -1,0 +1,107 @@
+"VoteCFG"
+{
+//	"控制台说话"	// 投票功能
+//	{
+//		"说测试"	// 执行选项
+//		{
+//			// 由于键值文件格式限制，执行内容若需要包含双引号的话，请用两个单引号''来代替双引号"
+//			// 执行内容写前面，后面可以随便写，写写备注什么的也行，不写也行，但双引号不能删除
+//			"say ''测试1''"	"测试"	// 执行内容
+//			"wait 1000;say ''测试2''"	""
+//		}
+//		"说哈哈"
+//		{
+//			"say ''哈哈1''"	   "测试"
+//			"wait 1000;say ''哈哈2''"	""
+//			"wait 2000;say ''哈哈3''"	""
+//		}
+//	} 
+     
+     "︗︗︗︗多人投票示例（这里是默认菜单）︗︗︗︗︗"
+     {}  
+
+	"★菜单指南★"//2;6
+	{
+	//配置项也可以留空，写一些你想写的，不过字别太多，求生内部的显示有字节限制，超出的就显示不出来了。
+		"︗︗︗菜单指南︗︗︗"//1;7
+		{}
+		"多功能菜单包含了服务器的绝大多数功能设置。"//2;7
+		{}
+		"选定了某个选项时，再次选择就可以取消选定的选项。"//2;7
+		{}
+		"带有（强制初始化）标签的选项拥有很强的优先级，"//3;7
+		{}
+		"选择后其他的小型选项将会无效，"//4;7
+		{}
+		"同时选择多个（强制初始化）时，只会执行其中一个。"//5;7
+		{}
+		"︘︘︘︘︘︘︘︘︘"  //7;7
+		{}
+		
+	}
+		"多人模式（团灭重启）"
+	  	{
+	  	//exec是执行cfg文件的指令，路径起点是游戏主目录的cfg文件夹，例如exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg就是执行left4dead2/cfg/All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg里写好的命令，需要保证路径上不能有 中文 和 空格！
+	  	   "关闭多生还者处理（如果开启以下多生还者处理将导致一代角色在Tab中不显示）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Close.cfg"  "开启"
+		   }
+		   "4名生还者"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/4.cfg"  "4名生还者"
+		   }
+		   "5名生还者"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/5.cfg"  "5名生还者"
+		   }
+		   "6名生还者"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/6.cfg"  "6名生还者"
+		   }
+		   "7名生还者"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/7.cfg"  "7名生还者"
+		   }
+		   "8名生还者"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/8.cfg"  "8名生还者"
+		   }
+		   "0名内鬼（感染者玩家）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_0.cfg"  "1名内鬼（感染者玩家）"
+		   }
+		   "1名内鬼（感染者玩家）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_1.cfg"  "1名内鬼（感染者玩家）"
+		   }
+		   "2名内鬼（感染者玩家）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_2.cfg"  "2名内鬼（感染者玩家）"
+		   }
+		   "3名内鬼（感染者玩家）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_3.cfg"  "3名内鬼（感染者玩家）"
+		   }
+		   "4名内鬼（感染者玩家）"
+		   {
+		   "exec All_round_cfg/All_round_vote_cfg/Assist/Multiple_people/Infection_4.cfg"  "4名内鬼（感染者玩家）"
+		   }
+	  	}
+	  	
+    	"︘︘︘︘︘︘︘︘︘︘︘︘︘︘︘︘"
+     {}
+		"菜单选择"
+	  	{
+		   "切换到默认菜单"
+		   {
+		   //这里用两个单引号代替双引号
+		   "All_round_vote_cfg_datafile ''data/All_round_data/All_round_vote/All_round_vote_cfg/All_round_vote_cfg_default.txt''" "切换到默认菜单"
+		   }
+		   "切换到lizi菜单"
+		   {
+		   //这里用两个单引号代替双引号
+		   "All_round_vote_cfg_datafile ''data/lizi.txt''" "切换到lizi菜单"
+		   }
+	  	}
+	  	
+}

@@ -1,0 +1,49 @@
+"Games"
+{
+	"#default"
+	{
+		"Offsets"
+		{
+			"OS"
+			{
+				"linux"		"1"
+				"windows"	"0"
+			}
+		}
+	}
+
+	"left4dead2"
+	{
+		"Functions"
+		{
+			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this)
+			 *
+			 * 让玩家变成闲置者的唯一入口。反汇编确认（2243）：
+			 *   它唯一的 E8 调用者是 CTerrorPlayer::PreThink @0x009c7ed2
+			 *   函数内部调用 SurvivorBot::SetHumanSpectator() 完成闲置
+			 *
+			 * 在入口处 Supercede 即可阻止一切引擎发起的闲置，
+			 * 而玩家手动 go_away_from_keyboard 通过放行窗口保留。
+			 */
+			"DD::CTerrorPlayer::GoAwayFromKeyboard"
+			{
+				"signature"	"CTerrorPlayer::GoAwayFromKeyboard"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
+		}
+
+		"Signatures"
+		{
+			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this) */
+			"CTerrorPlayer::GoAwayFromKeyboard"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer18GoAwayFromKeyboardEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x2A\x8B\x2A\x8B\x90\x2A\x2A\x2A\x2A\x8B"
+				/* ? ? ? ? ? ? 53 56 57 8B ? 8B ? 8B 90 ? ? ? ? 8B */
+			}
+		}
+	}
+}

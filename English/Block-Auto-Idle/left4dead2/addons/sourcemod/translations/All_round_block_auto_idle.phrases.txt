@@ -1,0 +1,10 @@
+"Phrases"
+{
+	"DiagWritten"
+	{
+		"chi"	"诊断结果已写入服务器控制台与 logs/。"
+		"zho"	"診斷結果已寫入伺服器主控台與 logs/。"
+		"en"	"Diagnostics written to the server console and logs/."
+		"jp"	"診断結果をサーバーコンソールと logs/ に出力しました。"
+	}
+}

@@ -1,0 +1,372 @@
+"Phrases"
+{
+	"SurvivorFull"
+	{
+		"chi"	"生还者队伍的玩家已达上限！"
+		"zho"	"生還者隊伍的玩家已達上限！"
+		"en"	"The survivor team is full!"
+		"jp"	"サバイバーチームは満員です！"
+	}
+	"NoRoleBot"
+	{
+		"chi"	"场上没有对应角色的生还者bot了"
+		"zho"	"場上沒有對應角色的生還者bot了"
+		"en"	"There is no survivor bot with that character on the field."
+		"jp"	"そのキャラクターのサバイバーBotは場にいません。"
+	}
+	"Join2Hint"
+	{
+		"chi"	"你可以在聊天框输入!join2接管存活的机器人"
+		"zho"	"你可以在聊天框輸入!join2接管存活的機器人"
+		"en"	"Type !join2 in chat to take over a living bot."
+		"jp"	"チャットで !join2 と入力すると、生存中のBotを引き継げます。"
+	}
+	"SearchingBot"
+	{
+		"chi"	"正在为您寻找空闲的bot接管，请稍等..."
+		"zho"	"正在為您尋找空閒的bot接管，請稍等..."
+		"en"	"Searching for a free bot to take over, please wait..."
+		"jp"	"引き継ぎ可能なBotを探しています。少々お待ちください..."
+	}
+	"NoFreeBotSpectator"
+	{
+		"chi"	"没有找到可接管的生还者机器人！已将你加入旁观者阵营。"
+		"zho"	"沒有找到可接管的生還者機器人！已將你加入旁觀者陣營。"
+		"en"	"No survivor bot is available to take over. You have been moved to spectators."
+		"jp"	"引き継げるサバイバーBotがいません。観戦者に移動しました。"
+	}
+	"AssignWait"
+	{
+		"chi"	"服务器正在智能分配阵营中，请稍后再试"
+		"zho"	"伺服器正在智慧分配陣營中，請稍後再試"
+		"en"	"The server is assigning teams. Please try again later."
+		"jp"	"サーバーがチームを割り当て中です。後でもう一度お試しください。"
+	}
+	"AlreadySpectator"
+	{
+		"chi"	"你已经是旁观者了哦"
+		"zho"	"你已經是旁觀者了哦"
+		"en"	"You are already a spectator."
+		"jp"	"すでに観戦者です。"
+	}
+	"SwitchSpectator"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"将在 {1} 秒后切换到旁观者..."
+		"zho"	"將在 {1} 秒後切換到旁觀者..."
+		"en"	"Switching to spectators in {1} seconds..."
+		"jp"	"{1} 秒後に観戦者へ移動します..."
+	}
+	"BothFull"
+	{
+		"chi"	"生还者阵营和感染者阵营玩家均已达到上限！"
+		"zho"	"生還者陣營和感染者陣營玩家均已達到上限！"
+		"en"	"Both the survivor and infected teams are full!"
+		"jp"	"サバイバーと感染者、両チームとも満員です！"
+	}
+	"JoinInfected"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"将在 {1} 秒后加入感染者..."
+		"zho"	"將在 {1} 秒後加入感染者..."
+		"en"	"Joining the infected in {1} seconds..."
+		"jp"	"{1} 秒後に感染者へ参加します..."
+	}
+	"JoinSurvivor"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"将在 {1} 秒后加入生还者..."
+		"zho"	"將在 {1} 秒後加入生還者..."
+		"en"	"Joining the survivors in {1} seconds..."
+		"jp"	"{1} 秒後にサバイバーへ参加します..."
+	}
+	"NoFreeBot"
+	{
+		"chi"	"场上没有可接管的生还者机器人了"
+		"zho"	"場上沒有可接管的生還者機器人了"
+		"en"	"There are no survivor bots left to take over."
+		"jp"	"引き継げるサバイバーBotがもういません。"
+	}
+	"OnlySpectator"
+	{
+		"chi"	"只有旁观者才能使用该指令哦"
+		"zho"	"只有旁觀者才能使用該指令哦"
+		"en"	"Only spectators can use this command."
+		"jp"	"このコマンドは観戦者のみ使用できます。"
+	}
+	"InfectedFull"
+	{
+		"chi"	"感染者队伍的玩家已达上限！"
+		"zho"	"感染者隊伍的玩家已達上限！"
+		"en"	"The infected team is full!"
+		"jp"	"感染者チームは満員です！"
+	}
+	"AllFull"
+	{
+		"chi"	"所有阵营人数已满！你当前处于旁观者。"
+		"zho"	"所有陣營人數已滿！你當前處於旁觀者。"
+		"en"	"All teams are full. You are now a spectator."
+		"jp"	"すべてのチームが満員です。現在は観戦者です。"
+	}
+	"AutoSurvivor"
+	{
+		"chi"	"你已被自动分配至生还者队伍，按下左键即可扮演生还者"
+		"zho"	"你已被自動分配至生還者隊伍，按下左鍵即可扮演生還者"
+		"en"	"You have been auto-assigned to survivors. Press left-click to play."
+		"jp"	"自動的にサバイバーへ割り当てられました。左クリックでプレイできます。"
+	}
+	"AutoInfected"
+	{
+		"chi"	"你已被自动分配至感染者队伍"
+		"zho"	"你已被自動分配至感染者隊伍"
+		"en"	"You have been auto-assigned to the infected team."
+		"jp"	"自動的に感染者チームへ割り当てられました。"
+	}
+	"Connecting"
+	{
+		"chi"	"还有玩家正在连接服务器，请稍等~"
+		"zho"	"還有玩家正在連接伺服器，請稍等~"
+		"en"	"Other players are still connecting. Please wait..."
+		"jp"	"他のプレイヤーが接続中です。少々お待ちください..."
+	}
+	"SurvivorLeft"
+	{
+		"chi"	"生还者已离开安全区域！"
+		"zho"	"生還者已離開安全區域！"
+		"en"	"The survivors have left the safe area!"
+		"jp"	"サバイバーが安全地帯を離れました！"
+	}
+	"CommandCooldown"
+	{
+		"#format"	"{1:.1f}"
+		"chi"	"命令冷却中，请等待 {1} 秒"
+		"zho"	"命令冷卻中，請等待 {1} 秒"
+		"en"	"Command on cooldown. Please wait {1} seconds."
+		"jp"	"コマンドはクールダウン中です。あと {1} 秒お待ちください。"
+	}
+	"SpectatorJoin2"
+	{
+		"chi"	"你当前处于旁观者队伍，在聊天框输入!join2加入生还者"
+		"zho"	"你當前處於旁觀者隊伍，在聊天框輸入!join2加入生還者"
+		"en"	"You are a spectator. Type !join2 in chat to join the survivors."
+		"jp"	"現在観戦者です。チャットで !join2 と入力するとサバイバーに参加できます。"
+	}
+	"SpectatorJoin23"
+	{
+		"chi"	"你当前处于旁观者队伍，在聊天框输入!join2加入生还者；输入!join3加入感染者"
+		"zho"	"你當前處於旁觀者隊伍，在聊天框輸入!join2加入生還者；輸入!join3加入感染者"
+		"en"	"You are a spectator. Type !join2 for survivors or !join3 for infected."
+		"jp"	"現在観戦者です。!join2 でサバイバー、!join3 で感染者に参加できます。"
+	}
+	"Interrupted"
+	{
+		"chi"	"已成功中断挂机计时"
+		"zho"	"已成功中斷掛機計時"
+		"en"	"AFK timer interrupted."
+		"jp"	"AFKタイマーを中断しました。"
+	}
+	"AfkKickWarning"
+	{
+		"#format"	"{1:s}"
+		"chi"	"如果你继续保持挂机，你将会在 {1} 后被踢出游戏！执行任意操作即可中断踢出。"
+		"zho"	"如果你繼續保持掛機，你將會在 {1} 後被踢出遊戲！執行任意操作即可中斷踢出。"
+		"en"	"If you remain AFK, you will be kicked in {1}. Any action cancels it."
+		"jp"	"AFKのままの場合、{1} 後にキックされます。操作するとキャンセルできます。"
+	}
+	"AfkTimeDay"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 天"
+		"zho"	"{1} 天"
+		"en"	"{1} day(s)"
+		"jp"	"{1}日"
+	}
+	"AfkTimeHourLong"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 小时"
+		"zho"	"{1} 小時"
+		"en"	"{1} hour(s)"
+		"jp"	"{1}時間"
+	}
+	"AfkTimeHourShort"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 时"
+		"zho"	"{1} 時"
+		"en"	"{1} hr"
+		"jp"	"{1}時間"
+	}
+	"AfkTimeMinuteLong"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 分钟"
+		"zho"	"{1} 分鐘"
+		"en"	"{1} minute(s)"
+		"jp"	"{1}分"
+	}
+	"AfkTimeMinuteShort"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 分"
+		"zho"	"{1} 分"
+		"en"	"{1} min"
+		"jp"	"{1}分"
+	}
+	"AfkTimeSecond"
+	{
+		"#format"	"{1:d}"
+		"chi"	"{1} 秒"
+		"zho"	"{1} 秒"
+		"en"	"{1} sec"
+		"jp"	"{1}秒"
+	}
+	"AutoIdleRestore"
+	{
+		"chi"	"检测到您在换图前是闲置状态，已自动为您闲置"
+		"zho"	"檢測到您在換圖前是閒置狀態，已自動為您閒置"
+		"en"	"You were idle before the map change. Idle state restored automatically."
+		"jp"	"マップ変更前にアイドル状態だったため、自動的にアイドルへ戻しました。"
+	}
+	"Restoring"
+	{
+		"chi"	"阵营恢复中，暂时无法使用此命令"
+		"zho"	"陣營恢復中，暫時無法使用此命令"
+		"en"	"Teams are being restored. This command is temporarily unavailable."
+		"jp"	"チーム復元中です。このコマンドは一時的に使用できません。"
+	}
+
+	"TookOverBot"
+	{
+		"chi"	"你已成功接管机器人！"
+		"zho"	"你已成功接管機器人！"
+		"en"	"You have taken over the bot!"
+		"jp"	"Botの引き継ぎに成功しました！"
+	}
+	"JoinedSurvivor"
+	{
+		"chi"	"你已加入生还者队伍"
+		"zho"	"你已加入生還者隊伍"
+		"en"	"You have joined the survivor team."
+		"jp"	"サバイバーチームに参加しました。"
+	}
+	"JoinedInfected"
+	{
+		"chi"	"你已加入感染者队伍"
+		"zho"	"你已加入感染者隊伍"
+		"en"	"You have joined the infected team."
+		"jp"	"感染者チームに参加しました。"
+	}
+
+	"ServerMaxWarning"
+	{
+		"#format"	"{1:d}"
+		"chi"	"受服务器峰值带宽和内存限制，玩家数量不可超过{green}{1}{olive}人，敬请谅解！"
+		"zho"	"受伺服器峰值頻寬和記憶體限制，玩家數量不可超過{green}{1}{olive}人，敬請諒解！"
+		"en"	"Due to server limits, the player count cannot exceed {green}{1}{olive}."
+		"jp"	"サーバー制限により、プレイヤー数は {green}{1}{olive} 人を超えられません。"
+	}
+	"InfectedMin"
+	{
+		"chi"	"感染者人数不能少于当前感染者玩家数量！已自动修正！"
+		"zho"	"感染者人數不能少於目前感染者玩家數量！已自動修正！"
+		"en"	"Infected limit cannot be lower than the current infected player count. Automatically corrected."
+		"jp"	"感染者上限は現在の感染者プレイヤー数より少なくできません。自動修正しました。"
+	}
+	"SurvivorMin"
+	{
+		"chi"	"生还者人数不能少于当前生还者玩家数量！已自动修正！"
+		"zho"	"生還者人數不能少於目前生還者玩家數量！已自動修正！"
+		"en"	"Survivor limit cannot be lower than the current survivor player count. Automatically corrected."
+		"jp"	"生還者上限は現在の生還者プレイヤー数より少なくできません。自動修正しました。"
+	}
+	"AfkDiagOff"
+	{
+		"chi"	"AFK 诊断已关闭，请先设置 All_round_debug_log 1"
+		"zho"	"AFK 診斷已關閉，請先設定 All_round_debug_log 1"
+		"en"	"AFK diagnostics are off. Set All_round_debug_log 1 first."
+		"jp"	"AFK診断はオフです。先に All_round_debug_log 1 を設定してください。"
+	}
+	"AfkKickDisabled"
+	{
+		"chi"	"普通玩家闲置超时踢出已禁用，请在 CFG 中设置后启用。"
+		"zho"	"普通玩家閒置逾時踢出已停用，請在 CFG 中設定後啟用。"
+		"en"	"AFK timeout kick for regular players is disabled. Enable it in the CFG."
+		"jp"	"一般プレイヤーのAFKキックは無効です。CFGで有効にしてください。"
+	}
+	"AfkKickOffPlayer"
+	{
+		"chi"	"已关闭{olive}普通玩家闲置超时踢出"
+		"zho"	"已關閉{olive}普通玩家閒置逾時踢出"
+		"en"	"AFK timeout kick for regular players {olive}disabled{default}."
+		"jp"	"一般プレイヤーのAFKキックを{olive}無効{default}にしました。"
+	}
+	"AfkKickOffAdmin"
+	{
+		"chi"	"已关闭{olive}普通玩家和管理员闲置超时踢出"
+		"zho"	"已關閉{olive}普通玩家和管理員閒置逾時踢出"
+		"en"	"AFK timeout kick for players and admins {olive}disabled{default}."
+		"jp"	"プレイヤーと管理者のAFKキックを{olive}無効{default}にしました。"
+	}
+	"AfkKickOnPlayer"
+	{
+		"chi"	"已开启{olive}普通玩家闲置超时踢出"
+		"zho"	"已開啟{olive}普通玩家閒置逾時踢出"
+		"en"	"AFK timeout kick for regular players {olive}enabled{default}."
+		"jp"	"一般プレイヤーのAFKキックを{olive}有効{default}にしました。"
+	}
+	"AfkKickOnAdmin"
+	{
+		"chi"	"已开启{olive}普通玩家和管理员闲置超时踢出"
+		"zho"	"已開啟{olive}普通玩家和管理員閒置逾時踢出"
+		"en"	"AFK timeout kick for players and admins {olive}enabled{default}."
+		"jp"	"プレイヤーと管理者のAFKキックを{olive}有効{default}にしました。"
+	}
+	"NoPermission"
+	{
+		"chi"	"你无权使用此指令。"
+		"zho"	"你無權使用此指令。"
+		"en"	"You do not have permission to use this command."
+		"jp"	"このコマンドを使用する権限がありません。"
+	}
+	"AfkKicked"
+	{
+		"#format"	"{1:N},{2:s}"
+		"chi"	"{1}{olive}挂机超过{lightgreen}{2}{olive}而被服务器踢出"
+		"zho"	"{1}{olive}掛機超過{lightgreen}{2}{olive}而被伺服器踢出"
+		"en"	"{1}{olive} was kicked for being AFK for {lightgreen}{2}{olive}."
+		"jp"	"{1}{olive} は {lightgreen}{2}{olive} 以上AFKだったためキックされました。"
+	}
+	"AfkKickReasonAdmin"
+	{
+		"#format"	"{1:s}"
+		"chi"	"服务器自动踢出挂机超过 {1} 的管理员"
+		"zho"	"伺服器自動踢出掛機超過 {1} 的管理員"
+		"en"	"Server auto-kicked an admin idle for more than {1}."
+		"jp"	"サーバーは{1}以上AFKだった管理者を自動キックしました。"
+	}
+	"AfkKickReasonPlayer"
+	{
+		"#format"	"{1:s}"
+		"chi"	"服务器自动踢出挂机超过 {1} 的玩家"
+		"zho"	"伺服器自動踢出掛機超過 {1} 的玩家"
+		"en"	"Server auto-kicked a player idle for more than {1}."
+		"jp"	"サーバーは{1}以上AFKだったプレイヤーを自動キックしました。"
+	}
+
+	"PrefixHint"
+	{
+		"chi"	"[提示]"
+		"zho"	"[提示]"
+		"en"	"[Hint]"
+		"jp"	"[ヒント]"
+	}
+	"PrefixWarning"
+	{
+		"chi"	"[警告]"
+		"zho"	"[警告]"
+		"en"	"[Warning]"
+		"jp"	"[警告]"
+	}
+}
+

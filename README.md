@@ -1,0 +1,41 @@
+# Left 4 Dead 2 Multiplayer Bug Fixes
+
+A collection of SourceMod plugins for Left 4 Dead 2 servers that fixes bugs which appear when multiple survivors share the same character or when more than four survivors are active.
+
+Languages: [English](English/) | [Simplified Chinese](简体中文版/)
+
+## Plugins
+
+| Plugin | Description |
+|---|---|
+| [1_Survivor-Set-Manager](English/1_Survivor-Set-Manager/) | Manages the survivor character index pool and exposes natives for other plugins. |
+| [1_Survivor-Identity-Setleast](English/1_Survivor-Identity-Setleast/) | Provides `sm_setleast` and `L4D2_SetLeast_*` to keep survivor characters unique. |
+| [1_Survivor-Identity-Manager](English/1_Survivor-Identity-Manager/) | Preserves each survivor's identity and model through spawn, defibrillator revival, and wipe restart. |
+| [1_All-Round-Survivor-Identity-Select](English/1_All-Round-Survivor-Identity-Select/) | Lets players choose their survivor character with `sm_csm`. |
+| [2_Defibrillator-Fix](English/2_Defibrillator-Fix/) | Fixes defibrillator revivals selecting the wrong survivor by character index and forwards corpse events. |
+| [2_Remove-Survivor-Death-Model](English/2_Remove-Survivor-Death-Model/) | Removes the survivor death model left by defibrillator/signature revivals. |
+| [3_Restart-Equipment-Manager](English/3_Restart-Equipment-Manager/) | Restores equipment and character state after a wipe restart, including clone and mid-game character-swap cases. |
+| [3_Source-Scramble-Extension](English/3_Source-Scramble-Extension/) | Source Scramble extension and manager for loading assembly patches. |
+| [4_Actions-Extension](English/4_Actions-Extension/) | Actions extension required by Witch Pursuit Manager; includes 3.9.2 and 4.0.1 builds and sources. |
+| [4_Witch-Pursuit-Manager](English/4_Witch-Pursuit-Manager/) | Fixes abnormal Witch targeting when multiple survivors use the same character. |
+| [All-Round-Go-Away](English/All-Round-Go-Away/) | Controls idle/takeover delays and free-look behavior for idle management. |
+| [All-Round-Team-Manager](English/All-Round-Team-Manager/) | Team assignment, player and survivor limits, AFK handling, and equipment distribution. |
+| [Block-Auto-Idle](English/Block-Auto-Idle/) | Blocks engine auto-idle and exposes an API for forced-idle plugins. |
+| [Cameo-Isolation](English/Cameo-Isolation/) | Preserves L4D1 cameo guardian performances while preventing them from affecting survivors. |
+| [Fix-Charger-Collision-With-Duplicate-Survivors](English/Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
+| [Fix-Non-ASCII-CFG](English/Fix-Non-ASCII-CFG/) | Fixes cfg lines containing non-ASCII characters being ignored. |
+| [Force-Finale-Start-Fix](English/Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
+| [Idle-Fix](English/Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
+| [Prevent-Input-Kill](English/Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
+| [rygive](English/rygive/) | Admin item/give menu. |
+| [Survivor-Slot-Mirror](English/Survivor-Slot-Mirror/) | Mirrors L4D2-character survivors when a map teleports the team through the L4D1 character selector. |
+| [Transition-Wrest-Fix](English/Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
+| [Vote-Execution-CFG-and-Native-Vote-Library](English/Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
+
+> Plugins prefixed with `1_` are a group: install them together with the other `1_` plugins. The same applies to the `2_` plugins.
+
+## Installation
+
+Each plugin directory is self-contained. Merge its `left4dead2` folder into the server root and follow the plugin's own README for dependencies and load order.
+
+Third-party plugins and extensions remain under their original authors' licenses.

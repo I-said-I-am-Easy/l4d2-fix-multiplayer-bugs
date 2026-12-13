@@ -1,0 +1,248 @@
+"Games"
+{
+	"left4dead2"
+
+
+	{
+		"Addresses"
+		{
+			"CDirector"
+			{
+				"linux"
+				{
+					"signature"	"TheDirector"
+				}
+				"windows"
+				{
+					"signature"	"CDirectorMusicBanks::OnRoundStart"
+					"read"		"12"
+				}
+				"read"	"0"
+			}
+
+		}
+
+"Signatures"
+		{
+			/* CTerrorPlayer::SetCharacter(SurvivorCharacterType)
+			 * 2243: 0x98a5f0 (454 字节)
+			 *
+			 * 生还者角色被确定时调用的引擎函数，只写 m_survivorCharacter，
+			 * 不设置模型。在生还者出生流程内会连续调用多次（每次都会重置为
+			 * 默认角色），因此需要在窗口期内持续拦截。
+			 */
+			"CTerrorPlayer::SetCharacter"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer12SetCharacterE21SurvivorCharacterType"
+				"windows"	"\x55\x8B\xEC\x56\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x50"
+			}
+
+			/* 引擎"当前实际使用的 survivor_set"查询入口：
+			 *   GetSurvivorSet / FastGetSurvivorSet
+			 * 本插件挂它们的 Post，实时观测引擎返回的值（不依赖其它插件）。
+			 * All_round_enable_identity_of_l4d2_in_l4d1_map 开启时，
+			 * 该值会被另一个插件改写为 2，我们观测到的就是改写后的值。 */
+
+			/* CTerrorGameRules::GetMissionInfo()
+			 * 用于读取地图 mission 文件里的 survivor_set（一代=1 / 二代=2），
+			 * 与 All_round_enable_identity_of_l4d2_in_l4d1_map 联动判断
+			 * 引擎当前实际使用哪一套角色索引池。 */
+			"CTerrorGameRules::GetMissionInfo"
+			{
+				"library"	"server"
+				"linux"		"@_ZN16CTerrorGameRules14GetMissionInfoEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x2A\x8B\x2A\x2A\x56\xFF\x2A\x8B\x2A\x8B\x2A\x8B\x2A\x2A\x6A\x2A\xFF\x2A\x8B\x2A\x85\x2A\x75\x2A\x5E"
+			}
+
+			/* KeyValues::GetInt(const char *, int) */
+			"KeyValues::GetInt"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9KeyValues6GetIntEPKci"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x6A\x2A\x50\xE8\x2A\x2A\x2A\x2A\x85\x2A\x74\x2A\x0F\x2A\x2A\x2A\x49"
+			}
+
+			/* KeyValues::GetString(const char *, const char *) */
+			"KeyValues::GetString"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9KeyValues9GetStringEPKcS1_"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\x2A\x89\x2A\x2A\x53\x8B\x2A\x2A\x56\x57\x6A\x2A\x53\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x2A\x85\x2A\x0F\x84\x2A\x2A\x2A\x2A\x0F\x2A\x2A\x2A\x48\x83\x2A\x2A\x0F\x87\x2A\x2A\x2A\x2A\xFF\x24\x2A\x2A\x2A\x2A\x2A\xD9\x2A\x2A\x83\x2A\x2A\xDD\x2A\x2A\x68"
+			}
+
+			/* CTerrorPlayer::HandleCommand_JoinTeam(int team, SurvivorCharacterType ch, bool)
+			 * 引擎**真正处理** jointeam 的位置（ClientCommand 里通过虚函数调到它）。
+			 * Coop 下尝试 team=3 时，引擎在这里决定最终队伍并可能重选角色。
+			 * 本插件只挂 Pre 做"身份记录"，从不拦截。 */
+			"CTerrorPlayer::HandleCommand_JoinTeam"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer22HandleCommand_JoinTeamEi21SurvivorCharacterTypeb"
+				"windows"	"\x55\x8B\xEC\x56\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x8B\x7D\x2A\x3B\xC7"
+			}
+
+			/* CTerrorPlayer::ReplaceWithBot(bool)
+			 * 2243: 0x9bb080 (1474 字节)
+			 *
+			 * 玩家离开生还者阵营 → 创建 bot 接管。
+			 * 此处的 m_survivorCharacter 仍是玩家的真实身份。
+			 * 调用顺序（实测崩溃栈）：
+			 *   ReplaceWithBot -> SurvivorReplacement::Restore
+			 *     -> HandleCommand_JoinTeam -> ChangeTeam(2)
+			 *     -> SurvivorBot::Spawn -> CTerrorPlayer::Spawn
+			 *     -> CCSPlayer::Spawn -> SetCharacter
+			 */
+			"CTerrorPlayer::ReplaceWithBot"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer14ReplaceWithBotEb"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\x2A\x56\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\xFF\xD2\x84\xC0\x74"
+			}
+
+			/* CTerrorPlayer::TakeOverBot(bool)
+			 * 2243: 0x9ba880 (1569 字节)
+			 *
+			 * 玩家加入生还者阵营 → 接管 bot。
+			 * 注意：被特感控制期间该玩家的模型可能变成攻击者模型，
+			 * 但 m_survivorCharacter 仍是真实身份，因此只能以角色索引为准。
+			 */
+			"CTerrorPlayer::TakeOverBot"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer11TakeOverBotEb"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x53\x56\x8D\x85"
+			}
+			"CTerrorPlayer::ChangeTeam"
+			{
+				"library"	"server"
+				"windows"	"\x55\x8B\xEC\x81\xEC\xA4\x03\x00\x00"
+			}
+
+			"InfoChangelevel::ChangeLevelNow"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15InfoChangelevel14ChangeLevelNowEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x2A\x8B\x2A\x2A\xFF\x2A\x84\x2A\x74\x2A\x8B\x0D\x2A\x2A\x2A\x2A\x6A"
+			}
+
+			"CSurvivorRescue::GetSurvivor"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK15CSurvivorRescue11GetSurvivorEv"
+				"windows"	"\x8B\x81\x2A\x2A\x2A\x2A\x83\xF8\xFF\x74\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC8\x81\xE1\xFF\x0F\x00\x00\x03\xC9\x8D\x4C\xCA\x2A\x85\xC9\x74\x2A\xC1\xE8\x0C\x39\x41\x2A\x75\x2A\x8B\x01\xC3"
+			}
+
+			"CSurvivorRescue::InputRescue"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CSurvivorRescue11InputRescueER11inputdata_t"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x08\x53\x56\x8B\xD9"
+			}
+
+			"CTerrorPlayer::RoundRespawn"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer12RoundRespawnEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x84\x2A\x75\x2A\x8B\x2A\xE8\x2A\x2A\x2A\x2A\xC6\x86"
+			}
+
+			"PlayerSaveData::Restore"
+			{
+				"library"	"server"
+				"linux"		"@_ZN14PlayerSaveData7RestoreEP13CTerrorPlayer"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x8B\x2A\x2A\x8B\x2A\x2A\x56\x8B\x2A\x8B\x0D"
+			}
+
+			"CreateInfoTransitioningPlayers"
+			{
+				"library"	"server"
+				"linux"		"@_Z30CreateInfoTransitioningPlayersv"
+				"windows"	"\x55\x8B\xEC\x81\xEC\xAC\x00\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\x2A\x53\x33\xDB"
+			}
+
+			"CDirectorSessionManager::FillRemainingSurvivorTeamSlotsWithBots"
+			{
+				"library"	"server"
+				"linux"		"@_ZN23CDirectorSessionManager38FillRemainingSurvivorTeamSlotsWithBotsEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x2A\x83\x2A\x2A\x85\x2A\x74\x2A\x8B\x2A\x8B\x90\x2A\x2A\x2A\x2A\x8B\x2A\xFF\x2A\x83"
+			}
+
+			"RestoreTransitionedSurvivorBots"
+			{
+				"library"	"server"
+				"linux"		"@_Z31RestoreTransitionedSurvivorBotsv"
+				"windows"	"\x55\x8B\xEC\xA1\x2A\x2A\x2A\x2A\x83\xEC\x08\x85\xC0\x0F\x84\x2A\x2A\x2A\x2A\x53\x56\x57\x50\x68"
+			}
+
+
+			"TheDirector"
+			{
+				"library"	"server"
+				"linux"		"@TheDirector"
+			}
+
+			"CDirectorMusicBanks::OnRoundStart"
+			{
+				"library"	"server"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x56\x57\x8B\x2A\x8B\x0D\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x84\x2A\x0F"
+			}
+
+			"CDirector::IsInTransition"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK9CDirector14IsInTransitionEv"
+				"windows"	"\x80\x3D\x2A\x2A\x2A\x2A\x00\x75\x2A\x80\xB9\x8C\x02\x00\x00\x00"
+			}
+
+			"CDirector::AddSurvivorBot"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK9CDirector14AddSurvivorBotE21SurvivorCharacterType"
+			}
+
+
+			"CTerrorPlayer::TransitionRestore"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer17TransitionRestoreEv"
+			}
+
+
+			"CDirector::Restart"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9CDirector7RestartEv"
+			}
+
+
+			"CTerrorPlayer::OnRevived"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer9OnRevivedEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\x57\xFF\xD2\x84\xC0\x0F\x84\x2A\x2A\x2A\x2A\x8B\xCE"
+			}
+
+			"CTerrorPlayer::OnRevivedByDefibrillator"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer24OnRevivedByDefibrillatorEPS_P19CSurvivorDeathModel"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x8B\xF1\x8A\x86\xE1\x3F\x00\x00"
+			}
+
+			/* CCSPlayer::ChangeTeam(int team)
+			 * 所有队伍变更最终都会经过这里；All_round 也用它拦截玩家分配。
+			 * Windows 的 CTerrorPlayer::ChangeTeam 内联 ReplaceWithBot，
+			 * 但 NextBotCreatePlayerBot 的 fake client 直接走 CCSPlayer::ChangeTeam。
+			 */
+			"CCSPlayer::ChangeTeam"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9CCSPlayer10ChangeTeamEi"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x0C\x56\x57\x8B\x7D\x08\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x83\xC4\x04\x85\xC0\x75"
+			}
+
+
+		}
+	}
+}

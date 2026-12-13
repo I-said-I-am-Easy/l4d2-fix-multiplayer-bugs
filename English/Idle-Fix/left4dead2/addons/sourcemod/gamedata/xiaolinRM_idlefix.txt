@@ -1,0 +1,44 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Offsets"
+		{
+			"Offset1"
+			{
+				"windows"	"33"
+				"linux"		"53"
+			}
+
+			"Offset2"
+			{
+				"windows"	"93"
+				"linux"		"101"
+			}
+
+			"Offset3"
+			{
+				"windows"	"95"
+			}
+		}
+
+		"Addresses"
+		{
+			"GoAwayFromKeyboard"
+			{
+				"signature" "CTerrorPlayer::GoAwayFromKeyboard"
+			}
+		}
+
+		"Signatures"
+		{
+			"CTerrorPlayer::GoAwayFromKeyboard"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer18GoAwayFromKeyboardEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\x8B\x9E"
+				/* ? ? ? ? ? ? 53 56 57 8B F1 8B 06 8B 90 ? ? ? ? 8B 9E */
+			}
+		}
+	}
+}

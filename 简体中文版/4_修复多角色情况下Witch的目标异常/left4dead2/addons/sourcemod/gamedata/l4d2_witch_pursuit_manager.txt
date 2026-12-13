@@ -1,0 +1,71 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Addresses"
+		{
+			/* 机器码补丁载点：条件跳转由插件运行时扫描 */
+			"WitchAttack::GetVictim"
+			{
+				"signature"	"WitchAttack::GetVictim"
+			}
+		}
+
+		"Signatures"
+		{
+			/* 女巫取目标的入口（补丁：jz → jmp，固定按 entindex） */
+			"WitchAttack::GetVictim"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK11WitchAttack9GetVictimEv"
+			
+				"windows"	"\x8B\x41\x2A\x83\xF8\x08\x75\x2A\x8B\x41\x2A\x83\xF8\xFF\x74\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC8\x81\xE1\xFF\x0F\x00\x00\x03\xC9\x8D\x4C\xCA\x2A\x85\xC9\x74\x2A\xC1\xE8\x0C\x39\x41\x2A\x75\x2A\x8B\x01"
+			}
+
+			/* 设置/切换女巫的受害者（引擎唯一的目标写入点） */
+			"WitchAttack::SetVictim"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11WitchAttack9SetVictimEP11CBaseEntity"
+			
+				"windows"	"\x55\x8B\xEC\x56\x8B\x75\x2A\x57\x8B\xF9\x85\xF6\x74\x2A\x8B\x06\x8B\x50\x2A\x8B\xCE\xFF\xD2\x8B\x00\x89\x47\x2A\x8B\x16"
+			}
+
+			/* 生还者 ChangeTeam：Windows 把 ReplaceWithBot 内联在这个派生函数里 */
+			"CTerrorPlayer::ChangeTeam"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer10ChangeTeamEi"
+				"windows"	"\x55\x8B\xEC\x81\xEC\xA4\x03\x00\x00"
+			}
+
+			/* 玩家闲置/旁观/掉线时，引擎创建一个 Bot 接替他的位置 */
+			"CTerrorPlayer::ReplaceWithBot"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer14ReplaceWithBotEb"
+			
+				"windows"	"\x55\x8B\xEC\x81\xEC\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\x2A\x56\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\xFF\xD2\x84\xC0\x74"
+			}
+
+			/* 玩家接管一个 Bot */
+			"CTerrorPlayer::TakeOverBot"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer11TakeOverBotEb"
+			
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x53\x56\x8D\x85"
+			}
+
+			/* 取引擎 CBaseHandle（含序列号），用于写入受害者字段 */
+			"CBaseEntity::GetRefEHandle"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK11CBaseEntity13GetRefEHandleEv"
+			
+				"windows"	"\x8D\x81\x2A\x2A\x2A\x2A\xC3\xCC\xCC\xCC\xCC\xCC\xCC\xCC\xCC\xCC\xE8"
+			}
+
+		}
+	}
+}
