@@ -1,0 +1,13 @@
+# The bundled Actions extension contains a large C/C++ source tree.
+# It is third-party vendor code, not part of the SourcePawn plugins.
+# Excluding it keeps GitHub Linguist from reporting the repository as C.
+**/actions.ext*/** linguist-vendored
+
+# SourceMod plugins and includes are SourcePawn.
+*.sp linguist-language=SourcePawn
+*.inc linguist-language=SourcePawn
+
+# Compiled plugin/extension binaries are binary files.
+*.smx binary
+*.dll binary
+*.so binary
