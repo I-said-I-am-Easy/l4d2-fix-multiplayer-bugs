@@ -7,6 +7,15 @@
 *.sp linguist-language=SourcePawn
 *.inc linguist-language=SourcePawn
 
+# The extension's C/C++ sources are the only C-family code in this repository.
+# Exclude all of them from GitHub's language statistics.
+*.c linguist-vendored
+*.h linguist-vendored
+*.cpp linguist-vendored
+*.hpp linguist-vendored
+*.cc linguist-vendored
+*.asm linguist-vendored
+
 # Compiled plugin/extension binaries are binary files.
 *.smx binary
 *.dll binary
