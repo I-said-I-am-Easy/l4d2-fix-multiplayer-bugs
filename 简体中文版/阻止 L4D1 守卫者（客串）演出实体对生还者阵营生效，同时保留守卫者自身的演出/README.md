@@ -122,3 +122,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_cameo_isolation.sp -i le
 ## 备注
 
 - 只影响 L4D1 守卫者（客串）演出实体，正常生还者不受影响。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV1b1C2zgEZa/)

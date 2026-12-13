@@ -124,3 +124,7 @@ Compilation dependencies: SourceMod standard includes, DHooks, SDKTools, Left4DH
 ## Notes
 
 - Only affects L4D1 guardian (cameo) performance entities; normal survivors are unaffected.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV1b1C2zgEZa/)

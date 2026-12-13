@@ -542,3 +542,6 @@ Supports Simplified Chinese (chi), Traditional Chinese (zho), English (en), and 
 - At the same time, some third-party map scripts use the character index as a criterion. For example, Contra assigns skills to players whose index is 0-3; if the server has modified the character read, the skills that were meant for L4D1 characters would be given to L4D2 characters.
 - Therefore, the `l4d2_survivor_identity_manager_setleast_l4d1_home` cvar must be used with care: if you care about the presentation experience and do not want L4D2 characters to steal the home turf of L4D1 characters on L4D1 maps, you can set `l4d2_survivor_identity_manager_setleast_l4d1_home` to `1` on official maps; in all other cases, setting it to `0` is not recommended.
 
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV1JWC2zxEmi/)

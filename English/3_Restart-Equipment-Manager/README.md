@@ -78,3 +78,7 @@ Compilation dependencies: standard includes (sourcemod / dhooks / sourcescramble
 `left4dead2/addons/sourcemod/translations/l4d2_restart_equipment_manager.phrases.txt`
 
 Supports Simplified Chinese, Traditional Chinese, English, and Japanese.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV1NRC2zNErd/)

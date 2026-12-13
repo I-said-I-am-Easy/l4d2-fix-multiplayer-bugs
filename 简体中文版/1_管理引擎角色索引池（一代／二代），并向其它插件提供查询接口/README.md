@@ -68,3 +68,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_survivor_set_manager.sp 
 ## 备注
 
 - 与 `l4d2_survivor_identity_setleast` 互为硬依赖；cvar 改动会自动触发一次角色整理。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV1dSC1zmECq/)

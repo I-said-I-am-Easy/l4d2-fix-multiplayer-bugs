@@ -222,3 +222,7 @@ This plugin takes over the Witch's targeting entirely, and uses the actions exte
 When the Witch's target is in a safe zone, vanilla loses the target; this plugin also clears the Witch's target at that moment, otherwise the Witch would keep its targeting state forever. Therefore this plugin also adds a "whether the Witch may pursue into safe zones" feature (dynamically modified via cvar), by modifying the game's built-in director `AllowWitchesInCheckpoints` parameter. If you have other "whether the Witch may pursue into safe zones" plugins installed, please uninstall them to avoid conflicts.
 
 "Whether the target can be transferred to a survivor or a special infected" was discovered incidentally during reverse engineering, and this feature was added as well.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV14QC2zTEsy/)

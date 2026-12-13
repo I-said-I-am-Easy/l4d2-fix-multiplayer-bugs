@@ -60,3 +60,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_survivor_slot_mirror.sp 
 ## 备注
 
 - 仅对使用 L4D1 角色选择器搬运整队的地图生效。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV1TMC2ziEvb/)

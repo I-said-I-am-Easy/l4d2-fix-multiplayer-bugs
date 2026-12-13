@@ -78,3 +78,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_restart_equipment_manage
 `left4dead2/addons/sourcemod/translations/l4d2_restart_equipment_manager.phrases.txt`
 
 支持简体中文、繁体中文、英文、日文。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV1NRC2zNErd/)

@@ -62,3 +62,7 @@ Compile dependencies: standard includes (sourcemod / dhooks).
 ## Remarks
 
 - Only takes effect on maps that teleport the whole team using the L4D1 character selector.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV1TMC2ziEvb/)

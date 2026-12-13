@@ -70,3 +70,7 @@ Compile dependency: `-i left4dead2/addons/sourcemod/scripting/include` (the requ
 ## Notes
 
 - Mutually hard-dependent with `l4d2_survivor_identity_setleast`; changing the cvar automatically triggers one round of character cleanup.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV1dSC1zmECq/)

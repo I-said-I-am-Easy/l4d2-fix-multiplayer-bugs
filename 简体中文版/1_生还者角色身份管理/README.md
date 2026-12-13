@@ -540,3 +540,6 @@ left4dead2/addons/sourcemod/translations/l4d2_survivor_identity_manager.phrases.
 - 同时有一些三方地图的脚本会使用角色索引做判据。例如魂斗罗会给索引为 0-3 的玩家分配技能；如果服务器修改了角色读取，本来给 L4D1 角色的技能就会给到 L4D2 角色。
 - 因此 `l4d2_survivor_identity_manager_setleast_l4d1_home` 这项 cvar 要慎重：如果你比较在乎演出体验，不希望二代角色在一代地图占据掉一代角色的主场，可以在官方地图将 `l4d2_survivor_identity_manager_setleast_l4d1_home` 设置为 `1`；除此之外的情况，都不建议设置为 `0`。
 
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV1JWC2zxEmi/)

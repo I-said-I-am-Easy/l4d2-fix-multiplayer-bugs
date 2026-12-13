@@ -62,3 +62,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_defibrillator_fix.sp -i 
 ## 备注
 
 - 本身不注册 cvar；对外提供 `L4D2_OnSurvivorDeathModelCreated` 转发，是 `l4d2_RemoveSurvivorDeathModel` 的前置。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV15RC1zLEK7/)

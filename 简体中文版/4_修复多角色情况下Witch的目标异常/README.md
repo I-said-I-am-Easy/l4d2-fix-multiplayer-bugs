@@ -220,3 +220,7 @@ jnz character_path
 Witch 的目标处于安全区域时，原版会丢失目标；本插件也会在此刻清掉 Witch 的目标，否则 Witch 会一直保持索敌状态。因此本插件顺带加入了“Witch 是否可以追进安全区域”的功能（通过 cvar 动态修改），方法是修改游戏自带的导演 `AllowWitchesInCheckpoints` 参数。如果你装了其他“Witch 是否可以追进安全区域”的插件，请将其卸载，以免产生冲突。
 
 “是否可以将目标转移至生还者或特殊感染者”是在逆向时顺便发现的，也顺带加入了这个功能。
+
+## 视频演示
+
+[Bilibili 视频演示](https://www.bilibili.com/video/BV14QC2zTEsy/)

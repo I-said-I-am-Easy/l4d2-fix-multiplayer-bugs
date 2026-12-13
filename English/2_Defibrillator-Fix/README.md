@@ -64,3 +64,7 @@ Compilation dependencies: the standard includes (sourcemod / dhooks).
 ## Notes
 
 - It does not register any cvars itself; it provides the `L4D2_OnSurvivorDeathModelCreated` forward to the outside and is a prerequisite for `l4d2_RemoveSurvivorDeathModel`.
+
+## Video Demo
+
+[Bilibili video demo](https://www.bilibili.com/video/BV15RC1zLEK7/)
