@@ -1,3 +1,9 @@
+/*
+ * Source Scramble Manager
+ * Author: nosoop
+ * Upstream: https://github.com/nosoop/SMExt-SourceScramble
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 /**
  * SourceScramble Manager
  * 

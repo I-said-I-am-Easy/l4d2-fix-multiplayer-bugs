@@ -1,3 +1,9 @@
+/*
+ * Original Defib_Fix copyright (C) 2019 LuxLuma.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Modified and reorganized in 2026 by the l4d2_fix_multiplayer_bugs contributors.
+ * See THIRD_PARTY_NOTICES.md for attribution and license details.
+ */
 /**
  * ============================================================================
  *  [L4D2] Defibrillator Fix - Defibrillator revive survivor fix

@@ -1,4 +1,4 @@
-﻿# 求生之路 2 多生还者 BUG 修复
+# 求生之路 2 多生还者 BUG 修复
 
 修复 Left 4 Dead 2 在多生还者、同角色、克隆人环境下出现的一系列服务端 BUG 的 SourceMod 插件合集。
 
@@ -41,3 +41,7 @@
 每个插件目录都是独立结构，把其中的 `left4dead2` 合并到服务器根目录即可。依赖和加载顺序见各插件自己的 `README.md`。
 
 第三方插件和扩展遵循各自原作者的许可。
+
+## License
+
+This repository is licensed under **GPL-3.0-or-later**. Third-party components remain under their original licenses; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

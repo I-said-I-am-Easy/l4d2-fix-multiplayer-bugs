@@ -1,4 +1,10 @@
-﻿// ====================================================================================================
+/*
+ * Copyright (C) 2026 l4d2_fix_multiplayer_bugs contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file contains code derived from several third-party plugins.
+ * See THIRD_PARTY_NOTICES.md for attribution and license status.
+ */
+// ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
 // 插件版本：1.0
 // 注意事项：本插件整合了多个插件的功能，使用和二次分发时请遵守各原插件作者的许可。
@@ -18,7 +24,7 @@
 //   6. 自动阵营分配 —— 新进玩家自动分配阵营（All_round_automatic_faction：0=不分配 1=生还者优先 2=感染者优先 3=平衡）
 //   7. AFK 自动移旁观 —— 独立 cvar All_round_director_afk_timeout，锁定 director_afk_timeout
 //   8. AFK 自动踢出 —— 整合自 l4d2_kick_afk_player，旁观者超时踢出（管理员免疫/包括管理员）
-//   9. jointeam 拦截 —— jointeam2智能判断（阻止生还者使用/检查目标Bot是否存在/检查生还者是否已满），在玩家可扮演感染者的模式下 jointeam3 改用 !join3 逻辑
+//   9. jointeam 引擎拦截 —— 通过 CTerrorPlayer::ClientCommand 接管 jointeam 2，并统一处理恢复期禁用、人数上限、空闲 Bot 与标记轮换
 //
 // 提取来源：bots(生还者机器人管理和装备给予)、l4d2_kick_afk_player(踢出挂机玩家)
 // 建议配合：control_zombies（或All_round_control_zombies）（战役模式解锁对抗玩法，如果未装载该插件，非对抗模式请一定保持感染者玩家数为0，否则只要有玩家扮演到感染者，服务器就会崩溃！！）
@@ -376,8 +382,14 @@ bool   g_bAfkNoticeSent[MAXPLAYERS + 1];           // 本次挂机是否已播�
 bool   g_bAfkNoticeSpectator[MAXPLAYERS + 1];      // 播报警告时玩家是否处于旁观者阵营
 float  g_fAfkHintSuppressUntil[MAXPLAYERS + 1];    // 在此之前不再刷新倒计时提示（玩家刚操作过）
 
-// ==================== jointeam 命令拦截 ====================
-bool   g_bSimulatingJoinTeam;    // 是否正在模拟不带角色的 jointeam 2（防止递归）
+// ==================== jointeam 引擎 Hook ====================
+StringMap g_hJoinMarks[MAXPLAYERS + 1]; // 每个玩家对各生还者 Bot 的 attach 标记次数
+Handle g_hDHClientCommand;       // CTerrorPlayer::ClientCommand 的引擎级 Detour
+bool   g_bJoinTeamHookReady;     // 引擎 Hook 是否已创建
+bool   g_bWindowsServer;         // 当前服务器是否 Windows（从 gamedata OS 读取）
+
+#define JOIN_TEAM_VTABLE_WINDOWS 396
+#define CCOMMAND_ARG0_OFFSET     0x408
 
 // ==================== 武器分配枚举结构体 ====================
 // 武器槽位配置：每个槽位的 CVar、允许的武器数量、允许的武器索引列表
@@ -563,6 +575,14 @@ public void OnPluginStart()
     LoadTranslations("All_round_team_manager.phrases");
 
     InitData();    // 初始化：读取 gamedata，设置 SDKCall 和内存补丁
+    for (int i = 0; i <= MaxClients; i++)
+        g_hJoinMarks[i] = new StringMap();
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+            SetupJoinTeamDetour(i);
+    }
     g_aMeleeScripts = new ArrayList(ByteCountToCells(64));
     HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
@@ -584,11 +604,10 @@ public void OnPluginStart()
     g_bIsCampaignTransition  = false;
     g_bRestoreSkipSpawnCheck = false;
 
-    // jointeam 命令拦截：阻止玩家直接切换阵营
 
     AddCommandListener(Command_ChangeLevel, "changelevel");
     AddCommandListener(Command_ChangeLevel, "changelevel2");
-    AddCommandListener(OnJoinTeam, "jointeam");
+    // jointeam 改由 CTerrorPlayer::ClientCommand 的引擎级 Detour 处理（见 SetupJoinTeamDetour）
 
     // 绑定 CVar 变更回调
     g_cSurLimit.AddChangeHook(OnSurvivorLimitChanged);    // 监听外部的 survivor_limit 的修改
@@ -715,7 +734,7 @@ public void OnPluginEnd()
     }
 
     // ========== 3. 移除命令监听和用户消息钩子 ==========
-    RemoveCommandListener(OnJoinTeam, "jointeam");
+
     UnhookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
     // ========== 4. 解除 director_afk_timeout 锁定并恢复原始值 ==========
@@ -1136,11 +1155,6 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
     return Plugin_Continue;
 }
 
-/**
- * 拦截 jointeam 命令
- * - jointeam 2：智能判断（阻止生还者使用/检查目标Bot是否存在/检查生还者是否已满）
- * - jointeam 3：仅在游戏允许玩家扮演感染者的模式拦截，改用插件的 !join3 逻辑（包含冷却、上限等检查）
- */
 // 角色名转角色ID（用于 jointeam 2 <角色名> 的判断）
 int CharacterNameToId(const char[] name)
 {
@@ -1155,134 +1169,399 @@ int CharacterNameToId(const char[] name)
     return -1;
 }
 
-// 检查生还者阵营中是否存在指定角色ID的存活成员（包括Bot和玩家）
-bool HasSurvivorCharacter(int charId)
+// ============================================================================
+//  jointeam 引擎级拦截（CTerrorPlayer::ClientCommand）
+//
+//  为什么不用 AddCommandListener：
+//    玩家命令最终由 CTerrorPlayer::ClientCommand(const CCommand &) 处理。
+//    jointeam 2 的无角色/有名分支都在这一个函数里分叉，只有在这一层才能
+//    同时拿到“是否带角色名”和“命令是否只是 jointeam”。
+//
+//  为什么不用 CTerrorPlayer::HandleCommand_JoinTeam：
+//    它是更底层的引擎 JoinTeam 入口，主要供 jointeam 3 / ReplaceWithBot /
+//    引擎内部恢复使用；玩家输入 jointeam 2 不会经过它。
+// ============================================================================
+
+void SetupJoinTeamDetour(int client)
 {
-    for (int i = 1; i <= MaxClients; i++)
+    if (g_bJoinTeamHookReady)
+        return;
+
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    Address func = Address_Null;
+
+    if (g_bWindowsServer)
     {
-        if (IsClientInGame(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i))
+        Address base = GetEntityAddress(client);
+        if (!base)
+            return;
+
+        Address vtable = view_as<Address>(LoadFromAddress(base, NumberType_Int32));
+        if (!vtable)
+            return;
+
+        func = view_as<Address>(LoadFromAddress(
+            view_as<Address>(view_as<int>(vtable) + JOIN_TEAM_VTABLE_WINDOWS * 4),
+            NumberType_Int32));
+
+        if (!func)
         {
-            if (GetCharacter(i) == charId)
-                return true;
+            LogError("[JoinTeam] 无法从 ClientCommand vtable[%d] 取得函数地址", JOIN_TEAM_VTABLE_WINDOWS);
+            return;
         }
     }
-    return false;
+
+    g_hDHClientCommand = DHookCreateDetour(func, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    if (g_hDHClientCommand == null)
+    {
+        LogError("[JoinTeam] DHookCreateDetour(ClientCommand) 失败");
+        return;
+    }
+
+    if (!g_bWindowsServer)
+    {
+        GameData hGd = new GameData(GAMEDATA);
+        if (hGd == null)
+        {
+            LogError("[JoinTeam] 无法加载 gamedata 以取得 ClientCommand 签名");
+            delete g_hDHClientCommand;
+            g_hDHClientCommand = null;
+            return;
+        }
+
+        if (!DHookSetFromConf(g_hDHClientCommand, hGd, SDKConf_Signature, "CTerrorPlayer::ClientCommand"))
+        {
+            LogError("[JoinTeam] 找不到签名 CTerrorPlayer::ClientCommand");
+            delete hGd;
+            delete g_hDHClientCommand;
+            g_hDHClientCommand = null;
+            return;
+        }
+
+        delete hGd;
+    }
+
+    DHookAddParam(g_hDHClientCommand, HookParamType_ObjectPtr);
+
+    if (!DHookEnableDetour(g_hDHClientCommand, false, Hook_ClientCommand_Pre))
+    {
+        LogError("[JoinTeam] DHookEnableDetour(ClientCommand, Pre) 失败");
+        delete g_hDHClientCommand;
+        g_hDHClientCommand = null;
+        return;
+    }
+
+    g_bJoinTeamHookReady = true;
+    DebugLog("[JoinTeam] ClientCommand Hook 已建立（%s）", g_bWindowsServer ? "vtable" : "signature");
 }
 
-// 检查生还者阵营中是否存在指定角色ID且未被任何玩家附属的存活空闲Bot
-bool HasFreeSurvivorBot(int charId)
+// 从 CCommand 对象读取第 index 个参数（0 = 命令名）
+bool ReadCommandArg(DHookParam hParams, int index, char[] buffer, int maxlen)
 {
-    for (int i = 1; i <= MaxClients; i++)
+    buffer[0] = '\0';
+    if (maxlen <= 0)
+        return false;
+
+    Address cmd = hParams.GetAddress(1);
+    if (!cmd)
+        return false;
+
+    int ptr = LoadFromAddress(
+        view_as<Address>(view_as<int>(cmd) + CCOMMAND_ARG0_OFFSET + index * 4),
+        NumberType_Int32);
+    if (!ptr)
+        return false;
+
+    Address addr = view_as<Address>(ptr);
+    int n = 0;
+    while (n < maxlen - 1)
     {
-        if (IsClientInGame(i) && IsFakeClient(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i))
-        {
-            if (GetCharacter(i) == charId && GetIdlePlayerOfBot(i) == 0)
-                return true;
-        }
+        int c = LoadFromAddress(view_as<Address>(view_as<int>(addr) + n), NumberType_Int8);
+        if (!c)
+            break;
+        buffer[n] = view_as<char>(c);
+        n++;
     }
-    return false;
+    buffer[n] = '\0';
+    return n > 0;
 }
 
-// 检查指定身份是否有被玩家附属（闲置）或被玩家扮演（生还者）的Bot
-public Action OnJoinTeam(int client, const char[] command, int argc)
+int ReadCommandArgCount(DHookParam hParams)
 {
-    if (!argc)
-        return Plugin_Continue;
+    Address cmd = hParams.GetAddress(1);
+    if (!cmd)
+        return 0;
 
-    int targetTeam = GetCmdArgInt(1);
+    return LoadFromAddress(cmd, NumberType_Int32);
+}
 
-    // jointeam 2（加入生还者）
-    if (targetTeam == 2)
+int ParseJoinTeamValue(const char[] value)
+{
+    if (StrEqual(value, "Survivor", false))
+        return TEAM_SURVIVOR;
+    if (StrEqual(value, "Infected", false))
+        return TEAM_INFECTED;
+    if (StrEqual(value, "Spectator", false))
+        return TEAM_SPECTATOR;
+
+    return StringToInt(value);
+}
+
+// ============================================================================
+//  标记表：玩家 UserID + 生还者 Bot UserID -> 次数
+//
+//  每次玩家从当前附属 Bot 切换走时，给“当前 Bot”加一层标记；
+//  下一次选择优先选择同一类别中标记次数最少的 Bot。
+//  Bot 的客户端索引可能被复用，因此键使用 Bot 的 UserID。
+// ============================================================================
+
+void ClearJoinMarks(int client)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null)
+        return;
+
+    g_hJoinMarks[client].Clear();
+}
+
+int GetJoinMark(int client, int bot)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null
+        || bot < 1 || bot > MaxClients || !IsClientInGame(bot))
+        return 0;
+
+    char key[16];
+    IntToString(GetClientUserId(bot), key, sizeof key);
+
+    int value = 0;
+    g_hJoinMarks[client].GetValue(key, value);
+    return value;
+}
+
+void AddJoinMark(int client, int bot)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null
+        || bot < 1 || bot > MaxClients || !IsClientInGame(bot))
+        return;
+
+    char key[16];
+    IntToString(GetClientUserId(bot), key, sizeof key);
+
+    int value = 0;
+    g_hJoinMarks[client].GetValue(key, value);
+    g_hJoinMarks[client].SetValue(key, value + 1);
+}
+
+// 解除该玩家名下全部生还者 Bot 的旁观绑定（不删除 Bot）
+void ClearJoinTeamIdleBots(int client)
+{
+    int userid = GetClientUserId(client);
+    if (!userid)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
     {
-        // 防递归：模拟不带角色的 jointeam 2 时直接放行
-        if (g_bSimulatingJoinTeam)
-            return Plugin_Continue;
+        if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != TEAM_SURVIVOR)
+            continue;
 
-        // 阻止生还者玩家使用 jointeam 2
-        if (GetClientTeam(client) == TEAM_SURVIVOR)
-            return Plugin_Stop;
+        if (GetEntProp(i, Prop_Send, "m_humanSpectatorUserID") != userid)
+            continue;
 
-        // 非闲置玩家（感染者/旁观者）：检查生还者阵营玩家数量是否达到上限
-        // 闲置玩家（附属在生还者Bot身上）不做此检查
-        int faction = GetEffectiveFaction(client);
-        if (faction != TEAM_IDLE)
+        if (g_hSDK_SurvivorBot_ResetHumanSpectator != null)
+            SDKCall(g_hSDK_SurvivorBot_ResetHumanSpectator, i);
+        else
+            SetEntProp(i, Prop_Send, "m_humanSpectatorUserID", 0);
+    }
+}
+
+// 在同类候选里选标记次数最少的 Bot；次数相同取客户端索引最小，保证可循环。
+int FindJoinBot(int client, int charId, bool alive, bool requireChar)
+{
+    int best = 0;
+    int bestMark = 0x7FFFFFFF;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != TEAM_SURVIVOR)
+            continue;
+        if (IsPlayerAlive(i) != alive)
+            continue;
+        if (GetIdlePlayerOfBot(i) != 0)
+            continue;
+        if (requireChar && GetCharacter(i) != charId)
+            continue;
+
+        int mark = GetJoinMark(client, i);
+        if (!best || mark < bestMark || (mark == bestMark && i < best))
         {
-            int maxSurvivor = g_iCvars[Cvar_MaxSurvivor];
-            if (maxSurvivor > 0 && GetSurvivorPlayerCount() >= maxSurvivor)
-            {
-                TPrintCenter(client, "SurvivorFull");
-                return Plugin_Stop;
-            }
+            best = i;
+            bestMark = mark;
         }
-
-        // 获取角色名参数（jointeam 2 <角色名>）
-        char charName[32];
-        GetCmdArg(2, charName, sizeof(charName));
-        int targetCharId = -1;
-        if (charName[0] != '\0')
-            targetCharId = CharacterNameToId(charName);
-
-        // 指定了角色名：三分支判断
-        if (targetCharId != -1)
-        {
-            // 情况1：不存在对应角色的成员 → 屏幕中心提示并阻止
-            if (!HasSurvivorCharacter(targetCharId))
-            {
-                TPrintCenter(client, "NoRoleBot");
-                return Plugin_Stop;
-            }
-
-            // 情况2：存在但均被附属/扮演（无空闲Bot）→ 屏幕中心提示并阻止
-            if (!HasFreeSurvivorBot(targetCharId))
-            {
-                TPrintCenter(client, "NoRoleBot");
-                return Plugin_Stop;
-            }
-
-            // 情况3：存在且有空闲Bot
-            // 统计该角色的存活成员总数：如果只有1个（即唯一的空闲Bot），直接放行让游戏原生接管
-            // 如果有多个（部分被玩家扮演/附属），才需要模拟不指定角色的 jointeam 2
-            int charCount = 0;
-            for (int i = 1; i <= MaxClients; i++)
-            {
-                if (IsClientInGame(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i) && GetCharacter(i) == targetCharId)
-                    charCount++;
-            }
-
-            if (charCount == 1)
-            {
-                // 只有一个该角色的空闲Bot，直接放行，游戏原生会接管这个Bot
-                return Plugin_Continue;
-            }
-            else
-            {
-                // 有多个该角色的成员，模拟不指定角色的 jointeam 2
-                g_bSimulatingJoinTeam = true;
-                FakeClientCommand(client, "jointeam 2");
-                g_bSimulatingJoinTeam = false;
-                return Plugin_Stop;
-            }
-        }
-
-        // 未指定角色名：正常流程（上限检查已在前面统一处理）
-        return Plugin_Continue;
     }
 
-    // jointeam 3（加入感染者）
-    // 只在游戏原生允许玩家扮演感染者的模式（versus / scavenge 及相关 mutation）拦截，
-    // 改用插件的 !join3 逻辑（包含冷却、上限等检查）。其他模式交给游戏原生处理。
-    if (targetTeam == 3)
+    return best;
+}
+
+// 存活 Bot：只附属并发送原版接管面板；死亡 Bot：直接接管，不发面板。
+void AttachJoinBot(int client, int bot, bool dead)
+{
+    if (dead)
+    {
+        TakeOverDeadBot(client, bot);
+        return;
+    }
+
+    SetHumanSpec(bot, client);
+    SetPlayerObserverMode(client, 5);
+    SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
+    WriteTakeoverPanel(client, bot);
+}
+
+// 完整的 jointeam 2 处理（原生已被 Supercede）
+void HandleJoinTeam2(int client, const char[] characterName, int idleBot)
+{
+    bool idle = (idleBot != 0);
+    int maxSurvivor = g_iCvars[Cvar_MaxSurvivor];
+
+    // 非闲置者先检查人数上限；闲置者只换 Bot，不增加生还者名额。
+    if (!idle && (maxSurvivor <= 0 || GetSurvivorPlayerCount() >= maxSurvivor))
+    {
+        TPrintCenter(client, "SurvivorFull");
+        return;
+    }
+
+    // 第三步：
+    //  闲置者必须存在“其他存活空闲 Bot”，否则不允许从现存活 Bot 换到死 Bot。
+    //  旁观者没有存活空闲 Bot 时仍进入第五步，由第五步尝试死亡 Bot。
+    if (idle)
+    {
+        if (!FindJoinBot(client, -1, true, false))
+        {
+            TPrintCenter(client, "NoFreeBot");
+            return;
+        }
+    }
+    else if (!FindJoinBot(client, -1, true, false)
+          && !FindJoinBot(client, -1, false, false))
+    {
+        TPrintCenter(client, "NoFreeBot");
+        return;
+    }
+
+    // 第四步：闲置者先标记当前 Bot，再清除该玩家名下所有 Bot。
+    if (idle)
+    {
+        AddJoinMark(client, idleBot);
+        ClearJoinTeamIdleBots(client);
+    }
+
+    int targetChar = -1;
+    if (characterName[0] != '\0')
+        targetChar = CharacterNameToId(characterName);
+
+    int bot = 0;
+
+    if (targetChar >= 0)
+    {
+        // 带名字：对应角色存活 → 其他存活 → 对应角色死亡 → 其他死亡。
+        bot = FindJoinBot(client, targetChar, true, true);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, true, false);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, false, true);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, false, false);
+    }
+    else
+    {
+        // 不带名字（或无法识别的名字）：任意存活 → 任意死亡。
+        bot = FindJoinBot(client, -1, true, false);
+        if (!bot)
+            bot = FindJoinBot(client, -1, false, false);
+    }
+
+    if (!bot)
+    {
+        TPrintCenter(client, "NoFreeBot");
+        return;
+    }
+
+    AttachJoinBot(client, bot, !IsPlayerAlive(bot));
+}
+
+public MRESReturn Hook_ClientCommand_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+{
+    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis) || IsFakeClient(pThis))
+        return MRES_Ignored;
+    if (hParams == null)
+        return MRES_Ignored;
+
+    // 这是一个 int 返回值函数。只要稍后可能返回 MRES_Supercede，
+    // 就必须先设置返回值，否则 DHooks 会报
+    // "Tried to override return value without return value being set"。
+    if (hReturn != null)
+        hReturn.Value = 1;
+
+    char command[32];
+    if (!ReadCommandArg(hParams, 0, command, sizeof command))
+        return MRES_Ignored;
+    if (!StrEqual(command, "jointeam", false))
+        return MRES_Ignored;
+
+    // 老玩家恢复阶段：和 sm 指令一样禁用所有 jointeam（1/2/3）。
+    if (IsOldPhaseRestrictionActive())
+    {
+        TPrintHint(pThis, "Restoring");
+        return MRES_Supercede;
+    }
+
+    int argc = ReadCommandArgCount(hParams);
+    if (argc < 2)
+        return MRES_Ignored;
+
+    char teamArg[32];
+    if (!ReadCommandArg(hParams, 1, teamArg, sizeof teamArg))
+        return MRES_Ignored;
+
+    int team = ParseJoinTeamValue(teamArg);
+
+    // 保留原有 jointeam 3 行为：PvP 模式交给插件的 !join3 逻辑，其余模式交给引擎。
+    if (team == TEAM_INFECTED)
     {
         if (IsPvPMode())
         {
-            Cmd_Join3(client, 0);
-            return Plugin_Stop;
+            Cmd_Join3(pThis, 0);
+            return MRES_Supercede;
         }
-        return Plugin_Continue;
+        return MRES_Ignored;
     }
 
-    return Plugin_Continue;
+    if (team != TEAM_SURVIVOR)
+        return MRES_Ignored;
+
+    // 已经是生还者：静默吞掉（包括死亡生还者）。
+    if (GetClientTeam(pThis) == TEAM_SURVIVOR)
+        return MRES_Supercede;
+
+    // 感染者：只拦截 + 白字，不作为闲置者处理。
+    if (GetClientTeam(pThis) == TEAM_INFECTED)
+    {
+        TPrintCenter(pThis, "JoinTeamInfectedBlocked");
+        return MRES_Supercede;
+    }
+
+    // 其余按旁观者处理；正常 ClientCommand 只会到这里。
+    char characterName[32];
+    characterName[0] = '\0';
+    if (argc >= 3)
+        ReadCommandArg(hParams, 2, characterName, sizeof characterName);
+
+    int idleBot = GetBotOfIdlePlayer(pThis);
+    HandleJoinTeam2(pThis, characterName, idleBot);
+    return MRES_Supercede;
 }
+
 
 /**
  * 新地图开始加载完成时调用
@@ -1291,6 +1570,9 @@ public Action OnJoinTeam(int client, const char[] command, int argc)
 public void OnMapStart()
 {
     g_bMapTransition = false;
+
+    for (int i = 1; i <= MaxClients; i++)
+        ClearJoinMarks(i);
 
     DebugLog("[Scenario] === OnMapStart 进入 === 过关标记=%d 当前场景标志(上一图)=%d",
              g_bIsCampaignTransition, g_bRestoreSkipSpawnCheck);
@@ -1648,6 +1930,9 @@ public void OnClientPutInServer(int client)
         return;
     }
 
+    // 用第一个真实玩家取得 CTerrorPlayer vtable，建立引擎级 jointeam Hook。
+    SetupJoinTeamDetour(client);
+
     // ★ 新玩家旁观者初始化：不依赖 All_round_automatic_faction，
     //   在整套新玩家分配逻辑之前无条件执行（1 秒后，引擎 ClientActive 已完成）。
     CreateTimer(1.0, Timer_PrepareNewPlayerSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
@@ -1948,6 +2233,9 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 
     int newTeam = event.GetInt("team");
     int oldTeam = event.GetInt("oldteam");
+
+    if (newTeam == TEAM_SURVIVOR || newTeam == TEAM_INFECTED)
+        ClearJoinMarks(client);
 
     DebugLog("[PlayerTeam] client=%d %d -> %d auto=%d old=%d blocked=%d tags=%d",
              client, oldTeam, newTeam, g_bAutoTeamChange[client], g_bIsOldPlayer[client],
@@ -5003,6 +5291,8 @@ void InitData()
     if (!hGameData)
         SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
 
+    g_bWindowsServer = (hGameData.GetOffset("OS") == 0);
+
     // 获取 CDirector 全局实例地址
     g_pDirector = hGameData.GetAddress("CDirector");
     if (!g_pDirector)
@@ -5213,6 +5503,7 @@ void ResetClientState(int client)
 
     // ---- 玩家标记（老玩家处理完成 / 已尝试分配 / 成功分配）----
     ClearTags(client);
+    ClearJoinMarks(client);
 
     // ---- 老玩家处置模块 ----
     g_bIsOldPlayer[client]      = false;
@@ -6427,6 +6718,8 @@ public void Event_KickAfkPlayerDisconnect(Event event, const char[] name, bool d
  */
 public void Event_KickAfkRoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
+    for (int i = 1; i <= MaxClients; i++)
+        ClearJoinMarks(i);
     KickAfk_ResetAllCounters();
 }
 

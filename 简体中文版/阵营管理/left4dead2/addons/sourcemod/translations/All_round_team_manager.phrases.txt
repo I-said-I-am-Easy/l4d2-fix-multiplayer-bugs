@@ -2,7 +2,7 @@
 {
 	"SurvivorFull"
 	{
-		"chi"	"生还者队伍的玩家已达上限！"
+		"chi"	"生还者阵营的玩家数量已经达到上限。"
 		"zho"	"生還者隊伍的玩家已達上限！"
 		"en"	"The survivor team is full!"
 		"jp"	"サバイバーチームは満員です！"
@@ -82,7 +82,7 @@
 	}
 	"NoFreeBot"
 	{
-		"chi"	"场上没有可接管的生还者机器人了"
+		"chi"	"场上已经没有空闲的生还者bot了"
 		"zho"	"場上沒有可接管的生還者機器人了"
 		"en"	"There are no survivor bots left to take over."
 		"jp"	"引き継げるサバイバーBotがもういません。"
@@ -368,5 +368,11 @@
 		"en"	"[Warning]"
 		"jp"	"[警告]"
 	}
-}
 
+	"JoinTeamInfectedBlocked"
+	{
+		"chi"	"服务器禁止直接从感染者加入至生还者"
+		"en"	"You cannot join the survivors directly from the infected team on this server."
+		"jp"	"このサーバーでは感染者から直接サバイバーに加入できません。"
+	}
+}

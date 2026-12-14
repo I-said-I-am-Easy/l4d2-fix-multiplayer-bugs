@@ -17,6 +17,16 @@
 	{
 		"Functions"
 		{
+			/* CTerrorPlayer::ClientCommand(CCommand const&)
+			 * 玩家控制台命令入口；jointeam 2 的命名/未命名分支都在这里。
+			 */
+			"CTerrorPlayer::ClientCommand"
+			{
+				"signature"	"CTerrorPlayer::ClientCommand"
+				"callconv"	"thiscall"
+				"return"		"int"
+				"this"		"entity"
+			}
 			"DD::CDirector::OnChangeMissionVote"
 			{
 				"signature"	"CDirector::OnChangeMissionVote"
@@ -320,6 +330,11 @@
 
 		"Signatures"
 		{
+			"CTerrorPlayer::ClientCommand"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer13ClientCommandERK8CCommand"
+			}
 			"CDirector::OnChangeMissionVote"
 			{
 				"library"	"server"

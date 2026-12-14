@@ -1,3 +1,9 @@
+/*
+ * Copyright (C) 2026 l4d2_fix_multiplayer_bugs contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * This file contains code derived from several third-party plugins.
+ * See THIRD_PARTY_NOTICES.md for attribution and license status.
+ */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (all-round team manager)
 // Plugin version: 1.0
@@ -18,7 +24,7 @@
 //   6. Automatic faction assignment — newly joined players are assigned a faction automatically (All_round_automatic_faction: 0=no assignment 1=survivor priority 2=infected priority 3=balanced)
 //   7. AFK auto-move to spectator — standalone cvar All_round_director_afk_timeout, locks director_afk_timeout
 //   8. AFK auto-kick — integrated from l4d2_kick_afk_player: spectators are kicked on timeout (admins immune/admins included)
-//   9. jointeam interception — smart handling of jointeam2 (blocks survivors from using it / checks whether the target Bot exists / checks whether the survivor team is full); in modes where players may play as infected, jointeam3 uses the !join3 logic instead
+//   9. jointeam engine interception — CTerrorPlayer::ClientCommand takes over jointeam 2 and handles restoration blocking, player caps, free Bots and mark rotation
 //
 // Extracted from: bots (survivor bot management and equipment giving), l4d2_kick_afk_player (kick idle players)
 // Recommended companion: control_zombies (or All_round_control_zombies) (unlocks versus gameplay in campaign mode; if that plugin is not loaded, be sure to keep the infected player count at 0 in non-versus modes, otherwise the server will crash as soon as any player plays as infected!!)
@@ -376,8 +382,14 @@ bool   g_bAfkNoticeSent[MAXPLAYERS + 1];           // Whether the "about to be k
 bool   g_bAfkNoticeSpectator[MAXPLAYERS + 1];      // Whether the player was on the spectator team when the warning was announced
 float  g_fAfkHintSuppressUntil[MAXPLAYERS + 1];    // Do not refresh the countdown hint before this time (the player just acted)
 
-// ==================== jointeam command interception ====================
-bool   g_bSimulatingJoinTeam;    // Whether a character-less jointeam 2 is being simulated (prevents recursion)
+// ==================== jointeam engine hook ====================
+StringMap g_hJoinMarks[MAXPLAYERS + 1]; // Per-player attach mark counts for each survivor Bot
+Handle g_hDHClientCommand;       // Engine-level detour for CTerrorPlayer::ClientCommand
+bool   g_bJoinTeamHookReady;     // Whether the engine hook has been created
+bool   g_bWindowsServer;         // Whether the server is Windows (read from gamedata OS)
+
+#define JOIN_TEAM_VTABLE_WINDOWS 396
+#define CCOMMAND_ARG0_OFFSET     0x408
 
 // ==================== Weapon assignment enum structs ====================
 // Weapon slot configuration: the CVar of each slot, the allowed weapon count, and the list of allowed weapon indices
@@ -584,11 +596,10 @@ public void OnPluginStart()
     g_bIsCampaignTransition  = false;
     g_bRestoreSkipSpawnCheck = false;
 
-    // jointeam command interception: prevent players from switching teams directly
 
     AddCommandListener(Command_ChangeLevel, "changelevel");
     AddCommandListener(Command_ChangeLevel, "changelevel2");
-    AddCommandListener(OnJoinTeam, "jointeam");
+    // jointeam is handled by the engine-level CTerrorPlayer::ClientCommand detour (see SetupJoinTeamDetour)
 
     // Bind the ConVar change callbacks
     g_cSurLimit.AddChangeHook(OnSurvivorLimitChanged);    // Watch for external changes to survivor_limit
@@ -716,7 +727,7 @@ public void OnPluginEnd()
     }
 
     // ========== 3. Remove command listeners and user message hooks ==========
-    RemoveCommandListener(OnJoinTeam, "jointeam");
+
     UnhookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
     // ========== 4. Release the director_afk_timeout lock and restore the original value ==========
@@ -1140,11 +1151,6 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
     return Plugin_Continue;
 }
 
-/**
- * Intercepts the jointeam command
- * - jointeam 2: smart handling (block survivors from using it / check whether the target Bot exists / check whether survivors are full)
- * - jointeam 3: only intercept in modes where the game lets players play infected; use the plugin's !join3 logic instead (cooldown, cap, etc.)
- */
 // Character name to character ID (used by the jointeam 2 <character name> check)
 int CharacterNameToId(const char[] name)
 {
@@ -1159,134 +1165,404 @@ int CharacterNameToId(const char[] name)
     return -1;
 }
 
-// Check whether the survivor team has a living member with the given character ID (including Bots and players)
-bool HasSurvivorCharacter(int charId)
+// ============================================================================
+//  jointeam interception at the engine level (CTerrorPlayer::ClientCommand)
+//
+//  Do not use AddCommandListener here:
+//    Player commands are finally handled by CTerrorPlayer::ClientCommand(const CCommand &).
+//    Both the unnamed and named jointeam 2 branches split inside that function, and only
+//    this layer can see both the character argument and the actual command.
+//
+//  Do not hook CTerrorPlayer::HandleCommand_JoinTeam:
+//    That lower-level function is mainly used by jointeam 3, ReplaceWithBot and internal
+//    engine restoration. A player's jointeam 2 command does not pass through it.
+// ============================================================================
+
+void SetupJoinTeamDetour(int client)
 {
-    for (int i = 1; i <= MaxClients; i++)
+    if (g_bJoinTeamHookReady)
+        return;
+
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    Address func = Address_Null;
+
+    if (g_bWindowsServer)
     {
-        if (IsClientInGame(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i))
+        Address base = GetEntityAddress(client);
+        if (!base)
+            return;
+
+        Address vtable = view_as<Address>(LoadFromAddress(base, NumberType_Int32));
+        if (!vtable)
+            return;
+
+        func = view_as<Address>(LoadFromAddress(
+            view_as<Address>(view_as<int>(vtable) + JOIN_TEAM_VTABLE_WINDOWS * 4),
+            NumberType_Int32));
+
+        if (!func)
         {
-            if (GetCharacter(i) == charId)
-                return true;
+            LogError("[JoinTeam] Could not read ClientCommand from vtable[%d]", JOIN_TEAM_VTABLE_WINDOWS);
+            return;
         }
     }
-    return false;
+
+    g_hDHClientCommand = DHookCreateDetour(func, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    if (g_hDHClientCommand == null)
+    {
+        LogError("[JoinTeam] DHookCreateDetour(ClientCommand) failed");
+        return;
+    }
+
+    if (!g_bWindowsServer)
+    {
+        GameData hGd = new GameData(GAMEDATA);
+        if (hGd == null)
+        {
+            LogError("[JoinTeam] Could not load gamedata for the ClientCommand signature");
+            delete g_hDHClientCommand;
+            g_hDHClientCommand = null;
+            return;
+        }
+
+        if (!DHookSetFromConf(g_hDHClientCommand, hGd, SDKConf_Signature, "CTerrorPlayer::ClientCommand"))
+        {
+            LogError("[JoinTeam] Signature CTerrorPlayer::ClientCommand was not found");
+            delete hGd;
+            delete g_hDHClientCommand;
+            g_hDHClientCommand = null;
+            return;
+        }
+
+        delete hGd;
+    }
+
+    DHookAddParam(g_hDHClientCommand, HookParamType_ObjectPtr);
+
+    if (!DHookEnableDetour(g_hDHClientCommand, false, Hook_ClientCommand_Pre))
+    {
+        LogError("[JoinTeam] DHookEnableDetour(ClientCommand, Pre) failed");
+        delete g_hDHClientCommand;
+        g_hDHClientCommand = null;
+        return;
+    }
+
+    g_bJoinTeamHookReady = true;
+    DebugLog("[JoinTeam] ClientCommand hook created (%s)", g_bWindowsServer ? "vtable" : "signature");
 }
 
-// Check whether the survivor team has a living, free Bot with the given character ID that is not attached to any player
-bool HasFreeSurvivorBot(int charId)
+// Read argument index from the CCommand object (0 = command name).
+bool ReadCommandArg(DHookParam hParams, int index, char[] buffer, int maxlen)
 {
-    for (int i = 1; i <= MaxClients; i++)
+    buffer[0] = '\0';
+    if (maxlen <= 0)
+        return false;
+
+    Address cmd = hParams.GetAddress(1);
+    if (!cmd)
+        return false;
+
+    int ptr = LoadFromAddress(
+        view_as<Address>(view_as<int>(cmd) + CCOMMAND_ARG0_OFFSET + index * 4),
+        NumberType_Int32);
+    if (!ptr)
+        return false;
+
+    Address addr = view_as<Address>(ptr);
+    int n = 0;
+    while (n < maxlen - 1)
     {
-        if (IsClientInGame(i) && IsFakeClient(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i))
-        {
-            if (GetCharacter(i) == charId && GetIdlePlayerOfBot(i) == 0)
-                return true;
-        }
+        int c = LoadFromAddress(view_as<Address>(view_as<int>(addr) + n), NumberType_Int8);
+        if (!c)
+            break;
+        buffer[n] = view_as<char>(c);
+        n++;
     }
-    return false;
+    buffer[n] = '\0';
+    return n > 0;
 }
 
-// Check whether the given character has a Bot attached by a player (idler) or played by a player (survivor)
-public Action OnJoinTeam(int client, const char[] command, int argc)
+int ReadCommandArgCount(DHookParam hParams)
 {
-    if (!argc)
-        return Plugin_Continue;
+    Address cmd = hParams.GetAddress(1);
+    if (!cmd)
+        return 0;
 
-    int targetTeam = GetCmdArgInt(1);
+    return LoadFromAddress(cmd, NumberType_Int32);
+}
 
-    // jointeam 2 (join survivors)
-    if (targetTeam == 2)
+int ParseJoinTeamValue(const char[] value)
+{
+    if (StrEqual(value, "Survivor", false))
+        return TEAM_SURVIVOR;
+    if (StrEqual(value, "Infected", false))
+        return TEAM_INFECTED;
+    if (StrEqual(value, "Spectator", false))
+        return TEAM_SPECTATOR;
+
+    return StringToInt(value);
+}
+
+// ============================================================================
+//  Per-player mark table: player UserID + survivor Bot UserID -> count
+//
+//  Every time an idle player leaves the Bot currently attached to them, that Bot
+//  receives one mark. The next selection prefers the same category of Bot with
+//  the fewest marks, producing a round-robin over equal candidates.
+//  Keys use the Bot UserID because a client index can be reused.
+// ============================================================================
+
+void ClearJoinMarks(int client)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null)
+        return;
+
+    g_hJoinMarks[client].Clear();
+}
+
+int GetJoinMark(int client, int bot)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null
+        || bot < 1 || bot > MaxClients || !IsClientInGame(bot))
+        return 0;
+
+    char key[16];
+    IntToString(GetClientUserId(bot), key, sizeof key);
+
+    int value = 0;
+    g_hJoinMarks[client].GetValue(key, value);
+    return value;
+}
+
+void AddJoinMark(int client, int bot)
+{
+    if (client < 1 || client > MaxClients || g_hJoinMarks[client] == null
+        || bot < 1 || bot > MaxClients || !IsClientInGame(bot))
+        return;
+
+    char key[16];
+    IntToString(GetClientUserId(bot), key, sizeof key);
+
+    int value = 0;
+    g_hJoinMarks[client].GetValue(key, value);
+    g_hJoinMarks[client].SetValue(key, value + 1);
+}
+
+// Remove every survivor Bot binding that belongs to this player (do not delete the Bots).
+void ClearJoinTeamIdleBots(int client)
+{
+    int userid = GetClientUserId(client);
+    if (!userid)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
     {
-        // Anti-recursion: pass straight through when simulating jointeam 2 without a character
-        if (g_bSimulatingJoinTeam)
-            return Plugin_Continue;
+        if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != TEAM_SURVIVOR)
+            continue;
 
-        // Block survivor players from using jointeam 2
-        if (GetClientTeam(client) == TEAM_SURVIVOR)
-            return Plugin_Stop;
+        if (GetEntProp(i, Prop_Send, "m_humanSpectatorUserID") != userid)
+            continue;
 
-        // Non-idle players (infected/spectators): check whether the survivor player count reached the cap
-        // Idle players (attached to a survivor Bot) skip this check
-        int faction = GetEffectiveFaction(client);
-        if (faction != TEAM_IDLE)
+        if (g_hSDK_SurvivorBot_ResetHumanSpectator != null)
+            SDKCall(g_hSDK_SurvivorBot_ResetHumanSpectator, i);
+        else
+            SetEntProp(i, Prop_Send, "m_humanSpectatorUserID", 0);
+    }
+}
+
+// Pick the candidate with the fewest marks. Ties use the lowest client index so
+// repeated commands eventually visit every equal candidate.
+int FindJoinBot(int client, int charId, bool alive, bool requireChar)
+{
+    int best = 0;
+    int bestMark = 0x7FFFFFFF;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != TEAM_SURVIVOR)
+            continue;
+        if (IsPlayerAlive(i) != alive)
+            continue;
+        if (GetIdlePlayerOfBot(i) != 0)
+            continue;
+        if (requireChar && GetCharacter(i) != charId)
+            continue;
+
+        int mark = GetJoinMark(client, i);
+        if (!best || mark < bestMark || (mark == bestMark && i < best))
         {
-            int maxSurvivor = g_iCvars[Cvar_MaxSurvivor];
-            if (maxSurvivor > 0 && GetSurvivorPlayerCount() >= maxSurvivor)
-            {
-                TPrintCenter(client, "SurvivorFull");
-                return Plugin_Stop;
-            }
+            best = i;
+            bestMark = mark;
         }
-
-        // Get the character name argument (jointeam 2 <character name>)
-        char charName[32];
-        GetCmdArg(2, charName, sizeof(charName));
-        int targetCharId = -1;
-        if (charName[0] != '\0')
-            targetCharId = CharacterNameToId(charName);
-
-        // Character name given: three-branch check
-        if (targetCharId != -1)
-        {
-            // Case 1: no member of that character exists → center-screen hint and block
-            if (!HasSurvivorCharacter(targetCharId))
-            {
-                TPrintCenter(client, "NoRoleBot");
-                return Plugin_Stop;
-            }
-
-            // Case 2: exists but all attached/played (no free Bot) → center-screen hint and block
-            if (!HasFreeSurvivorBot(targetCharId))
-            {
-                TPrintCenter(client, "NoRoleBot");
-                return Plugin_Stop;
-            }
-
-            // Case 3: exists and a free Bot is available
-            // Count living members of that character: if only 1 (the only free Bot), pass through and let the game take over
-            // Only with several (some played/attached by players) must jointeam 2 without a character be simulated
-            int charCount = 0;
-            for (int i = 1; i <= MaxClients; i++)
-            {
-                if (IsClientInGame(i) && GetClientTeam(i) == TEAM_SURVIVOR && IsPlayerAlive(i) && GetCharacter(i) == targetCharId)
-                    charCount++;
-            }
-
-            if (charCount == 1)
-            {
-                // Only one free Bot of that character; pass through and the game natively takes it over
-                return Plugin_Continue;
-            }
-            else
-            {
-                // Several members of that character; simulate jointeam 2 without a character
-                g_bSimulatingJoinTeam = true;
-                FakeClientCommand(client, "jointeam 2");
-                g_bSimulatingJoinTeam = false;
-                return Plugin_Stop;
-            }
-        }
-
-        // No character name given: normal flow (the cap check was already handled uniformly above)
-        return Plugin_Continue;
     }
 
-    // jointeam 3 (join infected)
-    // Only intercept in modes where the game natively lets players play infected (versus / scavenge and related mutations),
-    // using the plugin's !join3 logic instead (cooldown, cap and other checks). Other modes go to the game natively.
-    if (targetTeam == 3)
+    return best;
+}
+
+// Living Bot: attach to spectate target and send the native takeover panel.
+// Dead Bot: take it over directly, without the panel.
+void AttachJoinBot(int client, int bot, bool dead)
+{
+    if (dead)
+    {
+        TakeOverDeadBot(client, bot);
+        return;
+    }
+
+    SetHumanSpec(bot, client);
+    SetPlayerObserverMode(client, 5);
+    SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
+    WriteTakeoverPanel(client, bot);
+}
+
+// Full jointeam 2 handling; the native ClientCommand has already been superseded.
+void HandleJoinTeam2(int client, const char[] characterName, int idleBot)
+{
+    bool idle = (idleBot != 0);
+    int maxSurvivor = g_iCvars[Cvar_MaxSurvivor];
+
+    // Non-idle players must respect the survivor player cap. Idle players only
+    // change the Bot they are attached to and do not consume another slot.
+    if (!idle && (maxSurvivor <= 0 || GetSurvivorPlayerCount() >= maxSurvivor))
+    {
+        TPrintCenter(client, "SurvivorFull");
+        return;
+    }
+
+    // Step 3:
+    //   An idler must have another living free Bot; this prevents an idler from
+    //   moving from a living Bot to a dead Bot. A plain spectator may continue
+    //   to step 5 so that dead Bots remain a fallback.
+    if (idle)
+    {
+        if (!FindJoinBot(client, -1, true, false))
+        {
+            TPrintCenter(client, "NoFreeBot");
+            return;
+        }
+    }
+    else if (!FindJoinBot(client, -1, true, false)
+          && !FindJoinBot(client, -1, false, false))
+    {
+        TPrintCenter(client, "NoFreeBot");
+        return;
+    }
+
+    // Step 4: mark the current Bot, then release every Bot bound to this player.
+    if (idle)
+    {
+        AddJoinMark(client, idleBot);
+        ClearJoinTeamIdleBots(client);
+    }
+
+    int targetChar = -1;
+    if (characterName[0] != '\0')
+        targetChar = CharacterNameToId(characterName);
+
+    int bot = 0;
+
+    if (targetChar >= 0)
+    {
+        // Named: matching living -> any living -> matching dead -> any dead.
+        bot = FindJoinBot(client, targetChar, true, true);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, true, false);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, false, true);
+        if (!bot)
+            bot = FindJoinBot(client, targetChar, false, false);
+    }
+    else
+    {
+        // Unnamed (or unknown name): any living -> any dead.
+        bot = FindJoinBot(client, -1, true, false);
+        if (!bot)
+            bot = FindJoinBot(client, -1, false, false);
+    }
+
+    if (!bot)
+    {
+        TPrintCenter(client, "NoFreeBot");
+        return;
+    }
+
+    AttachJoinBot(client, bot, !IsPlayerAlive(bot));
+}
+
+public MRESReturn Hook_ClientCommand_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+{
+    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis) || IsFakeClient(pThis))
+        return MRES_Ignored;
+    if (hParams == null)
+        return MRES_Ignored;
+
+    // ClientCommand returns int. Set the return value before any MRES_Supercede,
+    // otherwise DHooks reports "Tried to override return value without return value being set".
+    if (hReturn != null)
+        hReturn.Value = 1;
+
+    char command[32];
+    if (!ReadCommandArg(hParams, 0, command, sizeof command))
+        return MRES_Ignored;
+    if (!StrEqual(command, "jointeam", false))
+        return MRES_Ignored;
+
+    // During old-player restoration, disable every jointeam command (1/2/3), just
+    // like the other plugin commands blocked in that phase.
+    if (IsOldPhaseRestrictionActive())
+    {
+        TPrintHint(pThis, "Restoring");
+        return MRES_Supercede;
+    }
+
+    int argc = ReadCommandArgCount(hParams);
+    if (argc < 2)
+        return MRES_Ignored;
+
+    char teamArg[32];
+    if (!ReadCommandArg(hParams, 1, teamArg, sizeof teamArg))
+        return MRES_Ignored;
+
+    int team = ParseJoinTeamValue(teamArg);
+
+    // Preserve the previous jointeam 3 behavior: PvP modes use the plugin !join3 logic;
+    // other modes are handed to the engine.
+    if (team == TEAM_INFECTED)
     {
         if (IsPvPMode())
         {
-            Cmd_Join3(client, 0);
-            return Plugin_Stop;
+            Cmd_Join3(pThis, 0);
+            return MRES_Supercede;
         }
-        return Plugin_Continue;
+        return MRES_Ignored;
     }
 
-    return Plugin_Continue;
+    if (team != TEAM_SURVIVOR)
+        return MRES_Ignored;
+
+    // Survivors (including dead survivors): silently consume the command.
+    if (GetClientTeam(pThis) == TEAM_SURVIVOR)
+        return MRES_Supercede;
+
+    // Infected: block and show a white center-screen message.
+    if (GetClientTeam(pThis) == TEAM_INFECTED)
+    {
+        TPrintCenter(pThis, "JoinTeamInfectedBlocked");
+        return MRES_Supercede;
+    }
+
+    char characterName[32];
+    characterName[0] = '\0';
+    if (argc >= 3)
+        ReadCommandArg(hParams, 2, characterName, sizeof characterName);
+
+    int idleBot = GetBotOfIdlePlayer(pThis);
+    HandleJoinTeam2(pThis, characterName, idleBot);
+    return MRES_Supercede;
 }
+
 
 /**
  * Called when the new map has finished loading
@@ -1295,6 +1571,9 @@ public Action OnJoinTeam(int client, const char[] command, int argc)
 public void OnMapStart()
 {
     g_bMapTransition = false;
+
+    for (int i = 1; i <= MaxClients; i++)
+        ClearJoinMarks(i);
 
     DebugLog("[Scenario] === OnMapStart entered === campaign flag=%d current scenario flag (previous map)=%d",
              g_bIsCampaignTransition, g_bRestoreSkipSpawnCheck);
@@ -1652,6 +1931,9 @@ public void OnClientPutInServer(int client)
         return;
     }
 
+    // Use the first real player to get the CTerrorPlayer vtable and create the engine-level jointeam hook.
+    SetupJoinTeamDetour(client);
+
     // ★ New player spectator initialization: independent of All_round_automatic_faction,
     //   runs unconditionally before the whole new player assignment logic (1 second later, the engine's ClientActive is done).
     CreateTimer(1.0, Timer_PrepareNewPlayerSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
@@ -1952,6 +2234,9 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 
     int newTeam = event.GetInt("team");
     int oldTeam = event.GetInt("oldteam");
+
+    if (newTeam == TEAM_SURVIVOR || newTeam == TEAM_INFECTED)
+        ClearJoinMarks(client);
 
     DebugLog("[PlayerTeam] client=%d %d -> %d auto=%d old=%d blocked=%d tags=%d",
              client, oldTeam, newTeam, g_bAutoTeamChange[client], g_bIsOldPlayer[client],
@@ -5010,6 +5295,8 @@ void InitData()
     if (!hGameData)
         SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
 
+    g_bWindowsServer = (hGameData.GetOffset("OS") == 0);
+
     // Get the CDirector global instance address
     g_pDirector = hGameData.GetAddress("CDirector");
     if (!g_pDirector)
@@ -5220,6 +5507,7 @@ void ResetClientState(int client)
 
     // ---- Player tags (old player handled / assignment attempted / assignment succeeded)----
     ClearTags(client);
+    ClearJoinMarks(client);
 
     // ---- Old player handling module ----
     g_bIsOldPlayer[client]      = false;
@@ -6435,6 +6723,8 @@ public void Event_KickAfkPlayerDisconnect(Event event, const char[] name, bool d
  */
 public void Event_KickAfkRoundEnd(Event event, const char[] name, bool dontBroadcast)
 {
+    for (int i = 1; i <= MaxClients; i++)
+        ClearJoinMarks(i);
     KickAfk_ResetAllCounters();
 }
 
