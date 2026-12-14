@@ -38,8 +38,8 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 Each plugin directory is self-contained. Merge its `left4dead2` folder into the server root and follow the plugin's own README for dependencies and load order.
 
-Third-party plugins and extensions remain under their original authors' licenses.
+SourceMod plugin components are treated as GPLv3-compatible derivative works; separately licensed components are listed in THIRD_PARTY_NOTICES.md.
 
 ## License
 
-This repository is licensed under **GPL-3.0-or-later**. Third-party components remain under their original licenses; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+This repository is licensed under **GPL-3.0-or-later**. SourceMod plugin components are treated as GPLv3-compatible derivative works; see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

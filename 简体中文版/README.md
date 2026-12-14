@@ -40,7 +40,7 @@
 
 每个插件目录都是独立结构，把其中的 `left4dead2` 合并到服务器根目录即可。依赖和加载顺序见各插件自己的 `README.md`。
 
-第三方插件和扩展遵循各自原作者的许可。
+SourceMod 插件组件按 GPLv3 兼容衍生作品处理；单独许可的组件见 THIRD_PARTY_NOTICES.md。
 
 ## License
 
