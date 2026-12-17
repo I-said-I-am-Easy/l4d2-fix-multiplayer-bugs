@@ -78,50 +78,6 @@
 			}
 
 
-			/* CBasePlayer::SetObserverMode(int)
-			 *
-			 * 引擎设置观察者模式的唯一正规入口：会校验模式、按队伍修正，
-			 * 并向客户端发送切换 HUD 所需的消息。
-			 * 直接写网络属性 m_iObserverMode 不会发出这些消息，
-			 * 客户端因此不会进入观察者 HUD（也就不会显示原版的
-			 * "按住 X 以扮演"提示）。
-			 */
-			"DD::CBasePlayer::SetObserverMode"
-			{
-				"signature"	"CBasePlayer::SetObserverMode"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"mode"
-					{
-						"type"	"int"
-					}
-				}
-			}
-			/* CCollisionProperty::SetSolid(SolidType_t)
-			 *
-			 * 引擎设置实体"实心类型"的正规入口：
-			 *   1) 改 m_nSolidType（m_Collision+0x22），走引擎的变更通知
-			 *   2) 调 CBaseEntity::CollisionRulesChanged 刷新物理过滤
-			 * 直接写网络属性 m_nSolidType 不会走这条路径，
-			 * 实体仍留在实心列表里 → 引擎每帧打印 "in solid list (not solid)"。
-			 */
-			"DD::CCollisionProperty::SetSolid"
-			{
-				"signature"	"CCollisionProperty::SetSolid"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"address"
-				"arguments"
-				{
-					"solidType"
-					{
-						"type"	"int"
-					}
-				}
-			}
 			/* CTerrorPlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
 			 *
 			 * 每个 usercmd 调用一次，能拿到 CUserCmd，从中读出 mousedx/mousedy
@@ -155,52 +111,6 @@
 				"this"		"entity"
 			}
 
-			"DD::SurvivorBot::SetHumanSpectator"
-			{
-				"signature"	"SurvivorBot::SetHumanSpectator"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"AFKPlayer"
-					{
-						"type"	"cbaseentity"
-					}
-				}
-			}
-
-
-			"DD::CBasePlayer::StartObserverMode"
-			{
-				"signature"	"CBasePlayer::StartObserverMode"
-				"callconv"	"thiscall"
-				"return"	"int"
-				"this"		"entity"
-				"arguments"
-				{
-					"mode"
-					{
-						"type"	"int"
-					}
-				}
-			}
-
-
-			"DD::CBasePlayer::SetModel"
-			{
-				"signature"	"CBasePlayer::SetModel"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"modelname"
-					{
-						"type"	"charptr"
-					}
-				}
-			}
 
 			"DD::CTerrorPlayer::GiveDefaultItems"
 			{
@@ -279,45 +189,6 @@
 				"windows"	"117" // 0x75
 			}
 
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_hWeaponHandle"
-			{
-				"linux"		"16272"
-				"windows"	"16292"
-			}
-
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_iRestoreAmmo"
-			{
-				"linux"		"16276"
-				"windows"	"16296"
-			}
-
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_restoreWeaponID"
-			{
-				"linux"		"16280"
-				"windows"	"16300"
-			}
-
-			/**
-			* 搜索字符串 "PainLevel:Critical"
-			**/
-			"m_hHiddenWeapon"
-			{
-				"linux"		"16288"
-				"windows"	"16308"
-			}
-
-			/**
-			* 搜索字符串 "takeover_survivor_bar"
-			**/
-			"m_isOutOfCheckpoint"
-			{
-				"linux"		"14820"
-				"windows"	"14840"
-			}
-
 			/**
 			* 搜索字符串 "#L4D_Scenario_Restart"
 			**/
@@ -365,19 +236,20 @@
 			}
 
 
-			/* CBasePlayer::SetObserverMode(int) */
+			/* CBasePlayer::SetObserverMode(int)
+			 *
+			 * 引擎设置观察者模式的唯一正规入口：会校验模式、按队伍修正，
+			 * 并向客户端发送切换 HUD 所需的消息。
+			 * 直接写网络属性 m_iObserverMode 不会发出这些消息，
+			 * 客户端因此不会进入观察者 HUD（也就不会显示原版的
+			 * "按住 X 以扮演"提示）。
+			 */
 			"CBasePlayer::SetObserverMode"
 			{
 				"library"	"server"
 				"linux"		"@_ZN11CBasePlayer15SetObserverModeEi"
 "windows"	"\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x83\xC4\x04\x55\x8B\x6B\x04\x89\x6C\x24\x04\x8B\xEC\x81\xEC\x18\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x8B\x43\x08\x56\x57\x8B\xF1\x83\xF8\x06\x0F\x87"
 			/* 53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 81 EC 18 01 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 43 08 56 57 8B F1 83 F8 06 0F 87 */
-			}
-			/* CCollisionProperty::SetSolid(SolidType_t) */
-			"CCollisionProperty::SetSolid"
-			{
-				"library"	"server"
-				"linux"		"@_ZN18CCollisionProperty8SetSolidE11SolidType_t"
 			}
 			/* CTerrorPlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper) */
 			"CTerrorPlayer::PlayerRunCommand"
@@ -411,15 +283,6 @@
 				"linux"		"@_ZN13CTerrorPlayer12RoundRespawnEv"
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x84\x2A\x75\x2A\x8B\x2A\xE8\x2A\x2A\x2A\x2A\xC6\x86"
 				/* ? ? ? ? ? ? ? ? E8 ? ? ? ? 84 ? 75 ? 8B ? E8 ? ? ? ? C6 86 */
-			}
-
-			/* CCSPlayer::State_Transition(CSPlayerState) */
-			"CCSPlayer::State_Transition"
-			{
-				"library"	"server"
-				"linux"		"@_ZN9CCSPlayer16State_TransitionE13CSPlayerState"
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x86\x2A\x2A\x2A\x2A\x57\x8B\x2A\x2A\x85\x2A\x74\x2A\x83"
-				/* ? ? ? ? ? ? 8B 86 ? ? ? ? 57 8B ? ? 85 ? 74 ? 83 */
 			}
 
 			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this) */
@@ -473,15 +336,6 @@
 				/* 55 8B EC 83 EC 0C 56 8B F1 8B 86 24 1D 00 00 C1 E8 03 A8 01 75 ?? 8B 8E 38 01 00 00 C1 E9 0B F6 C1 01 */
 			}
 
-
-			/* CBasePlayer::SetModel(CBasePlayer *__hidden this, const char *) */
-			"CBasePlayer::SetModel"
-			{
-				"library"	"server"
-				"linux"		"@_ZN11CBasePlayer8SetModelEPKc"
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x56\x57\x50\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x3D"
-				/* ? ? ? ? ? ? 56 57 50 8B ? E8 ? ? ? ? 8B 3D */
-			}
 
 			/* CTerrorPlayer::GiveDefaultItems(CTerrorPlayer *__hidden this) */
 			"CTerrorPlayer::GiveDefaultItems"

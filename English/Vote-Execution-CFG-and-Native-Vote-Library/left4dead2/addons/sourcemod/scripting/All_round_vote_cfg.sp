@@ -9,7 +9,7 @@ public Plugin myinfo =
 {
     name        = "All_round_cfg_vote",
     author      = "小燐RM",
-    description = "通过KeyValues文件自定义投票执行CFG",
+    description = "Custom vote actions that execute CFG files, defined in a KeyValues file",
     version     = "1.0",
     url         = "https://xiaolinRM.com"
 };
@@ -29,19 +29,19 @@ public void OnPluginStart()
     g_cFile.GetString(g_sConfig, sizeof g_sConfig);
     BuildPath(Path_SM, g_sConfig, sizeof g_sConfig, g_sConfig);
 
-    // 首次加载失败时不放弃，清空配置等待后续载入
+    // Do not give up on the first load failure; clear the configuration and wait for a later reload
     g_kData = new KeyValues("VoteCFG");
     if (!FileExists(g_sConfig) || !g_kData.ImportFromFile(g_sConfig))
     {
         delete g_kData;
         g_kData      = null;
         g_sConfig[0] = '\0';
-        PrintToServer("[All_round_vote_cfg] 数据文件读取失败，插件将等待配置载入");
+        PrintToServer("[All_round_vote_cfg] Failed to read the data file; the plugin will wait for configuration to be loaded");
     }
 
     g_kVote = new KeyValues("VoteSelect");
 
-    RegConsoleCmd("sm_v", ConCmd_v, "玩家输入显示投票菜单/服务器输入重载数据文件");
+    RegConsoleCmd("sm_v", ConCmd_v, "Players: show the vote menu / Server console: reload the data file");
 }
 
 public void OnMapStart()
@@ -63,12 +63,12 @@ public void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] n
     KeyValues kData = new KeyValues("VoteCFG");
     if (!FileExists(g_sConfig) || !kData.ImportFromFile(g_sConfig))
     {
-        // 载入失败，清空配置，不保留旧配置
+        // Load failed: clear the configuration and do not keep the previous one
         delete kData;
         delete g_kData;
         g_kData      = null;
         g_sConfig[0] = '\0';
-        PrintToServer("[All_round_vote_cfg] 数据文件读取失败，配置已清空");
+        PrintToServer("[All_round_vote_cfg] Failed to read the data file; configuration cleared");
         return;
     }
     delete g_kData;
@@ -80,10 +80,10 @@ Action ConCmd_v(int client, int args)
     if (client)
     {
         if (!g_kVote) return Plugin_Handled;
-        // 配置为空时提示玩家
+        // Notify the player when the configuration is empty
         if (!g_kData)
         {
-            PrintToChat(client, "\x04[警告]\x05服务器的投票配置文件读取失败！");
+            PrintToChat(client, "\x04[Warning]\x05Failed to read the server's vote configuration file!");
             return Plugin_Handled;
         }
         g_kVote.Rewind();
@@ -103,12 +103,12 @@ Action ConCmd_v(int client, int args)
         delete g_kData;
         g_kData      = null;
         g_sConfig[0] = '\0';
-        ReplyToCommand(client, "[投票] 数据文件重载失败，配置已清空");
+        ReplyToCommand(client, "[Vote] Failed to reload the data file; configuration cleared");
         return Plugin_Handled;
     }
     delete g_kData;
     g_kData = kData;
-    ReplyToCommand(client, "[投票] 数据文件重载成功");
+    ReplyToCommand(client, "[Vote] Data file reloaded successfully");
 
     return Plugin_Handled;
 }
@@ -121,12 +121,12 @@ bool Menu_Node(int client, int item = 0, bool tip = true)
     if (!g_kData.GotoFirstSubKey(false))
     {
         g_kData.Rewind();
-        if (tip) PrintToChat(client, "\x04[投票]\x05当前服务器尚未配置投票菜单");
+        if (tip) PrintToChat(client, "\x04[Vote]\x05No vote menu has been configured on this server");
         return false;
     }
 
     Menu menu = new Menu(MenuHandler_Node);
-    menu.SetTitle("投票菜单");
+    menu.SetTitle("Vote Menu");
 
     g_kVote.Rewind();
     bool bVote = g_kVote.JumpToKey(IntToChars(GetClientUserId(client)));
@@ -137,7 +137,7 @@ bool Menu_Node(int client, int item = 0, bool tip = true)
         if (g_kData.GetSectionName(sNode, sizeof sNode))
         {
             if (menu.ItemCount % 7 == 0)
-                menu.AddItem("", "> 发起投票 <");
+                menu.AddItem("", "> Start Vote <");
             if (bVote && g_kVote.JumpToKey(sNode))
             {
                 g_kVote.GoBack();
@@ -212,14 +212,14 @@ bool Menu_Vote(int client, const char[] sNode, int item = 0, bool tip = true)
     if (!g_kData.JumpToKey(sNode))
     {
         g_kData.Rewind();
-        if (tip) PrintToChat(client, "\x04[投票]\x05该投票功能已不存在");
+        if (tip) PrintToChat(client, "\x04[Vote]\x05This vote feature no longer exists");
         return false;
     }
 
     if (!g_kData.GotoFirstSubKey(false))
     {
         g_kData.Rewind();
-        if (tip) PrintToChat(client, "\x04[投票]\x05该投票功能尚未配置执行选项");
+        if (tip) PrintToChat(client, "\x04[Vote]\x05No action options are configured for this vote feature");
         return false;
     }
 
@@ -290,21 +290,21 @@ bool SetVote(int client, const char[] sNode, const char[] sVote)
     if (!g_kData.JumpToKey(sNode))
     {
         g_kData.Rewind();
-        PrintToChat(client, "\x04[投票]\x05该投票功能已不存在");
+        PrintToChat(client, "\x04[Vote]\x05This vote feature no longer exists");
         return false;
     }
 
     if (!g_kData.JumpToKey(sVote))
     {
         g_kData.Rewind();
-        PrintToChat(client, "\x04[投票]\x05该执行选项已不存在");
+        PrintToChat(client, "\x04[Vote]\x05This action option no longer exists");
         return false;
     }
 
     if (!g_kData.GotoFirstSubKey(false))
     {
         g_kData.Rewind();
-        PrintToChat(client, "\x04[投票]\x05该执行选项尚未配置执行内容");
+        PrintToChat(client, "\x04[Vote]\x05No commands are configured for this action option");
         return false;
     }
 
@@ -313,7 +313,7 @@ bool SetVote(int client, const char[] sNode, const char[] sVote)
     g_kVote.Rewind();
     g_kVote.JumpToKey(IntToChars(GetClientUserId(client)), true);
 
-    // 重复选择同一选项则取消选择
+    // Selecting the same option again cancels the selection
     char sExisting[256];
     g_kVote.GetString(sNode, sExisting, sizeof sExisting);
     if (strcmp(sExisting, sVote) == 0)
@@ -336,7 +336,7 @@ bool StartVote(int client)
 
     if (GetClientTeam(client) != 2 && !(GetUserFlagBits(client) & ADMFLAG_ROOT))
     {
-        PrintToChat(client, "\x04[投票]\x05您只能在生还者团队中发起投票");
+        PrintToChat(client, "\x04[Vote]\x05You can only start a vote while on the survivor team");
         return false;
     }
 
@@ -344,7 +344,7 @@ bool StartVote(int client)
 
     if (!g_kVote.JumpToKey(IntToChars(GetClientUserId(client))))
     {
-        PrintToChat(client, "\x04[投票]\x05您尚未设置投票内容");
+        PrintToChat(client, "\x04[Vote]\x05You have not set any vote contents yet");
         return false;
     }
 
@@ -356,13 +356,13 @@ bool StartVote(int client)
             g_kVote.DeleteThis();
             g_kVote.Rewind();
         }
-        PrintToChat(client, "\x04[投票]\x05您尚未设置投票内容");
+        PrintToChat(client, "\x04[Vote]\x05You have not set any vote contents yet");
         return false;
     }
 
     if (GetEngineTime() - g_fEngineTime < 5.0 || !L4D2NativeVote_IsAllowNewVote())
     {
-        PrintToChat(client, "\x04[投票]\x05当前已有投票正在进行，请稍后重试");
+        PrintToChat(client, "\x04[Vote]\x05A vote is already in progress; please try again later");
         return false;
     }
 
@@ -408,7 +408,7 @@ bool StartVote(int client)
             g_kVote.DeleteThis();
             g_kVote.Rewind();
         }
-        PrintToChat(client, "\x04[投票]\x05您设置投票内容已不可用，请重新设置");
+        PrintToChat(client, "\x04[Vote]\x05Your selected vote contents are no longer available; please select them again");
         return false;
     }
 
@@ -446,7 +446,7 @@ bool StartVote(int client)
     delete listVote;
 
     L4D2NativeVote vote = L4D2NativeVote(VoteHandler);
-    vote.SetDisplayText("是否执行投票内容?\n(投票内容请查看聊天框)");
+    vote.SetDisplayText("Execute the selected vote contents?\n(see the chat for the vote contents)");
     vote.Initiator = client;
     int iCount     = 0;
     int[] iClients = new int[MaxClients];
@@ -455,10 +455,10 @@ bool StartVote(int client)
             iClients[iCount++] = i;
     if (!vote.DisplayVote(iClients, iCount, 20))
     {
-        PrintToChatAll("\x04[提示]\x05投票功能发起失败，生还者和感染者阵营没有可参与的玩家！");
+        PrintToChatAll("\x04[Notice]\x05Failed to start the vote: there are no eligible players on the survivor or infected teams!");
         return false;
     }
-    PrintToChatAll("\x04[提示]\x05是否执行以上投票内容?");
+    PrintToChatAll("\x04[Notice]\x05Execute the vote contents above?");
 
     return true;
 }
@@ -470,7 +470,7 @@ void VoteHandler(L4D2NativeVote vote, VoteAction action, int param1, int param2)
     g_fEngineTime = GetEngineTime();
     if (vote.YesCount > vote.NoCount)
     {
-        vote.SetPass("投票通过，正在执行……");
+        vote.SetPass("Vote passed, executing...");
         CreateTimer(2.0, Timer_ExecuteCfg);
         return;
     }

@@ -13,7 +13,7 @@
 
 		"Signatures"
 		{
-			/* 女巫取目标的入口（补丁：jz → jmp，固定按 entindex） */
+			/* 女巫取目标的入口（补丁：条件跳转固定走实体句柄分支；偏移与跳转方向由插件运行时扫描） */
 			"WitchAttack::GetVictim"
 			{
 				"library"	"server"

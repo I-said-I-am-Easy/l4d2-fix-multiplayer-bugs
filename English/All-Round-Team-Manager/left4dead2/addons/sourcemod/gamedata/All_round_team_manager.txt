@@ -18,7 +18,7 @@
 		"Functions"
 		{
 			/* CTerrorPlayer::ClientCommand(CCommand const&)
-			 * 玩家控制台命令入口；jointeam 2 的命名/未命名分支都在这里。
+			 * Player console command entry point; both the named and unnamed jointeam 2 branches are handled here.
 			 */
 			"CTerrorPlayer::ClientCommand"
 			{
@@ -78,51 +78,6 @@
 			}
 
 
-			/* CBasePlayer::SetObserverMode(int)
-			 *
-			 * The proper engine entry point for observer mode: validates the mode,
-			 * adjusts it by team, and sends the HUD messages to the client.
-			 * Writing the m_iObserverMode netprop directly does not send those
-			 * messages, so the client never enters the observer HUD and the
-			 * original "hold X to take over" hint is not shown.
-			 */
-			"DD::CBasePlayer::SetObserverMode"
-			{
-				"signature"	"CBasePlayer::SetObserverMode"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"mode"
-					{
-						"type"	"int"
-					}
-				}
-			}
-			/* CCollisionProperty::SetSolid(SolidType_t)
-			 *
-			 * The proper engine entry point for an entity's solid type:
-			 *   1) set m_nSolidType (m_Collision+0x22) through the engine notification
-			 *   2) call CBaseEntity::CollisionRulesChanged to refresh physics filtering
-			 * Writing the m_nSolidType netprop directly skips this path, so the
-			 * entity remains in the solid list and the engine prints
-			 * "in solid list (not solid)" every frame.
-			 */
-			"DD::CCollisionProperty::SetSolid"
-			{
-				"signature"	"CCollisionProperty::SetSolid"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"address"
-				"arguments"
-				{
-					"solidType"
-					{
-						"type"	"int"
-					}
-				}
-			}
 			/* CTerrorPlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper)
 			 *
 			 * Called once per usercmd. The CUserCmd provides this frame's real
@@ -158,52 +113,6 @@
 				"this"		"entity"
 			}
 
-			"DD::SurvivorBot::SetHumanSpectator"
-			{
-				"signature"	"SurvivorBot::SetHumanSpectator"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"AFKPlayer"
-					{
-						"type"	"cbaseentity"
-					}
-				}
-			}
-
-
-			"DD::CBasePlayer::StartObserverMode"
-			{
-				"signature"	"CBasePlayer::StartObserverMode"
-				"callconv"	"thiscall"
-				"return"	"int"
-				"this"		"entity"
-				"arguments"
-				{
-					"mode"
-					{
-						"type"	"int"
-					}
-				}
-			}
-
-
-			"DD::CBasePlayer::SetModel"
-			{
-				"signature"	"CBasePlayer::SetModel"
-				"callconv"	"thiscall"
-				"return"	"void"
-				"this"		"entity"
-				"arguments"
-				{
-					"modelname"
-					{
-						"type"	"charptr"
-					}
-				}
-			}
 
 			"DD::CTerrorPlayer::GiveDefaultItems"
 			{
@@ -282,45 +191,6 @@
 				"windows"	"117" // 0x75
 			}
 
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_hWeaponHandle"
-			{
-				"linux"		"16272"
-				"windows"	"16292"
-			}
-
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_iRestoreAmmo"
-			{
-				"linux"		"16276"
-				"windows"	"16296"
-			}
-
-			/* CTerrorPlayer::RestoreWeapons(CTerrorPlayer *__hidden this) */
-			"m_restoreWeaponID"
-			{
-				"linux"		"16280"
-				"windows"	"16300"
-			}
-
-			/**
-			* Search for the string "PainLevel:Critical"
-			**/
-			"m_hHiddenWeapon"
-			{
-				"linux"		"16288"
-				"windows"	"16308"
-			}
-
-			/**
-			* Search for the string "takeover_survivor_bar"
-			**/
-			"m_isOutOfCheckpoint"
-			{
-				"linux"		"14820"
-				"windows"	"14840"
-			}
-
 			/**
 			* Search for the string "#L4D_Scenario_Restart"
 			**/
@@ -368,19 +238,20 @@
 			}
 
 
-			/* CBasePlayer::SetObserverMode(int) */
+			/* CBasePlayer::SetObserverMode(int)
+			 *
+			 * The proper engine entry point for observer mode: validates the mode,
+			 * adjusts it by team, and sends the HUD messages to the client.
+			 * Writing the m_iObserverMode netprop directly does not send those
+			 * messages, so the client never enters the observer HUD and the
+			 * original "hold X to take over" hint is not shown.
+			 */
 			"CBasePlayer::SetObserverMode"
 			{
 				"library"	"server"
 				"linux"		"@_ZN11CBasePlayer15SetObserverModeEi"
 "windows"	"\x53\x8B\xDC\x83\xEC\x08\x83\xE4\xF0\x83\xC4\x04\x55\x8B\x6B\x04\x89\x6C\x24\x04\x8B\xEC\x81\xEC\x18\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x8B\x43\x08\x56\x57\x8B\xF1\x83\xF8\x06\x0F\x87"
 			/* 53 8B DC 83 EC 08 83 E4 F0 83 C4 04 55 8B 6B 04 89 6C 24 04 8B EC 81 EC 18 01 00 00 A1 ?? ?? ?? ?? 33 C5 89 45 FC 8B 43 08 56 57 8B F1 83 F8 06 0F 87 */
-			}
-			/* CCollisionProperty::SetSolid(SolidType_t) */
-			"CCollisionProperty::SetSolid"
-			{
-				"library"	"server"
-				"linux"		"@_ZN18CCollisionProperty8SetSolidE11SolidType_t"
 			}
 			/* CTerrorPlayer::PlayerRunCommand(CUserCmd *ucmd, IMoveHelper *moveHelper) */
 			"CTerrorPlayer::PlayerRunCommand"
@@ -414,15 +285,6 @@
 				"linux"		"@_ZN13CTerrorPlayer12RoundRespawnEv"
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x84\x2A\x75\x2A\x8B\x2A\xE8\x2A\x2A\x2A\x2A\xC6\x86"
 				/* ? ? ? ? ? ? ? ? E8 ? ? ? ? 84 ? 75 ? 8B ? E8 ? ? ? ? C6 86 */
-			}
-
-			/* CCSPlayer::State_Transition(CSPlayerState) */
-			"CCSPlayer::State_Transition"
-			{
-				"library"	"server"
-				"linux"		"@_ZN9CCSPlayer16State_TransitionE13CSPlayerState"
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x86\x2A\x2A\x2A\x2A\x57\x8B\x2A\x2A\x85\x2A\x74\x2A\x83"
-				/* ? ? ? ? ? ? 8B 86 ? ? ? ? 57 8B ? ? 85 ? 74 ? 83 */
 			}
 
 			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this) */
@@ -479,15 +341,6 @@
 				/* 55 8B EC 83 EC 0C 56 8B F1 8B 86 24 1D 00 00 C1 E8 03 A8 01 75 ?? 8B 8E 38 01 00 00 C1 E9 0B F6 C1 01 */
 			}
 
-
-			/* CBasePlayer::SetModel(CBasePlayer *__hidden this, const char *) */
-			"CBasePlayer::SetModel"
-			{
-				"library"	"server"
-				"linux"		"@_ZN11CBasePlayer8SetModelEPKc"
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x56\x57\x50\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x3D"
-				/* ? ? ? ? ? ? 56 57 50 8B ? E8 ? ? ? ? 8B 3D */
-			}
 
 			/* CTerrorPlayer::GiveDefaultItems(CTerrorPlayer *__hidden this) */
 			"CTerrorPlayer::GiveDefaultItems"

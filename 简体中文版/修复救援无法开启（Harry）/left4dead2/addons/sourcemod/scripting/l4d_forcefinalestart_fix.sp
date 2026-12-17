@@ -48,7 +48,6 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 
 #define NAV_FINALE                    64
 
-#define MAXENTITIES                   2048
 ConVar g_hCvarEnable;
 bool g_bCvarEnable;
 
@@ -173,21 +172,6 @@ MRESReturn Hook_AcceptInputPre_trigger_finale(int pThis, DHookReturn hReturn, DH
         RequestFrame(Frame_RestoreNavAreas); // Just for safety in case another plugin blocks the input
     }
 
-    // Use 如果activator不是玩家會無視地圖的final nav強制開始救援
-    if (StrEqual(inputName, "Use"))
-    {
-        int activator = -1;
-        if (!hParams.IsNull(2))
-        {
-            activator = hParams.Get(2);
-            if (IsValidClient(activator))
-            {
-                return MRES_Ignored;
-            }
-        }
-            
-    }
-
     return MRES_Ignored;
 }
 
@@ -198,20 +182,6 @@ MRESReturn Hook_AcceptInputPost_trigger_finale(int pThis, DHookReturn hReturn, D
 
     if (StrEqual(inputName, "ForceFinaleStart"))
         RestoreNavAreas();
-
-    if (StrEqual(inputName, "Use"))
-    {
-        int activator = -1;
-        if (!hParams.IsNull(2))
-        {
-            activator = hParams.Get(2);
-            if (IsValidClient(activator))
-            {
-                return MRES_Ignored;
-            }
-        }
-            
-    }
 
     return MRES_Ignored;
 }
@@ -322,16 +292,4 @@ void RestoreNavAreas()
     }
     delete alNavAreasWithoutFinale;
     alNavAreasWithoutFinale = new ArrayList();
-}
-
-// other
-
-bool IsValidClient(int client)
-{
-    return (IsValidClientIndex(client) && IsClientInGame(client));
-}
-
-bool IsValidClientIndex(int client)
-{
-    return (1 <= client <= MaxClients);
 }

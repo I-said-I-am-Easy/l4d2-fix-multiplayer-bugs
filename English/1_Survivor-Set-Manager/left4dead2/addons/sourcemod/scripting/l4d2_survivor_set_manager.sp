@@ -15,12 +15,12 @@
  *
  * Implementation:
  *   · Hook CTerrorGameRules::GetSurvivorSet / FastGetSurvivorSet
- *     in the Post stage, change the return value to 2 (when the switch is on and the map has finished loading)
+ *     in the Post stage, explicitly override the return value: switch on (and map ready) → 2; off → the map's original mission value
  *   · Exposes publicly:
  *       native  L4D2_SurvivorSet_GetEffective()   // 1=L4D1 / 2=L4D2
  *       forward L4D2_OnSurvivorSetChanged(int)    // index pool changed
  *
- * Dependencies: dhooks
+ * Dependencies: dhooks, l4d2_survivor_identity_setleast (1_ group; the two are hard dependencies of each other)
  * ============================================================================
  */
 
@@ -44,7 +44,7 @@ Handle g_hSDK_GetMissionInfo;
 Handle g_hSDK_KeyValues_GetInt;
 
 
-bool   g_bMapReady;    // Only enforced after OnConfigsExecuted, so that resource precaching is correct
+bool   g_bMapReady;    // Map ready: takes effect from OnMapStart, set again in OnConfigsExecuted (late-load fallback)
 int    g_iLastEffective = -1;
 
 public Plugin myinfo =
@@ -84,9 +84,8 @@ public void OnPluginEnd()
 
 public void OnMapStart()
 {
-    // ★ Kept consistent with the behavior of the original All_round_survivor_identity_select:
-    //   The old plugin set g_bMapStartDone to true as early as OnMapStart, so it began returning the
-    //   index pool according to the switch from the map loading stage on; likewise, this takes effect starting at OnMapStart.
+    // ★ Mark the map ready as early as OnMapStart (consistent with the original All_round_survivor_identity_select),
+    //   so the index pool is returned according to the switch from the map loading stage on.
     //
     //   If it only took effect at OnConfigsExecuted, the engine would already have established the
     //   survivor/voice mapping according to the "native index pool" during the loading stage; when it is later forced to the L4D2 pool, the voice side still uses the old mapping,
@@ -96,12 +95,8 @@ public void OnMapStart()
 
 public void OnConfigsExecuted()
 {
+    // Late-load fallback: OnMapStart does not fire for a late-loaded plugin, so mark the map ready here as well
     g_bMapReady = true;
-
-    // ★ Hard dependency on l4d2_survivor_identity_setleast:
-    //   The native is resolved during the loading stage, and this plugin will not load without it;
-    //   this just "uses" it once, so the compiler does not treat it as unreferenced.
-    L4D2_SetLeast_IsAvailable();
 
     NotifyIfChanged();
 }

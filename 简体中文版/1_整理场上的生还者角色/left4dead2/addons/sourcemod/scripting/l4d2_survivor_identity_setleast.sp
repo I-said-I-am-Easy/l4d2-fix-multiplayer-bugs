@@ -9,15 +9,16 @@
  * 提供：
  *   命令 sm_setleast （管理员）—— 把所有生还者重新分配为"当前重复次数最少"的角色
  *
- * 软依赖 l4d2_survivor_set_manager：
+ * 硬依赖 l4d2_survivor_set_manager（1_ 组，二者互为硬依赖）：
+ *   · 由 manager 提供 L4D2_SurvivorSet_GetEffective() 读取当前索引池。
  *   · 检测到 Identity_of_l4d2_in_l4d1_map 时，额外注册
  *       l4d2_survivor_identity_setleast_l4d1_home
  *     用于"一代图角色池被改成二代时，优先让一代角色出场"。
- *   · 未检测到该 cvar（manager 未装载）时，保持原有分配规则。
+ *   · 若 manager 的 cvar 暂不可用（防御性回退），保持原有分配规则。
  *
- * 环境规则（与旧版一致）：
+ * 环境规则：
  *   环境1 二代地图                        → 索引按 0,1,2,3,4,5,6,7 优先（0-7 循环）
- *   环境2 一代地图（角色池未修改）        → 索引按 7,6,5,4,3,2,1,0 优先（四名一代角色循环）
+ *   环境2 一代地图（角色池未修改）        → 索引按 4,5,7,6 优先（四名一代角色循环）
  *   环境3 一代地图（角色池改为二代）      → 索引按 0,1,2,3,4,5,6,7 优先（0-7 循环）
  *
  * 当 manager 存在、开关=1、l4d1_home=1 且地图原本是一代图时：
@@ -120,7 +121,7 @@ public void OnConfigsExecuted()
 {
     // ★ 硬依赖 l4d2_survivor_set_manager：
     //   native 在加载阶段解析，缺失时本插件不会加载；
-    //   这里使用一次，同时打印当前索引池便于确认。
+    //   debug 开启时顺带打印当前索引池便于确认。
     if (g_cvDebug.BoolValue)
     {
         PrintToServer("[SetLeast] l4d2_survivor_set_manager 已就绪（当前索引池=%d）",
@@ -136,7 +137,6 @@ public void OnMapStart()
     for (int i = 0; i < CHAR_COUNT; i++)
         PrecacheModel(g_sSurModels[i], true);
 
-    ReadMissionSet();
     RefreshOrder();
 }
 
@@ -151,8 +151,8 @@ void DetectManager()
     if (!g_bHasManager)
         return;
 
-    g_cvPoolEnable.AddChangeHook(OnOrderCvarChanged);
-
+    // Identity_of_l4d2_in_l4d1_map 变化由 manager 的 OnEnableChanged 调用 L4D2_SetLeast_Run()
+    // 统一触发（含 RefreshOrder）；这里只需监听本插件自己的 l4d1_home。
     if (g_cvL4D1Home == null)
     {
         g_cvL4D1Home = CreateConVar("l4d2_survivor_identity_setleast_l4d1_home", "1",
@@ -357,7 +357,7 @@ int ModelToIndex(const char[] model)
 }
 
 // ============================================================================
-//  以下是自 All_round_survivor_identity_select 原样提取的辅助函数
+//  以下辅助函数自 All_round_survivor_identity_select 提取（已按本插件范围精简）
 // ============================================================================
 void SetCharacterInfo(int client, int character, int modelIndex)
 {
@@ -365,50 +365,24 @@ void SetCharacterInfo(int client, int character, int modelIndex)
     if (client <= 0 || client > MaxClients || !IsClientInGame(client))
         return;
 
+    // 本插件只整理队伍 2 的生还者（ExecuteSetLeast 已按队伍过滤）
+    if (GetClientTeam(client) != 2)
+        return;
+
     // 引擎当前若使用一代索引池，则需要把二代索引转换成一代的内部索引
     if (EffectiveSet() == 1)
         character = ConvertToInternalCharacter(character);
 
-    switch (GetClientTeam(client))
-    {
-        case 1:    // 闲置旁观者
-        {
-            int iBot = iGetBotOfIdlePlayer(client);
-            if (iBot != 0)
-            {
-                SetEntProp(iBot, Prop_Send, "m_survivorCharacter", character, 2);
-                SetEntityModel(iBot, g_sSurModels[modelIndex]);
-                ReEquipWeapons(iBot);
-            }
-        }
-        case 2:    // 生还者
-        {
-            SetEntProp(client, Prop_Send, "m_survivorCharacter", character, 2);
-            SetEntityModel(client, g_sSurModels[modelIndex]);
+    SetEntProp(client, Prop_Send, "m_survivorCharacter", character, 2);
+    SetEntityModel(client, g_sSurModels[modelIndex]);
 
-            if (IsFakeClient(client))
-            {
-                g_bBlockUserMsg = true;
-                SetClientInfo(client, "name", g_sSurNames[modelIndex]);
-                g_bBlockUserMsg = false;
-            }
-            ReEquipWeapons(client);
-        }
-    }
-}
-int iGetBotOfIdlePlayer(int client)
-{
-    for (int i = 1; i <= MaxClients; i++)
+    if (IsFakeClient(client))
     {
-        if (IsClientInGame(i) && IsFakeClient(i) && GetClientTeam(i) == 2 && IsClientIdle(i) == client)
-            return i;
+        g_bBlockUserMsg = true;
+        SetClientInfo(client, "name", g_sSurNames[modelIndex]);
+        g_bBlockUserMsg = false;
     }
-    return 0;
-}
-int IsClientIdle(int client)
-{
-    if (!HasEntProp(client, Prop_Send, "m_humanSpectatorUserID")) return 0;
-    return GetClientOfUserId(GetEntProp(client, Prop_Send, "m_humanSpectatorUserID"));
+    ReEquipWeapons(client);
 }
 int ConvertToInternalCharacter(int SurvivorCharacterType)
 {

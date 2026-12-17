@@ -8,7 +8,6 @@
 // ==============================================================================
 // 插件配置常量
 // ==============================================================================
-#define GAMEDATA   "All_round_go_away"    // gamedata 文件名，用于 SDKCall 签名
 #define MaxPlayers 33                     // 最大玩家数（32 玩家 + 1 预留）
 
 // ==============================================================================
@@ -26,14 +25,9 @@ public Plugin myinfo =
 // ==============================================================================
 // 全局变量
 // ==============================================================================
-Handle
-    g_hSDK_CTerrorGameRules_GetMissionInfo,    // SDKCall：获取当前地图任务信息
-    g_hSDK_KeyValues_GetInt;                   // SDKCall：从 KeyValues 读取整数值
-
 ConVar g_cGoAway;    // All_round_go_away 控制是否启用强制闲置
 ConVar g_cInterval;  // All_round_goafk_interval 闲置/接管延迟
 
-int    g_iOrignalSet;           // 当前地图的原始生还者角色组（2=一代, 1=二代）
 int    g_iGoAway;               // 缓存值（0=仅阻止, 1=完整功能）
 float  g_fIntervalTime;         // 闲置/取消闲置的延迟间隔（秒），不再区分角色组
 
@@ -51,13 +45,12 @@ ConVar g_cCoopJoin3Disable;               // All_round_coop_join3_disable
 int    g_iCoopJoin3Disable;               // 缓存值（0=否, 1=是）
 
 // ==============================================================================
-// 插件启动：初始化 gamedata、命令监听和配置项
+// 插件启动：注册命令监听和配置项
 // ==============================================================================
 public void OnPluginStart()
 {
     LoadTranslations("All_round_go_away.phrases");
 
-    InitGameData();    // 加载 gamedata 并创建 SDKCall
     // 注册对 "go_away_from_keyboard"（闲置命令）的监听器
     AddCommandListener(CommandListener_GoAwayFromKeyboard, "go_away_from_keyboard");
     // 注册对 "spec_next"（旁观切换下一个）的监听器，用于取消闲置
@@ -85,14 +78,6 @@ public void OnPluginStart()
 
     // 自动生成 cfg 到 sourcemod 配置目录
     AutoExecConfig(true, "All_round_go_away");
-}
-
-// ==============================================================================
-// 地图开始：读取当前地图的生还者角色组配置
-// ==============================================================================
-public void OnMapStart()
-{
-    GetSurvivorSetMap();
 }
 
 // ==============================================================================
@@ -229,8 +214,8 @@ public Action CommandListener_GoAwayFromKeyboard(int client, const char[] cmd, i
 }
 
 // ==============================================================================
-// 命令监听：旁观切换下一个（spec_next）
-// 拦截旁观者输入的切换命令，用于控制取消闲置的延迟时间
+// 命令监听：jointeam
+// 战役模式下拦截加入感染者阵营（jointeam 3）
 // ==============================================================================
 public Action CommandListener_JoinTeam(int client, const char[] command, int argc)
 {
@@ -412,55 +397,6 @@ int IsClientIdle(int client)
     return GetClientOfUserId(GetEntProp(client, Prop_Send, "m_humanSpectatorUserID"));
 }
 
-
-// ==============================================================================
-// 辅助函数：从地图任务信息中读取默认生还者角色组
-// 返回值：2=一代角色组, 1=二代角色组
-// ==============================================================================
-int GetSurvivorSetMap()
-{
-    // 通过 SDKCall 获取当前地图的 mission info KeyValues
-    Address pMissionInfo = SDKCall(g_hSDK_CTerrorGameRules_GetMissionInfo);
-    // 从 mission info 中读取 "survivor_set" 键值，默认值为 2
-    g_iOrignalSet        = pMissionInfo ? SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2) : 0;
-    return g_iOrignalSet;
-}
-
-// ==============================================================================
-// 初始化 gamedata：创建 SDKCall 以获取地图信息和 KeyValues 数据
-// ==============================================================================
-void InitGameData()
-{
-    char buffer[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, buffer, sizeof buffer, "gamedata/%s.txt", GAMEDATA);
-    if (!FileExists(buffer))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", buffer);
-
-    GameData hGameData = new GameData(GAMEDATA);
-    if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
-
-    // SDKCall：CTerrorGameRules::GetMissionInfo() —— 获取当前地图任务信息指针
-    StartPrepSDKCall(SDKCall_Static);
-    if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CTerrorGameRules::GetMissionInfo"))
-        SetFailState("Failed to find signature: \"CTerrorGameRules::GetMissionInfo\"");
-    PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    if (!(g_hSDK_CTerrorGameRules_GetMissionInfo = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CTerrorGameRules::GetMissionInfo\"");
-
-    // SDKCall：KeyValues::GetInt() —— 从 KeyValues 对象中读取整数
-    StartPrepSDKCall(SDKCall_Raw);
-    if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::GetInt"))
-        SetFailState("Failed to find signature: \"KeyValues::GetInt\"");
-    PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);        // 键名
-    PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);    // 默认值
-    PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    g_hSDK_KeyValues_GetInt = EndPrepSDKCall();
-    if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
-
-    delete hGameData;
-}
 
 /**
  * 按玩家语言输出屏幕中心文字。

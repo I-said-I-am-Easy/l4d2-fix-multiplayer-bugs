@@ -111,6 +111,8 @@ static const char
         "riotshield",         //盾牌
     };
 
+// 与 WeaponHandling 扩展的 enum L4D2WeaponType 保持一致；
+// WH_On* 回调的 weapontype 由扩展按该枚举传值，不能删除成员或改变顺序/数值。
 enum L4D2WeaponType
 {
     L4D2WeaponType_Unknown = 0,
@@ -1361,7 +1363,6 @@ void TeleportToSurvivor(int client)
         GetClientAbsOrigin(target, vPos);
         TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
     }
-    //给予主武器和副武器.
 }
 
 // 延迟一帧后移除玩家所有武器（用于复活生还者时不分配武器）
@@ -2661,7 +2662,7 @@ void CheatCommand(int client, const char[] command)
         if (strcmp(command[5], "health") == 0)
             L4D_SetPlayerTempHealth(client, 0);    //防止有虚血时give health会超过100血
         else if (strcmp(command[5], "ammo") == 0)
-            ReloadAmmo(client);    //榴弹发射器加子弹
+            ReloadAmmo(client);    //补满主武器弹药
     }
 }
 
@@ -2970,7 +2971,7 @@ public Action L4D2_OnPummelVictim(int attacker, int victim)
     dPack.WriteCell(GetClientUserId(victim));
     RequestFrame(OnPummelTeleport, dPack);
 
-    // To block the stumble animation, uncomment and use the following 2 lines:
+    // The following 2 lines block the stumble animation (already enabled):
     AnimHookEnable(victim, OnPummelOnAnimPre, INVALID_FUNCTION);
     CreateTimer(0.3, TimerOnPummelResetAnim, victim);
 

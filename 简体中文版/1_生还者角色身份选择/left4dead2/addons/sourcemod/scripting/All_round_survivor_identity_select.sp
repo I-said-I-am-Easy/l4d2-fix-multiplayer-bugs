@@ -9,7 +9,7 @@
 //   （电击器修复、过渡 Bot 提前恢复、团灭重启装备接管已拆分为独立插件）
 //
 // 提取来源：l4d2_character_manager（角色池拓展）、survivor_chat_select（8角色共存）
-// 建议配合：l4d_survivor_identity_fix
+// 建议配合：l4d2_survivor_identity_manager
 // ====================================================================================================
 #pragma semicolon 1
 #pragma newdecls required
@@ -17,7 +17,6 @@
 #include <sourcemod>
 #include <colors>
 #include <adminmenu>
-#include <dhooks>
 #include <left4dhooks>
 #include <sdktools>
 #include <l4d2_survivor_set>
@@ -30,11 +29,11 @@
 // 三、CVar 变更回调与缓存（OnPluginEnableChanged、CvarChanged、GetCvars）
 // 四、管理员菜单（OnAdminMenuReady、ItemHandler、ShowMenuAdmin）
 // 五、玩家选角指令与菜单（cmdCsm、Csm_MenuHandler、cmdCsc、GetModelIndex）
-// 六、角色分组与冲突检测（GetCharacterGroup、IsGroupOccupied、GetGroupConflictMessage）
+// 六、角色分组与冲突检测（GetCharacterGroup、IsGroupOccupied、SendGroupConflictMessage）
 // 七、选角权限检查（CanUse — 管理员/阵营/状态/重复/异代/跨组 综合判断）
 // 八、角色设置与状态辅助（SetCharacter、IsGettingUp、IsPinned、IsClientInSafeArea）
 // 九、地图与配置回调（OnMapStart、OnConfigsExecuted、GetSurvivorSetMap、umSayText2）
-// 十、事件回调（Event_RoundStart、Event_PlayerTeam、Event_PlayerDeath、Event_PlayerLeftStartArea）
+// 十、事件回调（Event_RoundStart、Event_PlayerTeam、Event_PlayerDeath）
 // 十一、角色交换系统（StartSwapFlow、Swap_FindOccupant、Swap_GetEffectiveClient、Swap_Perform、
 //     Swap_ShowBotConfirmMenu、Swap_ShowPlayerRequestMenu、Swap_ShowTargetResponseMenu、
 //     Swap_BotConfirmHandler、Swap_PlayerRequestHandler、Swap_TargetResponseHandler、
@@ -53,7 +52,6 @@
 #define PLUGIN_VERSION     "1.0.0"
 #define PLUGIN_URL         "https://forums.alliedmods.net/showthread.php?p=2399163#post2399163"
 #define GAMEDATA_IDENTITY  "All_round_survivor_identity_select"
-#define DEBUG              0
 
 // ====================================================================================================
 // 全局句柄 - Survivor Chat Select 模块
@@ -61,7 +59,6 @@
 Handle        g_hSDK_CTerrorGameRules_GetMissionInfo;    // 获取当前任务信息
 Handle        g_hSDK_KeyValues_GetInt;                   // KeyValues 读取整型值
 
-StringMap     g_smSurModels;    // 生还者模型路径与索引的映射表
 TopMenu       g_TopMenu;        // 管理员顶部菜单句柄
 
 // ====================================================================================================
@@ -154,7 +151,6 @@ public void OnPluginStart()
 
     // 初始化 Survivor Chat Select 所需的 GameData 与 SDKCall
     InitGameDataSCS();
-    g_smSurModels    = new StringMap();
     g_smSwapCooldown = new StringMap();
     HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
@@ -192,16 +188,12 @@ public void OnPluginStart()
     if (LibraryExists("adminmenu") && ((topmenu = GetAdminTopMenu())))
         OnAdminMenuReady(topmenu);
 
-    // 建立模型路径到索引的映射表
-    for (int i; i < sizeof g_sSurModels; i++)
-        g_smSurModels.SetValue(g_sSurModels[i], i);
-
     // ★ 事件钩子始终启用
     Toggle(true);
 
     // ★ 初始化缓存值。
     //   以前 GetCvars() 只在 cvar 变更回调里调用 —— 插件加载后若没有任何 cvar 被改过，
-    //   所有 g_b* 缓存都保持默认 false，导致依赖它们的逻辑（例如团灭重启补装备）静默失效。
+    //   所有 g_b* 缓存都保持默认 false，导致依赖它们的逻辑静默失效。
     GetCvars();
 }
 
@@ -210,7 +202,7 @@ public void OnPluginStart()
 // ====================================================================================================
 public void OnPluginEnd()
 {
-    // 关闭 Survivor Chat Select 的事件钩子与 Detour
+    // 关闭 Survivor Chat Select 的事件钩子
     Toggle(false);
 
     // 清理交换申请冷却表
@@ -431,7 +423,7 @@ int ShowMenuAdmin_MenuHandler(Menu menu, MenuAction action, int client, int para
 // ====================================================================================================
 void OnPluginEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    GetCvars();    // 当 transition_restore_fix_enabled=2 时，联动更新过渡修复开关
+    GetCvars();    // 刷新管理员权限与重复角色开关缓存
     if (g_cPluginEnable.BoolValue)
         if (g_cDebugLog.BoolValue) PrintToServer("[SurvivorIdentity] 玩家角色自选(sm_csm)已开启。");
     else
@@ -889,7 +881,7 @@ Action umSayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNu
 
 /**
  * 地图开始加载时触发
- * 标记地图加载完成，并预缓存所有生还者模型
+ * 读取当前地图原始 survivor_set，并预缓存所有生还者模型
  */
 public void OnMapStart()
 {
@@ -911,7 +903,7 @@ int GetSurvivorSetMap()
 
 /**
  * 配置执行完毕后触发
- * Late Load 时 OnMapStart 可能已错过，在此补标记
+ * 刷新 CVar 缓存（Late Load 时也保证缓存已初始化）
  */
 public void OnConfigsExecuted()
 {
@@ -940,8 +932,8 @@ void GetCvars()
 }
 
 // ====================================================================================================
-// 自动模型分配系统开关
-// 控制所有事件钩子与 Detour 的注册/注销
+// 事件钩子开关
+// 控制所有事件钩子的注册/注销
 // ====================================================================================================
 void Toggle(bool enable)
 {
@@ -953,7 +945,6 @@ void Toggle(bool enable)
         HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
         HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
         HookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
-        HookEvent("player_left_start_area", Event_PlayerLeftStartArea, EventHookMode_PostNoCopy);
 
     }
     else if (enabled && !enable)
@@ -963,7 +954,6 @@ void Toggle(bool enable)
         UnhookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
         UnhookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
         UnhookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
-        UnhookEvent("player_left_start_area", Event_PlayerLeftStartArea, EventHookMode_PostNoCopy);
 
     }
 }
@@ -988,15 +978,6 @@ void Event_RoundStart(Event event, char[] name, bool dontBroadcast)
 }
 
 /**
- * 玩家离开安全区域时触发
- * 关闭所有玩家的本插件菜单（角色选择、交换申请等），防止回合开始后仍停留在菜单中
- */
-void Event_PlayerLeftStartArea(Event event, char[] name, bool dontBroadcast)
-{
-    // 不再自动取消所有玩家菜单，改为在玩家选择菜单选项时主动判断安全区域
-}
-
-/**
  * 玩家切换队伍时触发
  */
 void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
@@ -1009,8 +990,6 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
     {
         Swap_CancelIfTargetLeft(client);
     }
-
-    if (event.GetInt("team") != 2) return;
 }
 
 /**
@@ -1090,14 +1069,6 @@ void SetCharacterInfo(int client, int character, int modelIndex)
     // 引擎当前若使用一代索引池，则需要把二代索引转换成一代的内部索引
     if (L4D2_SurvivorSet_GetEffective() == 1)
         character = ConvertToInternalCharacter(character);
-
-#if DEBUG
-    int         buf = -1;
-    static char ModelName[128];
-    GetClientModel(client, ModelName, sizeof ModelName);
-    g_smSurModels.GetValue(ModelName, buf);
-    LogError("Set \"%N\" Character \"%s\" to \"%s\"", client, buf != -1 ? g_sSurNames[buf] : ModelName, g_sSurNames[modelIndex]);
-#endif
 
     switch (GetClientTeam(client))
     {
@@ -1318,7 +1289,7 @@ void RemovePlayerSlot(int client, int weapon)
 
 // ====================================================================================================
 // Survivor Chat Select - GameData 初始化
-// 加载签名、地址与创建 SDKCall / DynamicDetour
+// 加载签名并创建 SDKCall
 // ====================================================================================================
 void InitGameDataSCS()
 {
@@ -1344,7 +1315,6 @@ void InitGameDataSCS()
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
     PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    g_hSDK_KeyValues_GetInt = EndPrepSDKCall();
     if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
         SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
 
@@ -1612,14 +1582,6 @@ int Swap_PlayerRequestHandler(Menu menu, MenuAction action, int client, int para
 
             if (param2 == 0)    // 交换：向目标玩家发送请求菜单
             {
-                // 目标可以是普通生还者（team 2）或附属在 Bot 上的闲置玩家（team 1 且有 bot）
-                if (!target || !IsClientInGame(target) || IsFakeClient(target) || (GetClientTeam(target) != 2 && iGetBotOfIdlePlayer(target) == 0))
-                {
-                    TChat(client, "PrefixHint", "TargetGone");
-                    cmdCsm(client, 0);
-                    return 0;
-                }
-
                 // 记录当前待处理申请（全局，供目标玩家回调使用）
                 g_iSwapRequesterUserId = GetClientUserId(client);
                 g_iSwapTargetUserId    = targetUserId;
@@ -1628,7 +1590,7 @@ int Swap_PlayerRequestHandler(Menu menu, MenuAction action, int client, int para
                 g_bInSwap[client]      = true;
                 g_bInSwap[target]      = true;
 
-                // 启动15秒超时定时器：目标未答复则视为拒绝（不触发5分钟冷却）
+                // 启动15秒超时定时器：目标未答复则视为拒绝（不触发1分钟冷却）
                 if (g_hSwapTimeoutTimer != null)
                     KillTimer(g_hSwapTimeoutTimer);
                 g_hSwapTimeoutTimer = CreateTimer(15.0, Timer_SwapTimeout, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -1737,7 +1699,7 @@ int Swap_TargetResponseHandler(Menu menu, MenuAction action, int client, int par
 
 // ----------------------------------------------------------------------------------------------------
 // 交换申请15秒超时定时器
-// 目标玩家15秒内未答复则视为拒绝，但不触发5分钟冷却
+// 目标玩家15秒内未答复则视为拒绝，但不触发1分钟冷却
 // ----------------------------------------------------------------------------------------------------
 public Action Timer_SwapTimeout(Handle timer)
 {
@@ -1760,7 +1722,7 @@ public Action Timer_SwapTimeout(Handle timer)
     if (target && IsClientInGame(target) && !IsFakeClient(target))
         CancelClientMenu(target);
 
-    // 通知双方（超时视为拒绝，但不设置5分钟冷却）
+    // 通知双方（超时视为拒绝，但不设置1分钟冷却）
     if (target && IsClientInGame(target))
         TChat(target, "PrefixHint", "SwapTimeout");
     if (requester && IsClientInGame(requester))

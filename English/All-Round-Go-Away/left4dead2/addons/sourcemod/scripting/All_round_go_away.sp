@@ -8,7 +8,6 @@
 // ==============================================================================
 // Plugin configuration constants
 // ==============================================================================
-#define GAMEDATA   "All_round_go_away"    // gamedata file name, used for SDKCall signatures
 #define MaxPlayers 33                     // Maximum player count (32 players + 1 reserved)
 
 // ==============================================================================
@@ -26,14 +25,9 @@ public Plugin myinfo =
 // ==============================================================================
 // Global variables
 // ==============================================================================
-Handle
-    g_hSDK_CTerrorGameRules_GetMissionInfo,    // SDKCall: get the current map mission info
-    g_hSDK_KeyValues_GetInt;                   // SDKCall: read an integer value from KeyValues
-
 ConVar g_cGoAway;    // All_round_go_away controls whether forced idle is enabled
 ConVar g_cInterval;  // All_round_goafk_interval idle/takeover delay
 
-int    g_iOrignalSet;           // Original survivor set of the current map (2 = L4D1, 1 = L4D2)
 int    g_iGoAway;               // Cached value (0 = block only, 1 = full functionality)
 float  g_fIntervalTime;         // Delay interval for idle/un-idle in seconds; survivor sets are no longer distinguished
 
@@ -51,13 +45,12 @@ ConVar g_cCoopJoin3Disable;               // All_round_coop_join3_disable
 int    g_iCoopJoin3Disable;               // Cached value (0 = no, 1 = yes)
 
 // ==============================================================================
-// Plugin start: initialize gamedata, command listeners, and config entries
+// Plugin start: register command listeners and config entries
 // ==============================================================================
 public void OnPluginStart()
 {
     LoadTranslations("All_round_go_away.phrases");
 
-    InitGameData();    // Load gamedata and create the SDKCalls
     // Register a listener for "go_away_from_keyboard" (the idle command)
     AddCommandListener(CommandListener_GoAwayFromKeyboard, "go_away_from_keyboard");
     // Register a listener for "spec_next" (spectate next), used to cancel idling
@@ -85,14 +78,6 @@ public void OnPluginStart()
 
     // Automatically generate the cfg in the sourcemod config directory
     AutoExecConfig(true, "All_round_go_away");
-}
-
-// ==============================================================================
-// Map start: read the survivor set configuration of the current map
-// ==============================================================================
-public void OnMapStart()
-{
-    GetSurvivorSetMap();
 }
 
 // ==============================================================================
@@ -229,8 +214,8 @@ public Action CommandListener_GoAwayFromKeyboard(int client, const char[] cmd, i
 }
 
 // ==============================================================================
-// Command listener: spectate next (spec_next)
-// Intercept the switch command entered by spectators, used to control the delay time for cancelling idle
+// Command listener: jointeam
+// Block joining the infected team (jointeam 3) in campaign mode
 // ==============================================================================
 public Action CommandListener_JoinTeam(int client, const char[] command, int argc)
 {
@@ -412,55 +397,6 @@ int IsClientIdle(int client)
     return GetClientOfUserId(GetEntProp(client, Prop_Send, "m_humanSpectatorUserID"));
 }
 
-
-// ==============================================================================
-// Helper function: read the default survivor set from the map mission info
-// Return value: 2 = L4D1 survivor set, 1 = L4D2 survivor set
-// ==============================================================================
-int GetSurvivorSetMap()
-{
-    // Get the mission info KeyValues of the current map through SDKCall
-    Address pMissionInfo = SDKCall(g_hSDK_CTerrorGameRules_GetMissionInfo);
-    // Read the "survivor_set" key value from the mission info; the default value is 2
-    g_iOrignalSet        = pMissionInfo ? SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2) : 0;
-    return g_iOrignalSet;
-}
-
-// ==============================================================================
-// Initialize gamedata: create SDKCalls to obtain map info and KeyValues data
-// ==============================================================================
-void InitGameData()
-{
-    char buffer[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, buffer, sizeof buffer, "gamedata/%s.txt", GAMEDATA);
-    if (!FileExists(buffer))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", buffer);
-
-    GameData hGameData = new GameData(GAMEDATA);
-    if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
-
-    // SDKCall: CTerrorGameRules::GetMissionInfo() -- get the mission info pointer of the current map
-    StartPrepSDKCall(SDKCall_Static);
-    if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CTerrorGameRules::GetMissionInfo"))
-        SetFailState("Failed to find signature: \"CTerrorGameRules::GetMissionInfo\"");
-    PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    if (!(g_hSDK_CTerrorGameRules_GetMissionInfo = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CTerrorGameRules::GetMissionInfo\"");
-
-    // SDKCall: KeyValues::GetInt() -- read an integer from a KeyValues object
-    StartPrepSDKCall(SDKCall_Raw);
-    if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::GetInt"))
-        SetFailState("Failed to find signature: \"KeyValues::GetInt\"");
-    PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);        // Key name
-    PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);    // Default value
-    PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    g_hSDK_KeyValues_GetInt = EndPrepSDKCall();
-    if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
-
-    delete hGameData;
-}
 
 /**
  * Print center-screen text in the player's language.

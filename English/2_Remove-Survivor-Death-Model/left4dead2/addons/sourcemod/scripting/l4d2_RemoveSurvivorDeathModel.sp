@@ -41,7 +41,7 @@ int    g_iSurvivorDeathModel[MAX_PLAYERS + 1];
 int    g_iPendingCorpse[2048 + 1];
 // cvar: whether automatic removal of unowned corpses is enabled
 ConVar g_cRemoveUnowned;
-// Remaining frames for step one: step one runs 2 frames after an event trigger, step two runs only once on the first frame
+// Remaining frames in the scan window: runs 2 frames after an event trigger (frame 1 builds the unowned list and assigns, frame 2 does one more allocation pass)
 int    g_iScanFramesLeft = 0;
 // List of unowned corpses found in this scan (built on frame 1, taken directly during allocation, no corpse rescanning)
 int    g_iUnownedCorpses[2048 + 1];
@@ -140,7 +140,7 @@ void RequestScan()
 public void OnClientDisconnect(int client)
 {
     // Do not delete corpses immediately: leave them on the field for the scan window to handle --
-    // dead survivors without a corpse can take over the allocation; unowned corpses nobody claims are then cleaned up by step two.
+    // dead survivors without a corpse can take over the allocation; unowned corpses nobody claims are then cleaned up by the deferred recheck.
     // Calling vRemoveSurvivorDeathModel here would delete the corpse before allocation.
     RequestScan();
 }

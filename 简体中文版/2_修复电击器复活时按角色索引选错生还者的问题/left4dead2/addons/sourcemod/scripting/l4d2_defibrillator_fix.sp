@@ -36,7 +36,6 @@ Handle g_hDefibOnStartAction;
 bool   g_bDefibFixChar;
 int    g_iDefibCurrentDeathModel;
 int    g_iDefibDeathModelOwner[2048 + 1];
-int    g_iDefibTempClient;
 
 int    g_iDefibScanFramesLeft = 0;
 int    g_iDefibUnownedCorpses[2048 + 1];
@@ -100,12 +99,10 @@ void InitGameDataDefib()
     if (!DHookEnableDetour(hDetour, false, Defib_GetPlayerByCharacter))
         SetFailState("Failed to detour 'CTerrorPlayer::GetPlayerByCharacter'");
 
-    // Detour：尸体创建（Pre+Post）
+    // Detour：尸体创建（Post）
     hDetour = DHookCreateFromConf(hGameData, "CSurvivorDeathModel::Create");
     if (!hDetour)
         SetFailState("Failed to find 'CSurvivorDeathModel::Create' signature");
-    if (!DHookEnableDetour(hDetour, false, Defib_DeathModelCreatePre))
-        SetFailState("Failed to detour pre: 'CSurvivorDeathModel::Create'");
     if (!DHookEnableDetour(hDetour, true, Defib_DeathModelCreatePost))
         SetFailState("Failed to detour post: 'CSurvivorDeathModel::Create'");
 
@@ -207,29 +204,24 @@ public MRESReturn Defib_OnStartActionPre(Handle hReturn, Handle hParams)
     return MRES_Ignored;
 }
 
-public MRESReturn Defib_DeathModelCreatePre(int pThis)
-{
-    g_iDefibTempClient = pThis;
-    return MRES_Ignored;
-}
-
 public MRESReturn Defib_DeathModelCreatePost(int pThis, Handle hReturn)
 {
     int iDeathModel = DHookGetReturn(hReturn);
     if (!iDeathModel)
         return MRES_Ignored;
 
+    // gamedata 的 "this" 设为 entity，pThis 即死亡生还者客户端索引
     // 将尸体传送到死者位置
     float vPos[3];
-    GetClientAbsOrigin(g_iDefibTempClient, vPos);
+    GetClientAbsOrigin(pThis, vPos);
     TeleportEntity(iDeathModel, vPos, NULL_VECTOR, NULL_VECTOR);
 
     // 记录尸体 → 死者 UserID 映射
-    g_iDefibDeathModelOwner[iDeathModel] = GetClientUserId(g_iDefibTempClient);
+    g_iDefibDeathModelOwner[iDeathModel] = GetClientUserId(pThis);
 
     // 触发全局前向，通知其他插件
     Call_StartForward(g_hDefibForward_DeathModelCreated);
-    Call_PushCell(g_iDefibTempClient);
+    Call_PushCell(pThis);
     Call_PushCell(iDeathModel);
     Call_Finish();
     return MRES_Ignored;
@@ -237,7 +229,7 @@ public MRESReturn Defib_DeathModelCreatePost(int pThis, Handle hReturn)
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
-    // Defib Fix：为电击器实体挂载 DHook（始终开启，不受自动分配开关影响）
+    // Defib Fix：为电击器实体挂载 DHook
     if (classname[0] == 'w' && StrEqual(classname, "weapon_defibrillator", false))
     {
         DHookEntity(g_hDefibOnActionComplete, false, entity, _, Defib_OnActionCompletePre);
@@ -287,17 +279,6 @@ void RequestScan_Defib()
 public void OnClientDisconnect(int client)
 {
     RequestScan_Defib();
-
-    // 【必须】先过 IsClientInGame 再调 GetClientTeam：
-    //   OnClientDisconnect 触发时该客户端已经不在游戏中，GetClientTeam 会抛
-    //   "Client N is not in game"（换图时全部客户端同时断开 → 一次性刷出十几条错误）。
-    //   这条判断就是 GetClientTeam 内部所用的同一个检查 —— 它抛这个异常，
-    //   正是因为 IsClientInGame() 返回了 false，所以这里提前拦住必定覆盖全部抛错情形。
-    //   注意【不能】改用 IsClientConnected：断开时它同样是 false，
-    //   但它在"真人接管 Bot"那种交接场景下语义不同，会让下面的 Bot 断开判断失效。
-    if (!IsClientInGame(client))
-        return;
-
 }
 
 void Defib_ReassignOwnership()

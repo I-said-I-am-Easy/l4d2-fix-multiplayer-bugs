@@ -13,7 +13,7 @@
 
 		"Signatures"
 		{
-			/* Witch target-acquisition entry point (patch: jz -> jmp, locked to entindex) */
+			/* Witch target-acquisition entry point (patch: force the entity-handle branch; the plugin scans the offset and jump direction at runtime) */
 			"WitchAttack::GetVictim"
 			{
 				"library"	"server"

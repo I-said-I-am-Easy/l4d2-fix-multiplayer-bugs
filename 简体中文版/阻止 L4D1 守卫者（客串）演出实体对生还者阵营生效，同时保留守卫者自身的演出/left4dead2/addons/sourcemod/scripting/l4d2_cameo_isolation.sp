@@ -4,8 +4,8 @@
  * ============================================================================
  *
  * 作者      ：DeepSeek | Easy
- * 版本      ：1.0.0
- * 依赖      ：dhooks
+ * 版本      ：1.0.3
+ * 依赖      ：dhooks；left4dhooks（读取地图原始世代；缺少时客串隔离不会启用）
  *
  * ----------------------------------------------------------------------------
  *  为什么需要这个插件
@@ -22,12 +22,13 @@
  *    · 守卫者 / 客串 Bot（队伍 4）→ 演出完整保留
  *
  * ----------------------------------------------------------------------------
- *  工作机制（三个拦截点 + 一个判定）
+ *  工作机制（按拦截点）
  * ----------------------------------------------------------------------------
  *  ① 客串出生   CL4D1SurvivorSpawn::InputSpawnSurvivor
  *       AddSurvivorBot(ch)                     生成守卫者角色（队伍 4）
  *       GetPlayerByCharacter(ch) → Teleport    若角色被生还者占用，会把人传走
- *       → 仅在这次函数执行期间拦 Transmit（不阻止 Bot 生成）
+ *       → 执行期间让 GetPlayerByCharacter 只返回队伍 4 守卫者，并拦截对
+ *         生还者的 Teleport（不阻止 Bot 生成）
  *
  *  ② 摆位咽喉   CTerrorPlayer::SetPlayerPositionEntity
  *       Teleport(站位坐标) / EnableControl(false) / flags |= 0x77B
@@ -36,7 +37,16 @@
  *  ③ 站位输入   CTerrorPlayer::InputTeleportToSurvivorPosition
  *       SetPlayerPositionEntity(站位)          见 ②
  *       SetCustomSequence(站位动画)             定格 pose
- *       → 生还者阵营直接跳过整个输入；守卫者放行
+ *       → 生还者阵营跳过整个输入，并把同一输入补发给同角色守卫者；守卫者放行
+ *
+ *  ④ 解除站位   CTerrorPlayer::InputReleaseFromSurvivorPosition
+ *       → 生还者阵营跳过输入，并补发同角色守卫者的解除输入
+ *
+ *  ⑤ 清理输入   CBaseEntity::InputKill
+ *       → 队伍 2 生还者先被命中时拦下，并同帧踢掉同角色守卫者
+ *
+ *  ⑥ 无名站位   info_survivor_position
+ *       → 清理没有 targetname / SurvivorName 的站位，保留有名字的站位
  *
  *  两个判定均与**时间**无关，因此客串的后续传送（例如按下电梯后再次
  *  指名传送）同样会被拦，不会因超时而漏网。
@@ -55,8 +65,9 @@
  * ----------------------------------------------------------------------------
  *  CVar
  * ----------------------------------------------------------------------------
- *  l4d2_cameo_enable   0/1   总开关（默认 1）
- *  l4d2_cameo_debug    0/1   调试日志开关（默认 0）
+ *  l4d2_cameo_enable                  0/1   总开关（默认 1）
+ *  l4d2_cameo_debug                   0/1   调试日志开关（默认 0）
+ *  l4d2_cameo_clean_unnamed_positions 0/1   清理无名 info_survivor_position（默认 1）
  *
  * ----------------------------------------------------------------------------
  *  开发笔记（实现时踩过的坑，改动前请先读）
@@ -85,11 +96,21 @@
  *       该层拿不到受害者阵营，会把守卫者（队伍 4）的 pose 一并取消。
  *       必须在"玩家实体"层面拦截。
  *
+ *  7) Windows 的 InputReleaseFromSurvivorPosition 有一个 inputdata_t& 参数
+ *       按 0 个参数注册会让 DHooks 找不到返回地址。
+ *
+ *  8) 使用引擎完整的 ReleaseFromSurvivorPosition 输入
+ *       它会同时执行 SetPlayerPositionEntity(NULL) 与 CancelCustomSequence()；
+ *       只调用 SetPlayerPositionEntity 会让守卫者停在定格姿势。
+ *
+ *  9) InputKill 也会被 RemoveEntity 用于非客户端实体
+ *       调用 IsClientInGame() 前必须先检查 1 <= entity <= MaxClients。
+ *
  * ----------------------------------------------------------------------------
  *  兼容性
  * ----------------------------------------------------------------------------
- *  4 个签名在 2243 服务端版本中存在；本插件只依赖符号，
- *  不依赖任何结构体偏移，可直接跨版本使用同一份 gamedata。
+ *  本插件用到的签名以 2243 服务端版本为准；gamedata 只依赖符号。
+ *  inputdata_t 的字段偏移（+8 / +24）按 2243 实现，跨版本需重新验证。
  * ============================================================================
  */
 
@@ -357,11 +378,10 @@ void RemoveIfUnnamedPosition(int entity)
 }
 
 /**
- * 检测本地图是否启用 L4D1 客串系统
+ * 检测本地图是否启用客串隔离
  *
- * info_l4d1_survivor_spawn 是客串系统的专属实体：
- *   有 → 本图会生成守卫者角色，需要保护生还者
- *   无 → 本图不存在该演出系统，插件完全不干预
+ * 只判断地图自身原始世代：L4D2_GetSurvivorSetMap() 返回 2 时启用；
+ * 其它值或原生不可用时不干预（例如 L4D1 地图使用 L4D1 角色选择器）。
  */
 public void Frame_DetectCameoMap()
 {
@@ -378,9 +398,12 @@ public void Frame_DetectCameoMap()
  * 创建并启用 detour
  *
  * @param hasEntityParam true = 目标函数有 1 个 CBaseEntity 参数（站位实体）
+ * @param intParams      追加声明的普通 int / 指针参数数量
+ * @param objectPtrParam true = 追加一个 inputdata_t& 的 ObjectPtr 参数
+ * @param optional       true = 签名缺失时不按错误记录
  *
  * 本插件的回调都不读取 vector 指针，避免无效指针导致崩溃；
- * 因此这里只声明"实体"类型的参数。
+ * 因此 vector 参数按普通 int 声明，只有实际要读取的 inputdata_t& 才用 ObjectPtr。
  */
 Handle MakeHook(GameData hGd, const char[] sigName, DHookCallback cb, bool hasEntityParam, int intParams = 0, bool objectPtrParam = false, bool optional = false)
 {
@@ -628,6 +651,9 @@ public MRESReturn Hook_InputKill(int pThis, DHookParam hParams)
     return MRES_Supercede;
 }
 
+// ============================================================================
+// ⑤ 解除站位输入：只对生还者阵营拦截，并补发同角色守卫者
+// ============================================================================
 public MRESReturn Hook_InputRelease(int pThis, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue || !g_bCameoMap || !IsSurvivorClient(pThis))
@@ -678,7 +704,7 @@ bool GetInputStation(DHookParam hParams, char[] station, int maxlen)
  * 给与生还者相同角色的守卫者补一次演出输入。
  *
  * team 4 的客串 Bot 与 team 2 生还者使用同一个 m_survivorCharacter；
- * 优先按角色索引匹配，兼容旧模型时退回模型路径比较。
+ * 优先按角色索引匹配；没有角色属性或角色索引不匹配时，退回模型路径比较。
  */
 void ReplayCameoToGuardians(int survivor, const char[] station, bool release)
 {

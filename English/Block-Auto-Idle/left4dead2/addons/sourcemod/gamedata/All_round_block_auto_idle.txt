@@ -1,17 +1,5 @@
 "Games"
 {
-	"#default"
-	{
-		"Offsets"
-		{
-			"OS"
-			{
-				"linux"		"1"
-				"windows"	"0"
-			}
-		}
-	}
-
 	"left4dead2"
 	{
 		"Functions"
@@ -23,7 +11,7 @@
 			 *   Internally the function calls SurvivorBot::SetHumanSpectator() to complete the idle transition
 			 *
 			 * Superceding at the entry point blocks every engine-initiated idle,
-			 * while a manual go_away_from_keyboard from the player is preserved through an allow window.
+			 * while a manual go_away_from_keyboard from the player is preserved through a one-shot credit.
 			 */
 			"DD::CTerrorPlayer::GoAwayFromKeyboard"
 			{

@@ -561,7 +561,7 @@ void SetupDetours()
         }
         else
         {
-            // 部分旧版 Linux 没有 ChangeTeam 签名的环境：ChangeTeam 内联路径不存在，
+            // 部分旧版环境（或签名不匹配）没有 ChangeTeam 签名：ChangeTeam 内联路径不可用，
             // 直接跳过即可，不应作为插件加载错误。
             if (DebugOn())
                 DebugPrint("[IdentityManager] CTerrorPlayer::ChangeTeam 签名不可用，跳过 Windows 内联钩子");
@@ -2183,7 +2183,7 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
     // ★★ 底线：任何角色/模型注入只对生还者阵营生效。
     //    感染者(3) / 旁观者(1) 等一律不处理，防止 jointeam3 成功加入感染者时被注入。
     //    例外：Windows 的 ChangeTeam(2) 可能在队伍真正变成 2 之前就调用
-    //    SetCharacter；CCSChangeTeam_Pre 已登记这次直接加入，允许本次出生流程继续。
+    //    SetCharacter；Hook_CCSChangeTeam_Pre 已登记这次直接加入，允许本次出生流程继续。
     if (GetClientTeam(pThis) != 2 && !g_bDirectJoinPending[pThis])
         return MRES_Ignored;
 
@@ -2330,9 +2330,6 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
         DecideNewSurvivor(pThis, hParams);
         return MRES_Ignored;
     }
-
-    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
-        return MRES_Ignored;
 
     int top  = g_iCtxDepth - 1;
     int kind = g_iCtxKind[top];

@@ -47,36 +47,6 @@
                 }
             }
 
-            "DD::CDirector::IsHumanSpectatorValid"
-            {
-                "signature"     "CDirector::IsHumanSpectatorValid"
-                "callconv"      "thiscall"
-                "return"        "int"
-                "this"          "address"
-                "arguments"
-                {
-                    "SurvivorBot"
-                    {
-                        "type"  "cbaseentity"
-                    }
-                }
-            }
-
-            "DD::CDirectorSessionManager::FillRemainingSurvivorTeamSlotsWithBots"
-            {
-                "signature"     "CDirectorSessionManager::FillRemainingSurvivorTeamSlotsWithBots"
-                "callconv"      "thiscall"
-                "return"        "int"
-                "this"          "address"
-            }
-
-            "DD::RestoreTransitionedSurvivorBots"
-            {
-                "signature"     "RestoreTransitionedSurvivorBots"
-                "callconv"      "cdecl"
-                "return"        "void"
-                "this"          "ignore"
-            }
         }
 
         "MemPatches"
@@ -124,20 +94,6 @@
 
         "Addresses"
         {
-            "CDirector"
-            {
-                "linux"
-                {
-                    "signature"    "TheDirector"
-                }
-                "windows"
-                {
-                    "signature"    "CDirectorMusicBanks::OnRoundStart"
-                    "read"         "12"
-                }
-                "read"    "0"
-            }
-
             "SavedPlayersCount"
             {
                 "linux"
@@ -149,20 +105,6 @@
                 {
                     "signature"    "CTerrorPlayer::TransitionRestore"
                     "read"         "446"
-                }
-            }
-
-            "SavedSurvivorBotsCount"
-            {
-                "linux"
-                {
-                    "signature"    "RestoreTransitionedSurvivorBots"
-                    "read"         "57"
-                }
-                "windows"
-                {
-                    "signature"    "RestoreTransitionedSurvivorBots"
-                    "read"         "53"
                 }
             }
 
@@ -183,25 +125,6 @@
 
         "Signatures"
         {
-            "TheDirector"
-            {
-                "library"    "server"
-                "linux"      "@TheDirector"
-            }
-
-            "CDirectorMusicBanks::OnRoundStart"
-            {
-                "library"    "server"
-                "windows"    "\x2A\x2A\x2A\x2A\x2A\x2A\x56\x57\x8B\x2A\x8B\x0D\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x84\x2A\x0F"
-            }
-
-            "CDirector::IsInTransition"
-            {
-                "library"    "server"
-                "linux"      "@_ZNK9CDirector14IsInTransitionEv"
-                "windows"    "\x80\x3D\x2A\x2A\x2A\x2A\x00\x75\x2A\x80\xB9\x8C\x02\x00\x00\x00"
-            }
-
             "RestoreTransitionedSurvivorBots"
             {
                 "library"    "server"
@@ -232,22 +155,6 @@
                 "linux"      "@_ZN14PlayerSaveData7RestoreEP13CTerrorPlayer"
             
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x8B\x2A\x2A\x8B\x2A\x2A\x56\x8B\x2A\x8B\x0D"
-			}
-
-            "CDirector::IsHumanSpectatorValid"
-            {
-                "library"    "server"
-                "linux"      "@_ZN9CDirector21IsHumanSpectatorValidEP11SurvivorBot"
-            
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x86\x2A\x2A\x2A\x2A\x50\xE8\x2A\x2A\x2A\x2A\x83\x2A\x2A\x85\x2A\x74\x2A\x8B\x8E"
-			}
-
-            "CDirectorSessionManager::FillRemainingSurvivorTeamSlotsWithBots"
-            {
-                "library"    "server"
-                "linux"      "@_ZN23CDirectorSessionManager38FillRemainingSurvivorTeamSlotsWithBotsEv"
-            
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x2A\x83\x2A\x2A\x85\x2A\x74\x2A\x8B\x2A\x8B\x90\x2A\x2A\x2A\x2A\x8B\x2A\xFF\x2A\x83"
 			}
 
             "KeyValues::GetInt"

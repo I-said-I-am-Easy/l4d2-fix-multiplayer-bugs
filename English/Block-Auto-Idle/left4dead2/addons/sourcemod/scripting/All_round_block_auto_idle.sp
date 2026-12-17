@@ -49,7 +49,7 @@
 //      wrongly allowed. With a one-shot credit, one command can allow at most one call, which plugs this hole.
 //
 //    ✔ About "delayed idle" (confirmed by measurement; no need to worry that the credit lifetime is too short):
-//      All_round_go_away's xiaolinRM_goafk_*_interval does not delay executing the same
+//      All_round_go_away's All_round_goafk_interval does not delay executing the same
 //      idle; instead, when the interval expires it [re-issues a go_away_from_keyboard command]
 //      (a FakeClientCommand in its OnPlayerRunCmd). So every real idle
 //      attempt is immediately preceded by a command → the credit is always fresh.
@@ -68,7 +68,7 @@
 #define PLUGIN_VERSION      "1.0.0"
 #define GAMEDATA            "All_round_block_auto_idle"
 
-#define DEFAULT_CREDIT_TTL  1.0     // Lifetime of the manual credit (seconds).
+#define DEFAULT_CREDIT_TTL  0.0     // Lifetime of the manual credit (seconds); matches the cvar default.
                                     //   It only needs to cover the few ticks between "command → engine calling GoAwayFromKeyboard",
                                     //   and is unrelated to All_round_go_away's idle interval (it re-issues the command).
                                     //   Keeping it small narrows the window where "the credit gets consumed by an auto-idle when the command did not take effect".
@@ -137,7 +137,7 @@ public void OnPluginStart()
     g_cEnable.AddChangeHook(OnCvarChanged);
 
     g_cCreditTtl = CreateConVar("All_round_block_auto_idle_manual_ttl", "0.0",
-                                "=== Lifetime of the manual idle credit (seconds | 0: the credit is only valid in the frame the command was received (allows only one call in the same frame)) === ",
+                                "=== Lifetime of the manual idle credit (seconds | 0: the credit is only valid on the frame after the command was received (allows only one call on that frame)) === ",
                                 _, true, 0.0, true, 30.0);
     g_cCreditTtl.AddChangeHook(OnCvarChanged);
 
@@ -161,13 +161,6 @@ public void OnPluginStart()
     if (g_bDebug)
         LogMessage("[BlockAutoIdle] Loaded version=%s enable=%d credit_ttl=%.1f",
                    PLUGIN_VERSION, g_bEnable, g_fCreditTtl);
-}
-
-public void OnAllPluginsLoaded()
-{
-    // If gamedata failed to load in OnPluginStart, try again here (all extensions are ready by now)
-    if (g_hGoAwayDetour == null)
-        CreateDetour();
 }
 
 public void OnPluginEnd()

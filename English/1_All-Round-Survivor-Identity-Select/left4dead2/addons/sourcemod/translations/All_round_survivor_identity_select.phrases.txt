@@ -94,13 +94,6 @@
 		"en"	"You swapped character identity with the bot."
 		"jp"	"Botとキャラクターを交換しました。"
 	}
-	"TargetGone"
-	{
-		"chi"	"该玩家已不存在，无法发送交换申请。"
-		"zho"	"該玩家已不存在，無法發送交換申請。"
-		"en"	"That player no longer exists. Cannot send a swap request."
-		"jp"	"そのプレイヤーは存在しません。交換リクエストを送れません。"
-	}
 	"SwapSent"
 	{
 		"#format"	"{1:N}"

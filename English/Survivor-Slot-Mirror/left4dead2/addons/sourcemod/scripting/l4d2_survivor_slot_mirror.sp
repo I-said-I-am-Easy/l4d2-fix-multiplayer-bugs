@@ -5,7 +5,7 @@
  *
  * Author    : DeepSeek | Easy
  * Version   : 1.0.0
- * Requires  : dhooks, sdktools
+ * Requires  : dhooks, sdktools, left4dhooks (optional; used to read the map's original generation — plugin stays inactive if missing)
  *
  * ----------------------------------------------------------------------------
  *  What problem does this solve
@@ -57,7 +57,7 @@
  * ----------------------------------------------------------------------------
  *  Compatibility
  * ----------------------------------------------------------------------------
- *  Depends on only one symbol (mangled name), present in 2243.
+ *  gamedata uses 2 symbols (InputTeleportToSurvivorPosition / GetPlayerByCharacter); Windows signatures are based on 2243.
  * ============================================================================
  */
 
@@ -211,8 +211,8 @@ public void OnMapStart()
 /**
  * Judges whether the current map suits this plugin
  *
- * Contains info_l4d1_survivor_spawn → the map enables the L4D1 cameo system, and teleports
- * of that kind are intercepted by l4d2_cameo_isolation, so this plugin does not intervene.
+ * Only enabled when the map's original generation is L4D1 (mission survivor_set=1);
+ * no entity detection is used, to avoid misjudging the enabled state when cameo entities spawn mid-map.
  */
 public void Frame_DetectMap()
 {

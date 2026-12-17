@@ -9,7 +9,7 @@
 //   (The defibrillator fix, transition Bot early recovery, and wipe-restart equipment takeover have been split into standalone plugins)
 //
 // Extracted from: l4d2_character_manager (character pool expansion), survivor_chat_select (8-character coexistence)
-// Recommended companion: l4d_survivor_identity_fix
+// Recommended companion: l4d2_survivor_identity_manager
 // ====================================================================================================
 #pragma semicolon 1
 #pragma newdecls required
@@ -17,7 +17,6 @@
 #include <sourcemod>
 #include <colors>
 #include <adminmenu>
-#include <dhooks>
 #include <left4dhooks>
 #include <sdktools>
 #include <l4d2_survivor_set>
@@ -30,11 +29,11 @@
 // III. CVar change callbacks and caching (OnPluginEnableChanged, CvarChanged, GetCvars)
 // IV. Admin menu (OnAdminMenuReady, ItemHandler, ShowMenuAdmin)
 // V. Player character selection command and menu (cmdCsm, Csm_MenuHandler, cmdCsc, GetModelIndex)
-// VI. Character grouping and conflict detection (GetCharacterGroup, IsGroupOccupied, GetGroupConflictMessage)
+// VI. Character grouping and conflict detection (GetCharacterGroup, IsGroupOccupied, SendGroupConflictMessage)
 // VII. Character selection permission check (CanUse — combined judgment of admin/team/state/duplicate/cross-generation/cross-group)
 // VIII. Character setting and state helpers (SetCharacter, IsGettingUp, IsPinned, IsClientInSafeArea)
 // IX. Map and config callbacks (OnMapStart, OnConfigsExecuted, GetSurvivorSetMap, umSayText2)
-// X. Event callbacks (Event_RoundStart, Event_PlayerTeam, Event_PlayerDeath, Event_PlayerLeftStartArea)
+// X. Event callbacks (Event_RoundStart, Event_PlayerTeam, Event_PlayerDeath)
 // XI. Character swap system (StartSwapFlow, Swap_FindOccupant, Swap_GetEffectiveClient, Swap_Perform,
 //     Swap_ShowBotConfirmMenu, Swap_ShowPlayerRequestMenu, Swap_ShowTargetResponseMenu,
 //     Swap_BotConfirmHandler, Swap_PlayerRequestHandler, Swap_TargetResponseHandler,
@@ -53,7 +52,6 @@
 #define PLUGIN_VERSION     "1.0.0"
 #define PLUGIN_URL         "https://forums.alliedmods.net/showthread.php?p=2399163#post2399163"
 #define GAMEDATA_IDENTITY  "All_round_survivor_identity_select"
-#define DEBUG              0
 
 // ====================================================================================================
 // Global handles - Survivor Chat Select module
@@ -61,7 +59,6 @@
 Handle        g_hSDK_CTerrorGameRules_GetMissionInfo;    // Get current mission info
 Handle        g_hSDK_KeyValues_GetInt;                   // Read an integer value from KeyValues
 
-StringMap     g_smSurModels;    // Mapping table of survivor model paths to indices
 TopMenu       g_TopMenu;        // Admin top menu handle
 
 // ====================================================================================================
@@ -154,7 +151,6 @@ public void OnPluginStart()
 
     // Initialize the GameData and SDKCalls required by Survivor Chat Select
     InitGameDataSCS();
-    g_smSurModels    = new StringMap();
     g_smSwapCooldown = new StringMap();
     HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
@@ -192,16 +188,12 @@ public void OnPluginStart()
     if (LibraryExists("adminmenu") && ((topmenu = GetAdminTopMenu())))
         OnAdminMenuReady(topmenu);
 
-    // Build the mapping table from model paths to indices
-    for (int i; i < sizeof g_sSurModels; i++)
-        g_smSurModels.SetValue(g_sSurModels[i], i);
-
     // ★ Event hooks are always enabled
     Toggle(true);
 
     // ★ Initialize cached values.
     //   Previously GetCvars() was called only in cvar change callbacks -- if no cvar was changed after the plugin loaded,
-    //   all g_b* caches kept their default false, so logic depending on them (e.g. wipe-restart equipment restore) silently failed.
+    //   all g_b* caches kept their default false, so logic depending on them silently failed.
     GetCvars();
 }
 
@@ -210,7 +202,7 @@ public void OnPluginStart()
 // ====================================================================================================
 public void OnPluginEnd()
 {
-    // Disable Survivor Chat Select event hooks and Detours
+    // Disable Survivor Chat Select event hooks
     Toggle(false);
 
     // Clean up the swap request cooldown table
@@ -431,7 +423,7 @@ int ShowMenuAdmin_MenuHandler(Menu menu, MenuAction action, int client, int para
 // ====================================================================================================
 void OnPluginEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    GetCvars();    // When transition_restore_fix_enabled=2, update the transition fix toggle in sync
+    GetCvars();    // Refresh the cached admin flags and duplicate-character toggle
     if (g_cPluginEnable.BoolValue)
         if (g_cDebugLog.BoolValue) PrintToServer("[SurvivorIdentity] Player character self-selection (sm_csm) is enabled.");
     else
@@ -889,7 +881,7 @@ Action umSayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNu
 
 /**
  * Triggered when the map starts loading
- * Marks the map as loaded and precaches all survivor models
+ * Reads the map's original survivor_set and precaches all survivor models
  */
 public void OnMapStart()
 {
@@ -911,7 +903,7 @@ int GetSurvivorSetMap()
 
 /**
  * Triggered after configs have been executed
- * OnMapStart may have been missed on a Late Load, so mark it here instead
+ * Refreshes the CVar cache (also guarantees cached values are initialized on a Late Load)
  */
 public void OnConfigsExecuted()
 {
@@ -940,8 +932,8 @@ void GetCvars()
 }
 
 // ====================================================================================================
-// Automatic model assignment system toggle
-// Controls registration/unregistration of all event hooks and Detours
+// Event hook toggle
+// Controls registration/unregistration of all event hooks
 // ====================================================================================================
 void Toggle(bool enable)
 {
@@ -953,7 +945,6 @@ void Toggle(bool enable)
         HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
         HookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
         HookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
-        HookEvent("player_left_start_area", Event_PlayerLeftStartArea, EventHookMode_PostNoCopy);
 
     }
     else if (enabled && !enable)
@@ -963,7 +954,6 @@ void Toggle(bool enable)
         UnhookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
         UnhookEvent("player_team", Event_PlayerTeam, EventHookMode_Pre);
         UnhookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
-        UnhookEvent("player_left_start_area", Event_PlayerLeftStartArea, EventHookMode_PostNoCopy);
 
     }
 }
@@ -988,15 +978,6 @@ void Event_RoundStart(Event event, char[] name, bool dontBroadcast)
 }
 
 /**
- * Triggered when a player leaves the safe area
- * Closes this plugin's menus for all players (character selection, swap requests, etc.) so they do not stay in a menu after the round starts
- */
-void Event_PlayerLeftStartArea(Event event, char[] name, bool dontBroadcast)
-{
-    // No longer cancels all player menus automatically; the safe area is now checked when the player picks a menu option
-}
-
-/**
  * Triggered when a player changes team
  */
 void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
@@ -1009,8 +990,6 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
     {
         Swap_CancelIfTargetLeft(client);
     }
-
-    if (event.GetInt("team") != 2) return;
 }
 
 /**
@@ -1090,14 +1069,6 @@ void SetCharacterInfo(int client, int character, int modelIndex)
     // If the engine currently uses the L4D1 index pool, convert the L4D2 index to the internal L4D1 index
     if (L4D2_SurvivorSet_GetEffective() == 1)
         character = ConvertToInternalCharacter(character);
-
-#if DEBUG
-    int         buf = -1;
-    static char ModelName[128];
-    GetClientModel(client, ModelName, sizeof ModelName);
-    g_smSurModels.GetValue(ModelName, buf);
-    LogError("Set \"%N\" Character \"%s\" to \"%s\"", client, buf != -1 ? g_sSurNames[buf] : ModelName, g_sSurNames[modelIndex]);
-#endif
 
     switch (GetClientTeam(client))
     {
@@ -1318,7 +1289,7 @@ void RemovePlayerSlot(int client, int weapon)
 
 // ====================================================================================================
 // Survivor Chat Select - GameData initialization
-// Load signatures and addresses, and create SDKCall / DynamicDetour
+// Load signatures and create SDKCall
 // ====================================================================================================
 void InitGameDataSCS()
 {
@@ -1344,7 +1315,6 @@ void InitGameDataSCS()
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
     PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-    g_hSDK_KeyValues_GetInt = EndPrepSDKCall();
     if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
         SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
 
@@ -1612,14 +1582,6 @@ int Swap_PlayerRequestHandler(Menu menu, MenuAction action, int client, int para
 
             if (param2 == 0)    // Swap: send the request menu to the target player
             {
-                // The target may be a regular survivor (team 2) or an idle player attached to a bot (team 1 with a bot)
-                if (!target || !IsClientInGame(target) || IsFakeClient(target) || (GetClientTeam(target) != 2 && iGetBotOfIdlePlayer(target) == 0))
-                {
-                    TChat(client, "PrefixHint", "TargetGone");
-                    cmdCsm(client, 0);
-                    return 0;
-                }
-
                 // Record the current pending request (global, used by the target player's callback)
                 g_iSwapRequesterUserId = GetClientUserId(client);
                 g_iSwapTargetUserId    = targetUserId;
@@ -1628,7 +1590,7 @@ int Swap_PlayerRequestHandler(Menu menu, MenuAction action, int client, int para
                 g_bInSwap[client]      = true;
                 g_bInSwap[target]      = true;
 
-                // Start a 15-second timeout timer: no reply from the target counts as a rejection (does not trigger the 5-minute cooldown)
+                // Start a 15-second timeout timer: no reply from the target counts as a rejection (does not trigger the 1-minute cooldown)
                 if (g_hSwapTimeoutTimer != null)
                     KillTimer(g_hSwapTimeoutTimer);
                 g_hSwapTimeoutTimer = CreateTimer(15.0, Timer_SwapTimeout, _, TIMER_FLAG_NO_MAPCHANGE);
@@ -1737,7 +1699,7 @@ int Swap_TargetResponseHandler(Menu menu, MenuAction action, int client, int par
 
 // ----------------------------------------------------------------------------------------------------
 // 15-second timeout timer for swap requests
-// If the target player does not reply within 15 seconds it counts as a rejection, but no 5-minute cooldown is applied
+// If the target player does not reply within 15 seconds it counts as a rejection, but no 1-minute cooldown is applied
 // ----------------------------------------------------------------------------------------------------
 public Action Timer_SwapTimeout(Handle timer)
 {
@@ -1760,7 +1722,7 @@ public Action Timer_SwapTimeout(Handle timer)
     if (target && IsClientInGame(target) && !IsFakeClient(target))
         CancelClientMenu(target);
 
-    // Notify both parties (a timeout counts as a rejection, but no 5-minute cooldown is set)
+    // Notify both parties (a timeout counts as a rejection, but no 1-minute cooldown is set)
     if (target && IsClientInGame(target))
         TChat(target, "PrefixHint", "SwapTimeout");
     if (requester && IsClientInGame(requester))

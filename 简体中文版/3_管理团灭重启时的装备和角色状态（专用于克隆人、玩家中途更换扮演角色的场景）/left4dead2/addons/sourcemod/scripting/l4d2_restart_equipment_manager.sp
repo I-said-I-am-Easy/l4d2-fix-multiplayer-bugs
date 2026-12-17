@@ -10,10 +10,12 @@
  *
  * 做法：Detour CDirector::Restart / CTerrorPlayer::TransitionRestore /
  *       PlayerSaveData::Restore 等，改为按 UserId 匹配存档；
- *       对没有存档的新增 Bot，从闲置存档池补装备。
+ *       对没有对应存档的生还者，从闲置存档池分配一份存档并临时改写其角色/模型。
  *
- * 范围：仅在团灭重启（CDirector::Restart）期间生效。
- *       不再拦截换图过渡的补人、过渡 Bot 最大恢复数、过渡接管判定。
+ * 范围：仅在团灭重启（CDirector::Restart）期间生效；
+ *       过渡 Bot 最大恢复数由内存补丁提升为运行时 MaxClients（Windows）/ MaxClients - 1（Linux）。
+ *
+ * 依赖：dhooks、sourcescramble 扩展；L4D2_OnSavingEntities 由 Left4DHooks 转发（缺少时 sm_ge 保存期锁定不生效）。
  * ============================================================================
  */
 
@@ -221,9 +223,10 @@ MRESReturn TRF_CDirector_Restart_Pre(Address pThis, DHookReturn hReturn)
     g_aTRF_BotData.Clear();
     g_iConsumedCount = 0;    // ★ 方案 C：新一轮重启，清空独占记录
 
-    // ★ 在 Restart 真正执行（= 重生所有生还者）之前，先给"本图新增、没有存档"的 bot
-    //   写入闲置存档的 4 个 last* 字段 —— 之后引擎在 Spawn 时就会用这些字段造出武器。
-    //   必须放在 g_bTRF_OnRestart 置位之前，避免我们自己的写入被下面的 Restore 钩子重复处理。
+    // ★ 在 Restart 真正执行（= 重生所有生还者）之前，先给"本图新增、没有对应存档"的生还者
+    //   分配闲置存档，并把存档的 character / ModelName 临时改写成该生还者的值 ——
+    //   之后引擎在过渡恢复时按 (队伍, 角色) 就能匹配到它并重建装备。
+    //   必须放在 g_bTRF_OnRestart 置位之前，避免改写后的存档被下面的 Restore 钩子重复处理。
     TRF_FillMissingBotEquipment();
 
     g_bTRF_OnRestart = true;
@@ -628,7 +631,7 @@ Action cmdGiveUpSave(int client, int args)
     }
 
     TChat(client, "PrefixHint", "SaveDiscarded");
-    TRFLog("[SurvivorIdentity] 玩家 %d 主动放弃了过关存档 ptr=%d", client, view_as<int>(ptr));
+    TRFLog("[TRF] 玩家 %d 主动放弃了过关存档 ptr=%d", client, view_as<int>(ptr));
 
     return Plugin_Handled;
 }
@@ -849,33 +852,6 @@ Address TRF_FindBotDataByCharacter(int character)
     return ptr;
 }
 
-// ====================================================================================================
-// 团灭重启：为"本图新增、上一关没有对应存档"的 Bot 补装备
-//
-//   背景（引擎行为，已反编译确认）：
-//     团灭重启时，PlayerSaveData::Restore 会无条件写下四个字段——
-//         +4068  m_iLastPrimaryWeaponId
-//         +4069  m_iLastPrimaryWeaponAmmo
-//         +4070  m_iLastSecondaryWeaponId
-//         +16284 m_bLastHadElites（byte）
-//     随后 CTerrorPlayer::Spawn -> RestoreWeapons() 用这四个字段造出
-//     "上一把主武器 + 上一把副武器 + 后备弹药"。
-//     （团灭重启时引擎【不会】执行 PlayerSaveData::Restore 里的逐件武器重建块，
-//       因为该块有 !IsTransitionScenarioRestart() 条件。）
-//
-//   问题：
-//     上一关的 4 名生还者（如 Nick/Ellis/Rochelle/Coach）装备存在 g_SavedLevelRestartSurvivorBots
-//     里。若某人中途把角色换成上一关不存在的（如 Francis）后离开，
-//     团灭重启时这只 Francis bot 没有任何存档 → 四个字段为 0 → 只剩出生手枪。
-//
-//   本函数：
-//     1. 收集存档条目（teamNumber==2）的角色
-//     2. 收集场上所有生还者的角色
-//     3. uncovered = 场上角色不在存档里的 Bot（本图新增）
-//        leftovers = 存档角色不在场上的条目（无人认领）
-//     4. 只补 min(数量) 对；没有 leftovers 则不处理
-//     5. 逐对：把 leftover 的四个 last* 字段直接写到 Bot 上（角色保持不变）
-// ====================================================================================================
 // 团灭重启：为"没有过渡数据"的生还者套用闲置存档的装备
 //
 //   ★ 引擎机制（CTerrorPlayer::TransitionRestore 反编译确认）：

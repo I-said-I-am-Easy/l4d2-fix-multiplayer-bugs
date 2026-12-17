@@ -15,12 +15,12 @@
  *
  * 实现：
  *   · 挂钩 CTerrorGameRules::GetSurvivorSet / FastGetSurvivorSet
- *     在 Post 阶段把返回值改成 2（开关开启且地图加载完成后）
+ *     在 Post 阶段显式覆盖返回值：开关开启（且地图已就绪）→ 2；关闭 → 地图 mission 原始值
  *   · 对外提供：
  *       native  L4D2_SurvivorSet_GetEffective()   // 1=一代 / 2=二代
  *       forward L4D2_OnSurvivorSetChanged(int)    // 索引池变化
  *
- * 依赖：dhooks
+ * 依赖：dhooks、l4d2_survivor_identity_setleast（1_ 组，二者互为硬依赖）
  * ============================================================================
  */
 
@@ -44,7 +44,7 @@ Handle g_hSDK_GetMissionInfo;
 Handle g_hSDK_KeyValues_GetInt;
 
 
-bool   g_bMapReady;    // OnConfigsExecuted 之后才强制，保证资源预加载正确
+bool   g_bMapReady;    // 地图就绪：OnMapStart 起生效，OnConfigsExecuted 再补一次（late load 容错）
 int    g_iLastEffective = -1;
 
 public Plugin myinfo =
@@ -84,9 +84,8 @@ public void OnPluginEnd()
 
 public void OnMapStart()
 {
-    // ★ 与原 All_round_survivor_identity_select 的行为保持一致：
-    //   旧插件在 OnMapStart 就把 g_bMapStartDone 置真，从地图加载阶段开始
-    //   就按开关返回索引池；这里同样从 OnMapStart 开始生效。
+    // ★ 从 OnMapStart 起就标记地图就绪（与原 All_round_survivor_identity_select 的行为保持一致），
+    //   地图加载阶段即按开关返回索引池。
     //
     //   如果等到 OnConfigsExecuted 才生效，引擎在加载阶段已经按"原生索引池"
     //   建立了角色/语音映射；之后强行改成二代池时，语音侧仍沿用旧映射，
@@ -96,12 +95,8 @@ public void OnMapStart()
 
 public void OnConfigsExecuted()
 {
+    // late load 容错：晚加载时 OnMapStart 不会触发，仍在此标记地图就绪
     g_bMapReady = true;
-
-    // ★ 硬依赖 l4d2_survivor_identity_setleast：
-    //   native 在加载阶段就会解析，缺失时本插件不会加载；
-    //   这里只是"使用"一次，避免被编译器当成未引用。
-    L4D2_SetLeast_IsAvailable();
 
     NotifyIfChanged();
 }

@@ -69,41 +69,6 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define BOT_RESTORE_SLEEP_MAX_MS 30000    // 同一玩家累计休眠上限（毫秒）：防止引擎过渡状态异常时流程被永久卡住
 #define BOT_RESTORE_SLEEP_RESET  2.0      // 离开休眠超过该秒数 → 视为新一轮等待，休眠累计清零
 
-// ==================== 旁观者碰撞组 ====================
-//
-// 【为什么不再改实心标志】
-//   引擎判定 "in solid list (not solid)" 的确切位置：
-//     CTraceListData::EnumElement（engine_srv.so 2243 @0x149370）
-//     v2 = pCollideable->GetSolidFlags();
-//     if ( pCollideable->GetSolid() == SOLID_NONE || (v2 & FSOLID_NOT_SOLID) != 0 )
-//         Msg("%s in solid list (not solid)\n", name);   // ← 打印并跳过
-//   也就是说：只要实体仍登记在实心列表里，而自身报告"不实心"
-//   （m_nSolidType = SOLID_NONE，或 SolidFlags 含 FSOLID_NOT_SOLID），
-//   引擎每帧都会打印这条警告。
-//   → 直接写 m_usSolidFlags / m_nSolidType 这两种"非实心"写法都会触发它，
-//     而且写属性不会让引擎把实体移出实心列表，警告无法消除。
-//
-// 【正确做法：改碰撞组，保持实体实心】
-//   旁观者玩家不需要阻挡生还者，但也不需要变成"非实心"。
-//   把碰撞组切到 COLLISION_GROUP_DEBRIS（只与世界/静态物碰撞）：
-//     · 生还者可以穿过他 → 不再有"幽灵实体"阻挡
-//     · 实体仍然实心、仍在列表里状态一致 → 引擎不再报警
-//   切组走引擎正规接口 CBaseEntity::SetCollisionGroup（内部会调 CollisionRulesChanged），
-//   每次阵营变更只需调用一次，不需要每帧处理。
-#define SOLID_NONE               0    // 不参与碰撞（引擎自带 SetSolid 会同步分区）
-#define SOLID_BBOX               2    // 玩家实体的标准实心类型
-
-// 2243 server_srv.so：CBaseEntity::m_Collision 位于实体偏移 404
-//   （依据：CCollisionProperty::SetSolid 内部把 this 记为实体+404；
-//     其 +4 处存放 m_pOuter，应等于实体指针本身，插件用这一点做自检）
-#define COLLISION_PROP_OFFSET    404
-
-// ==================== 老玩家阵营恢复：生效的游戏模式位掩码 ====================
-// 取值约定与常用的 l4d_gear_transfer / l4d2_* 系列插件保持一致（相加填入）：
-//   0 = 全部模式都不启用    1 = 战役/写实    2 = 生存    4 = 对抗（含团队/写实对抗）    8 = 清道夫
-
-// 默认只在战役/写实（非对抗）模式启用
-
 // ==================== 玩家标记位（按需求：老玩家处置模块 / 新玩家处置模块共用一套标记） ====================
 // 老玩家
 #define TAG_OLD_PROCESSED        (1 << 0)    // 老玩家处理完成
@@ -119,20 +84,12 @@ enum
     OLD_PHASE_WAIT,       // 老玩家处置中：每秒检查是否全部带"老玩家处理完成"标记，最多 Cvar_OldProcessCheckTime 秒
 }
 
-// ==================== 老玩家处置模块：场景 ====================
-enum
-{
-    OLD_SCENE_MAPCHANGE = 0,    // 换图场景
-    OLD_SCENE_CAMPAIGN          // 过关场景
-}
-
 // ==================== 老玩家处置模块：该玩家是按哪种方式处置的 ====================
 enum
 {
     OLD_MODE_NONE = 0,
     OLD_MODE_SURVIVOR,    // 生还者：寻找空闲 Bot 并【自动接管】
-    OLD_MODE_IDLE,        // 闲置者：换图场景=找空闲 Bot 附属不自动接管；过关场景=不控制阵营，进生还者后自动闲置
-    OLD_MODE_PASSIVE      // 旁观者 / 感染者 / 兜底：发完指令即完成
+    OLD_MODE_IDLE         // 闲置者：换图场景=找空闲 Bot 附属不自动接管；过关场景=不控制阵营，进生还者后自动闲置
 }
 
 // EnsureFreeSurvivorBot 的返回值（三态）
@@ -266,7 +223,6 @@ bool      g_bSvVisibleMaxPlayersFound;       // 是否已找到 sv_visiblemaxpla
 // ==================== 全局变量 ====================
 int       RestartScenarioTimer;              // CDirector 中 RestartScenarioTimer 的偏移量，用于检测结局
 int       g_iServerNowPlayers;               // 当前设定的服务器总玩家数（用于同步引擎 CVar）
-int       g_iSurvivorBot;                    // AFK 修复用：记录新创建的 survivor_bot 实体索引
 int       m_hWeaponHandle;                   // 武器句柄偏移（m_knockdownTimer + 100）
 int       m_iRestoreAmmo;                    // 恢复弹药偏移
 int       m_restoreWeaponID;                 // 恢复武器 ID 偏移
@@ -279,11 +235,6 @@ bool      g_bLockSurvivorCvar;
 bool      g_bAutoTeamChange[MAXPLAYERS + 1];    // 标记自动队伍变更，防止 Event_PlayerTeam 递归处理
 bool      g_bBlockedOnce[MAXPLAYERS + 1];       // 记录玩家是否已被拦截过自动分配阵营
 bool      g_bDeferAssign[MAXPLAYERS + 1];       // 老玩家处置阶段内进服的新玩家：暂缓分配阵营
-                                                // ★ 哨兵必须是 -1：SOLID_NONE 本身就是 0，
-                                                //   若用 0 表示"未设置"，旁观者分支会被误判为"已设置"而跳过。
-                                                // ★ 与 g_bBlockedOnce 严格区分：
-                                                //   g_bBlockedOnce 只能由 ChangeTeam 钩子置位，
-                                                //   否则钩子会提前放行，引擎自行完成分配。
 Handle    g_hHintTimer[MAXPLAYERS + 1];         // 旁观者提示重复定时器（每个客户端独立）
 int       g_iHintCounter[MAXPLAYERS + 1];       // 提示次数计数器（达到上限后停止）
 
@@ -294,17 +245,14 @@ bool      g_bRestoringTeams;                      // 是否处于老玩家处置
 bool      g_bIsOldPlayer[MAXPLAYERS + 1];         // 该玩家是否为上一关记录的老玩家
 int       g_iOldMode[MAXPLAYERS + 1];             // 老玩家处置方式（见 OLD_MODE_* 枚举）
 int       g_iOldRecordedTeam[MAXPLAYERS + 1];     // 老玩家上一关记录的阵营（0=未知）
-int       g_iFateTeam[MAXPLAYERS + 1];            // 处置结束时把该玩家放到了哪个阵营（记录用）
 bool      g_bOldPlayerPending[MAXPLAYERS + 1];    // 老玩家处置模块已接手，但该玩家尚未进服（等 ChangeTeam 触发）
 int       g_iOldPendingTicks[MAXPLAYERS + 1];     // 进服后等待引擎 ChangeTeam(0) 的秒数（超时则插件直接开始处置）
-bool      g_bOldSearching[MAXPLAYERS + 1];
+bool      g_bOldSearching[MAXPLAYERS + 1];        // 老玩家处置：正在搜寻空闲 Bot（每帧由 OnGameFrame 驱动）
 bool      g_bOldPhaseCountdownStarted;              // 至少一名玩家完成连接后才开始读秒
 float     g_fLastOldSearchHint[MAXPLAYERS + 1];     // 老玩家搜寻提示上次刷新时间
 float     g_fNewSearchHintUntil[MAXPLAYERS + 1];    // 新玩家搜寻提示持续到何时
-                                                    // 老玩家处置：正在搜寻空闲 Bot（每帧由 OnGameFrame 驱动）
 // ---- 新玩家处置模块 ----
 bool      g_bNewNoSurvivor[MAXPLAYERS + 1];    // 执行 SpawnCheck 时场上一个生还者都没有（第一个进服的人）
-//     它只被一个空判断块读取过，属于死代码。
 bool      g_bIsCampaignTransition;                    // 一次性标记：本张地图是"过关"结束（由 OnSavingEntities 置位，OnMapStart 消费后清零）
 char      g_sCachedIdentifier[MAXPLAYERS + 1][64];    // 缓存 SteamID/IP，避免关图时再访问引擎客户端
 int       g_iCachedFaction[MAXPLAYERS + 1];           // 缓存阵营（含闲置 4）
@@ -338,7 +286,6 @@ bool      g_bOldPhaseCalm;                        // 达到 calm_time 后是否�
 bool      g_bOldPhaseDone;                        // 本图老玩家处置是否已经结束（结束后进服的玩家一律走新玩家处置模块）
 bool      g_bNeedGoAway[MAXPLAYERS + 1];          // 该玩家加入生还者后需要执行 go_away_from_keyboard（闲置者恢复）
 int       g_iGoAwayRetry[MAXPLAYERS + 1];         // 等待玩家落到生还者队伍以执行闲置指令的重试次数
-int       g_iSearchedBot[MAXPLAYERS + 1];         // 搜寻流程最近一次成功绑定的 Bot（用于完成判定与排错）
 int       g_iPendingBot[MAXPLAYERS + 1];          // 已找到、但延迟到下一拍才接管的 Bot（0=无）
 float     g_fLastBotSpawnTime[MAXPLAYERS + 1];    // 搜寻流程中主动补建 Bot 的节流时间戳
 float     g_fBotSleepTotal[MAXPLAYERS + 1];       // Bot 恢复期：该玩家累计休眠秒数（见 ShouldDeferForBotRestore）
@@ -347,11 +294,9 @@ bool      g_bCommandsDisabled;                    // 是否禁用所有sm指令
 bool      g_bSpawnCheckLocked;                     // 老玩家阶段结束后延迟 1 秒再解禁 SpawnCheck
 Handle    g_hSpawnCheckUnlockTimer;                // 上述延迟的解禁定时器
 bool      g_bInSpawnTime;                         // 是否正处于插件创建 Bot/复活玩家的过程中
-bool      g_bShouldFixAFK;                        // 是否需要修复 AFK（GoAwayFromKeyboard 触发时设置）
+bool      g_bGoAwayInProgress;                    // 正在执行 GoAwayFromKeyboard（用于放行引擎默认装备分配）
 bool      g_bForcingGoAway[MAXPLAYERS + 1];       // 插件正在主动为该玩家执行 go_away_from_keyboard（放行两道拦截）
 bool      g_bHasGoAwayNative;                     // Left4DHooks 是否提供 L4D_GoAwayFromKeyboard native
-bool      g_bShouldIgnore;                        // 是否忽略 SetHumanSpectator 调用（防止重复处理）
-bool      g_bBlockUserMsg;                        // 是否阻止用户消息（修改 Bot 名字时临时设置）
 bool      g_bPluginShuttingDown;                  // 插件正在卸载中，定时器回调应立即退出
 
 // 判断场上是否已有生还者（真人或 Bot），用于老玩家生还者/闲置者恢复
@@ -370,7 +315,6 @@ bool   g_bLockingAfkTimeout;                   // 防止 director_afk_timeout �
 float  g_fLastActiveTime[MAXPLAYERS + 1];      // 每个玩家最后活动时间戳
 bool   g_bWasDead[MAXPLAYERS + 1];             // 上一秒是否处于"死亡生还者"状态（用于识别复活瞬间）
 bool   g_bAfkAtDeath[MAXPLAYERS + 1];          // 死亡期间累计无操作已超阈值 → 复活时应改为闲置（复活瞬间 elapsed 会被视角切换重置，故在死亡期间预先打标记）
-float  g_fOldViewAngles[MAXPLAYERS + 1][3];    // 每个玩家上一帧视角（用于AFK检测晃动鼠标）
 Handle g_hAfkCheckTimer;                       // AFK 检查重复定时器
 
 // ==================== AFK 踢出系统（整合自 l4d2_kick_afk_player）====================
@@ -401,17 +345,7 @@ enum struct Weapon
 }
 Weapon g_eWeapon[MAX_SLOT];
 
-// 玩家关联信息：记录玩家与 Bot 的对应关系、模型、SteamID 等
-enum struct Player
-{
-    int  Bot;
-    int  Player;
-    char Model[128];
-}
-Player            g_ePlayer[MAXPLAYERS + 1];
-
 // ==================== 常量数组 ====================
-// （g_sSurvivorNames / g_sSurvivorModels 已随身份同步逻辑一并移除）
 
 static const char g_sWeaponName[MAX_SLOT][][] = {
     {//              slot 0(主武器)
@@ -560,7 +494,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
     // [L4D2] Block Auto Idle 是可选依赖：未安装时本插件照常加载。
     MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
 
-    // 注册 native，供换图插件在换图前触发记录
+    // 注册插件库标识，供其他插件检测本插件是否加载
     RegPluginLibrary("all_round_team_manager");
 
     return APLRes_Success;
@@ -584,7 +518,6 @@ public void OnPluginStart()
             SetupJoinTeamDetour(i);
     }
     g_aMeleeScripts = new ArrayList(ByteCountToCells(64));
-    HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
     // 获取游戏原生的 survivor_limit 并修改其属性
     g_cSurLimit              = FindConVar("survivor_limit");
@@ -631,16 +564,14 @@ public void OnPluginStart()
     HookEvent("player_death", Event_PlayerDeath);                            // 玩家死亡
     HookEvent("player_team", Event_PlayerTeam);                              // 玩家切换队伍
 
-    // 动画检测：启动定时器检测玩家视角实体变化
-    HookEvent("player_bot_replace", Event_PlayerBotReplace);            // 玩家替换 Bot
-    HookEvent("bot_player_replace", Event_BotPlayerReplace);            // Bot 替换玩家
+    // 其他事件与玩家输入监听
     HookEvent("finale_vehicle_leaving", Event_FinaleVehicleLeaving);    // 终局车辆离开
     AddCommandListener(OnPlayerSay, "say");                             // 玩家公聊（AFK活跃检测）
     AddCommandListener(OnPlayerSay, "say_team");                        // 玩家团队聊天（AFK活跃检测）
     AddCommandListener(OnPlayerRadioUsed, "speak");                     // 玩家语音轮盘表单（L4D2通过speak命令触发）
     AddCommandListener(OnPlayerRadioUsed, "vocalize");                  // 玩家语音指令（兼容vocalize命令）
 
-    // 自动生成配置文件：cfg/All_round/Function
+    // 自动生成配置文件：cfg/sourcemod
     AutoExecConfig(true, "All_round_team_manager");
 
     // 初始化老玩家记录表
@@ -711,7 +642,11 @@ public void OnPluginEnd()
     g_iOldPhaseState      = OLD_PHASE_OFF;
     ClearAllPlayerTags();
 
-    // 命令监听器在插件卸载时自动移除
+    // 命令监听器在插件卸载时由 SourceMod 自动移除。
+    // 这里不要手动调用 RemoveCommandListener：jointeam 已改由
+    // CTerrorPlayer::ClientCommand 的 DHook 接管，从未注册过
+    // OnJoinTeam/jointeam 的命令监听器；旧代码在这里移除它会抛出
+    // "No matching callback was registered"。
 
     // ========== 1. 恢复内存补丁 ==========
     StatsConditionPatch(false);
@@ -733,11 +668,7 @@ public void OnPluginEnd()
         g_bOldSearching[i] = false;
     }
 
-    // ========== 3. 移除命令监听和用户消息钩子 ==========
-
-    UnhookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
-
-    // ========== 4. 解除 director_afk_timeout 锁定并恢复原始值 ==========
+    // ========== 3. 解除 director_afk_timeout 锁定并恢复原始值 ==========
     if (g_bAfkTimeoutFound && g_cAfkTimeout != null)
     {
         UnhookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
@@ -753,7 +684,7 @@ public void OnPluginEnd()
         g_cAfkTimeout.Flags = g_iAfkTimeoutOriginalFlags;
     }
 
-    // ========== 5. 恢复 survivor_limit 原始状态 ==========
+    // ========== 4. 恢复 survivor_limit 原始状态 ==========
     if (g_cSurLimit != null)
     {
         g_cSurLimit.Flags    = g_iSurLimitOriginalFlags;
@@ -762,13 +693,13 @@ public void OnPluginEnd()
             g_cSurLimit.SetBounds(ConVarBound_Upper, false, 0.0);
     }
 
-    // ========== 6. 恢复 sv_maxplayers 和 sv_visiblemaxplayers ==========
+    // ========== 5. 恢复 sv_maxplayers 和 sv_visiblemaxplayers ==========
     if (g_bSvMaxPlayersFound && sv_maxplayers != null)
         sv_maxplayers.SetInt(g_iSvMaxPlayersOriginal);
     if (g_bSvVisibleMaxPlayersFound && sv_visiblemaxplayers != null)
         sv_visiblemaxplayers.SetInt(g_iSvVisibleMaxPlayersOriginal);
 
-    // ========== 7. 清理数据结构 ==========
+    // ========== 6. 清理数据结构 ==========
     delete g_hOldPlayerTeams;
     delete g_aMeleeScripts;
 }
@@ -1125,20 +1056,14 @@ public Action Timer_AfkCheck(Handle timer)
 
 /**
  * 玩家输入回调
- * 检测玩家活动并更新最后活动时间
+ * 处理按键与 impulse 输入并更新最后活动时间。
+ * 视角转动不在此处判定：angles 是相机接管后的最终视角，无法区分主动操作与镜头跟随；
+ * AFK 活跃判定改由 DD_CTerrorPlayer_PlayerRunCommand_Pre 读取 CUserCmd 的 mousedx/mousedy 完成。
  */
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
     if (!IsClientInGame(client) || IsFakeClient(client))
         return Plugin_Continue;
-
-    // 保存本帧视角（仅记录，不再参与"是否活跃"的判定）。
-    //   视角角差无法区分"玩家主动转视角"与"相机被引擎接管"（死亡镜头、观战跟随、过场），
-    //   那项判定已改由 DD_CTerrorPlayer_PlayerRunCommand_Pre 读取 CUserCmd 的
-    //   mousedx/mousedy 精确完成。
-    g_fOldViewAngles[client][0] = angles[0];
-    g_fOldViewAngles[client][1] = angles[1];
-    g_fOldViewAngles[client][2] = angles[2];
 
     // 按键、impulse（手电筒开关、喷漆等脉冲指令）—— 玩家真实按下的输入，可靠。
     if (buttons == 0 && impulse == 0)
@@ -1631,9 +1556,7 @@ public void OnMapStart()
         g_bIsOldPlayer[i]        = false;
         g_iOldMode[i]            = OLD_MODE_NONE;
         g_iOldRecordedTeam[i]    = 0;
-        g_iFateTeam[i]           = 0;
         g_iTags[i]               = 0;
-        g_iSearchedBot[i]        = 0;
         g_iPendingBot[i]         = 0;
         g_fLastBotSpawnTime[i]   = 0.0;
         g_fBotSleepTotal[i]      = 0.0;    // Bot 恢复期休眠累计（每张图重新计算）
@@ -1694,7 +1617,7 @@ public void OnMapStart()
     }
 
     // 有记录 → 开启老玩家处置阶段：
-    //   1) 老玩家在 OnClientAuthorized 时被标记，进服后由 Timer_OldRoleHandler 处置
+    //   1) 老玩家在 OnClientAuthorized 时被标记，进服后由 Timer_OldPlayerDeferred → HandleOldPlayerRole 处置
     //   2) 新玩家处置模块暂停
     //   3) sm 指令与 go_away_from_keyboard 全部禁用
     g_iOldPhaseState    = OLD_PHASE_WAIT;
@@ -1842,18 +1765,16 @@ public void OnMapEnd()
     // 正常跑完的定时器已在各自回调里自我回收
     // （如 FinishOldPhase 置空 g_hOldPhaseTimer、tmrBotsUpdate 置空 g_hBotsTimer）。
     delete g_hBotsTimer;        // Bot 数量检查定时器
-    delete g_hOldPhaseTimer;
+    delete g_hOldPhaseTimer;    // 老玩家处置阶段：每秒检查定时器
     delete g_hSpawnCheckUnlockTimer;
     g_hSpawnCheckUnlockTimer = null;
-    g_bSpawnCheckLocked      = false;    // 老玩家处置阶段：每秒检查定时器
+    g_bSpawnCheckLocked      = false;
     delete g_hAfkCheckTimer;    // AFK 检测定时器
     delete g_hKickAfkTimer;     // 无操作踢出检查定时器
-    // 大厅 cvar 延迟强制设置定时器
 
     // 玩家级定时器：同样带 TIMER_FLAG_NO_MAPCHANGE，跨图会残留句柄，需逐个清理。
     // 其中：
     //   g_hHintTimer         —— 旁观者!join 重复提示
-    //   g_hOldRoleTimer      —— 老玩家处置：每秒寻找空闲 Bot
     // 注意：ResetClientStatesOnMapEnd() 只对【已断开】的 slot 做完整清理，
     //       仍在线的玩家不会被清，所以这里必须逐个处理。
     for (int i = 1; i <= MaxClients; i++)
@@ -1937,10 +1858,6 @@ public void OnClientPutInServer(int client)
     //   在整套新玩家分配逻辑之前无条件执行（1 秒后，引擎 ClientActive 已完成）。
     CreateTimer(1.0, Timer_PrepareNewPlayerSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 
-    // 注意：旁观者残留碰撞的清理【不在本回调】，而是每帧由 OnGameFrame 处理。
-    //   原因：实测引擎写入该碰撞的时机比本回调更晚，在这里清一次会被引擎覆盖。
-    //   详见 ClearSpectatorCollision / OnGameFrame 的说明。
-
     // ========================================================================
     // 【功能开关】自动阵营处理被关闭时（总开关=0 或 automatic_faction=-1）：
     // 不排处置、不排自动分配、不动任何标记，玩家的阵营完全由游戏本身决定。
@@ -1959,7 +1876,7 @@ public void OnClientPutInServer(int client)
     //   等 OnClientPutInServer 把他认成老玩家时，ChangeTeam(0) 这个信号已经用掉了，
     //   若只等钩子，该玩家会一直停在旁观者 —— 表现为"只有连接最快的那个闲置者
     //   成功接管 Bot，其他闲置者全被留在旁观者"。
-    //   HandleOldPlayerRole 自带重复进入保护（g_hOldRoleTimer / TAG_OLD_PROCESSED），
+    //   HandleOldPlayerRole 自带重复进入保护（TAG_OLD_PROCESSED / g_bOldSearching），
     //   所以这里主动排一次是安全的：钩子先到就由钩子处理，钩子没到就由这里处理。
     if (g_bIsOldPlayer[client])
     {
@@ -2051,13 +1968,11 @@ public Action Timer_ClearOldPlayerMark(Handle timer, DataPack pack)
 
 /**
  * 玩家断开连接时调用
- * 记录玩家阵营、清除标记，并启动 Bot 数量检查
+ * 清理该玩家的缓存与状态，并按需延迟检查 Bot 数量
  */
 public void OnClientDisconnect(int client)
 {
     g_bCachedValid[client] = false;
-
-    // 断开连接时不记录阵营（仅由换图插件通过 native 触发记录）
 
     // 清空该玩家（含该 slot）的全部记录：所有标记位、g_bBlockedOnce、
     // g_bNeedGoAway、各提示/AFK 定时器与计时等。
@@ -2245,21 +2160,6 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
     g_iCachedFaction[client] = GetRealFaction(client);
     if (!g_bCachedValid[client])
         g_bCachedValid[client] = GetPlayerIdentifier(client, g_sCachedIdentifier[client], sizeof(g_sCachedIdentifier[]));
-
-    // ========================================================================
-    // 旁观者实心类型：让旁观者不再阻挡生还者
-    //
-    // 【实测结论】
-    //   玩家处于旁观者阵营时，实体仍是 SOLID_BBOX（实心），会挡住生还者，
-    //   这就是"幽灵实体"。改 m_CollisionGroup 无效（玩家互撞不看碰撞组），
-    //   只能把实心类型改成 SOLID_NONE。
-    //
-    // 【为什么用 SetPlayerSolidType 而不是写网络属性】
-    //   见函数注释：必须走 CCollisionProperty::SetSolid，
-    //   否则实体留在实心列表里，引擎会每帧打印 "in solid list (not solid)"。
-    //
-    // 【调用时机】只在阵营真正变化时调用一次，不需要每帧处理。
-    // ========================================================================
 
     // 玩家主动离开旁观者队伍（非首次进服切队），停止持续提示
     if (oldTeam != 0 && newTeam != TEAM_SPECTATOR)
@@ -2773,7 +2673,7 @@ void DebugLog(const char[] format, any...)
 // 只有 累计 >= 阈值 时，复活那一刻才会被改成闲置。
 // ============================================================================
 /**
- * 每帧：旁观者非实心守护（见 SpectatorSolidFix）
+ * 每帧：推进老玩家 Bot 搜寻并刷新分配的倒计时提示
  */
 public void OnGameFrame()
 {
@@ -2865,16 +2765,6 @@ bool TrySendTakeoverPrompt(int client)
     return true;
 }
 
-/**
- * 用引擎正规接口设置玩家的观察者模式。
- *
- * 走 CBasePlayer::SetObserverMode：会向客户端发送切换观察者 HUD 的消息，
- * 客户端因此才会显示原版的"按住 X 以扮演 XXX"提示。
- * 直接写 m_iObserverMode 网络属性做不到这一点。
- *
- * @param client  目标玩家
- * @param mode    观察者模式（5 = OBS_MODE_CHASE，跟随视角）
- */
 /**
  * 旁观者移动类型规范化：普通新玩家进入旁观者时引擎会设为 MOVETYPE_OBSERVER，
  * 上一关晚连接的老玩家实体可能仍是 MOVETYPE_WALK，会作为实体阻挡其他玩家。
@@ -2971,6 +2861,16 @@ void TeleportSpectatorToView(int client)
     TeleportEntity(client, pos, ang, NULL_VECTOR);
 }
 
+/**
+ * 用引擎正规接口设置玩家的观察者模式。
+ *
+ * 走 CBasePlayer::SetObserverMode：会向客户端发送切换观察者 HUD 的消息，
+ * 客户端因此才会显示原版的"按住 X 以扮演 XXX"提示。
+ * 直接写 m_iObserverMode 网络属性做不到这一点。
+ *
+ * @param client  目标玩家
+ * @param mode    观察者模式（5 = OBS_MODE_CHASE，跟随模式；6 = OBS_MODE_ROAMING，自由视角）
+ */
 void SetPlayerObserverMode(int client, int mode)
 {
     if (g_hSDK_CBasePlayer_SetObserverMode == null)
@@ -4344,12 +4244,6 @@ bool AttachNewPlayerToBot(int client, int bot)
     L4D_SetHumanSpec(bot, client);
     SetPlayerObserverMode(client, 5);
     SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
-    // 注意：旁观者残留碰撞的清理【不在这里】，而是每帧由 OnGameFrame 处理
-    //   （见 ClearSpectatorCollision）。
-    //   不能挂在某个回调上：实测引擎写入该碰撞的时机比 OnClientPutInServer 更晚，
-    //   也比"附属到 Bot"这一刻更晚 —— 回调里清一次都会被引擎随后覆盖。
-    //   而若该玩家进服时生还者与感染者都已满员，他会一直留在旁观者，
-    //   本函数根本不会被调用，碰撞就永远清不掉；每帧检查才能覆盖所有分支。
     SetTag(client, TAG_ASSIGNED);
 
     // 停止搜寻定时器：只置空句柄，由回调自身 return Plugin_Stop 收尾
@@ -4425,7 +4319,7 @@ Action Timer_AutoAssignFaction(Handle timer, int userid)
 
 /**
  * 获取玩家的标识符（用于老玩家匹配）
- * 根据 g_cOldPlayerMatchMode 返回 steamId 或 IP
+ * 根据 Cvar_OldPlayerMatchMode 返回 steamId 或 IP
  * @param client 玩家客户端索引
  * @param identifier 输出缓冲区
  * @param maxlen 缓冲区大小
@@ -4530,10 +4424,8 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     dst.Clear();
 
-    // OnSavingEntities 阶段引擎客户端仍然有效，可以安全刷新缓存（含闲置者状态）；
-    // changelevel 命令阶段实体可能已失效，只读缓存。
-    // OnSavingEntities：引擎尚未强制接管闲置者，可安全刷新；
-    // 换图 native：换图命令尚未执行，玩家仍在线，也可安全刷新。
+    // OnSavingEntities 阶段引擎客户端仍然有效；changelevel 命令尚未真正执行，玩家仍在线；
+    // 这两个阶段可以安全刷新缓存（含闲置者状态），其余关图阶段实体可能已失效，只读缓存。
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
@@ -5419,7 +5311,7 @@ void InitData()
     // 初始化内存补丁（用于绕过复活限制）
     InitPatchs(hGameData);
 
-    // 设置 DHook 动态钩子（AFK修复、模型记录、装备分配）
+    // 设置 DHook 动态钩子（闲置/装备分配/换图路径/自动分阵营）
     SetupDetours(hGameData);
 
     delete hGameData;
@@ -5511,28 +5403,18 @@ void ResetClientState(int client)
     g_iOldPendingTicks[client]  = 0;
     g_iOldMode[client]          = OLD_MODE_NONE;
     g_iOldRecordedTeam[client]  = 0;
-    g_iFateTeam[client]         = 0;
-    g_iSearchedBot[client]      = 0;
 
     // ---- 全局握手标志（防止上一次调用异常中断后残留） ----
     g_bForcingGoAway[client]    = false;
-    g_bShouldFixAFK             = false;
+    g_bGoAwayInProgress         = false;
 
     // ---- 提示与处置定时器 ----
     delete g_hHintTimer[client];
     g_hHintTimer[client]            = null;
     g_iHintCounter[client]          = 0;
     g_bOldSearching[client]         = false;
-    g_bOldSearching[client]         = false;
 
-    // ---- 新玩家生还者分配搜索定时器 ----
-    //   【本处原先漏了清理，是造成 "Handle xxxxxxxx is invalid (error 3)" 的根因】
-    //   失效链：
-    //     A 断线     → 本函数不清它
-    //     → 定时器下一拍发现 GetClientOfUserId() 已为 0，自行 return Plugin_Stop，
-    //       引擎回收该句柄，但数组里残留【失效但非 null】的值
-    //     → B 玩家复用同一 slot → 切队触发 Event_PlayerTeam
-    //     → delete 一个已失效的句柄 → Handle.~Handle 抛 error 3
+    // ---- 新玩家分配状态 ----
     g_bNewNoSurvivor[client]        = false;
 
     // ---- AFK 检测 / AFK 踢出系统 ----
@@ -5540,9 +5422,6 @@ void ResetClientState(int client)
     g_fLastActiveTime[client]       = 0.0;
     g_bWasDead[client]              = false;
     g_bAfkAtDeath[client]           = false;
-    g_fOldViewAngles[client][0]     = 0.0;
-    g_fOldViewAngles[client][1]     = 0.0;
-    g_fOldViewAngles[client][2]     = 0.0;
     g_iKickLookOnPlayer[client]     = 0;
     g_bAfkNoticeSent[client]        = false;
     g_fAfkHintSuppressUntil[client] = 0.0;
@@ -5576,12 +5455,10 @@ void ResetClientStatesOnMapEnd()
 
         // 在线 slot：仅清掉与"上一张地图"绑定的处置状态，保留 g_bIsOldPlayer / g_bBlockedOnce
         g_bOldSearching[i]     = false;
-        g_bOldSearching[i]     = false;
         g_bOldPlayerPending[i] = false;
         g_iOldPendingTicks[i]  = 0;
         g_iOldMode[i]          = OLD_MODE_NONE;
         g_iOldRecordedTeam[i]  = 0;
-        g_iFateTeam[i]         = 0;
     }
 }
 
@@ -5868,20 +5745,6 @@ void PrintSpectatorHint(int client)
 }
 // ==================== 武器分配（bots 整合功能） ====================
 
-// SayText2 用户消息钩子：阻止 Bot 改名时的名字变更提示
-Action umSayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNum, bool reliable, bool init)
-{
-    if (!g_bBlockUserMsg)
-        return Plugin_Continue;
-    msg.ReadByte();
-    msg.ReadByte();
-    char buffer[254];
-    msg.ReadString(buffer, sizeof buffer, true);
-    if (strcmp(buffer, "#Cstrike_Name_Change") == 0)
-        return Plugin_Handled;
-    return Plugin_Continue;
-}
-
 // 武器配置 CVar 变更回调
 void CvarChanged_Weapon(ConVar convar, const char[] oldValue, const char[] newValue)
 {
@@ -5950,7 +5813,7 @@ void GiveMelee(int client, const char[] meleeName)
 
 // ==================== SDKCall 封装函数 ====================
 
-// 将旁观者附属到指定 Bot（调用 SurvivorBot::SetHumanSpectator），设置观察目标和模型
+// 将旁观者附属到指定 Bot（调用 SurvivorBot::SetHumanSpectator），设置观察目标和观察者模式
 void SetHumanSpec(int bot, int client)
 {
     SDKCall(g_hSDK_SurvivorBot_SetHumanSpectator, bot, client);
@@ -5988,18 +5851,6 @@ void          SetupDetours(GameData hGameData = null)
         SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_PlayerRunCommand_Pre))
         SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
-
-    dDetour = DynamicDetour.FromConf(hGameData, "DD::SurvivorBot::SetHumanSpectator");
-    if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
-    if (!dDetour.Enable(Hook_Pre, DD_SurvivorBot_SetHumanSpectator_Pre))
-        SetFailState("Failed to detour pre: \"DD::SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
-
-    dDetour = DynamicDetour.FromConf(hGameData, "DD::CBasePlayer::SetModel");
-    if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CBasePlayer::SetModel\" (%s)", PLUGIN_VERSION);
-    if (!dDetour.Enable(Hook_Post, DD_CBasePlayer_SetModel_Post))
-        SetFailState("Failed to detour post: \"DD::CBasePlayer::SetModel\" (%s)", PLUGIN_VERSION);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::GiveDefaultItems");
     if (!dDetour)
@@ -6075,7 +5926,8 @@ void          SetupDetours(GameData hGameData = null)
     DebugLog("[SetupDetours] All hooks created successfully");
 }
 
-// GoAwayFromKeyboard Pre 钩子：标记需要修复 AFK，触发 OnEntityCreated 记录新 Bot
+// GoAwayFromKeyboard Pre 钩子：放行插件主动调用、在老玩家恢复阶段阻止玩家自行闲置，
+// 并标记 GoAway 进行中，让 GiveDefaultItems Pre 放行引擎默认装备分配。
 MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hReturn)
 {
     // 插件自己需要把老玩家恢复成闲置者（Timer_ForceGoAwayFromKeyboard）时放行。
@@ -6084,7 +5936,7 @@ MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hRetur
     if (pThis >= 1 && pThis <= MaxClients && g_bForcingGoAway[pThis])
     {
         g_bForcingGoAway[pThis] = false;
-        g_bShouldFixAFK         = true;
+        g_bGoAwayInProgress      = true;
         return MRES_Ignored;
     }
 
@@ -6092,7 +5944,7 @@ MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hRetur
     if (IsOldPhaseRestrictionActive())
         return MRES_Supercede;
 
-    g_bShouldFixAFK = true;
+    g_bGoAwayInProgress = true;
     return MRES_Ignored;
 }
 
@@ -6137,47 +5989,10 @@ MRESReturn DD_CTerrorPlayer_PlayerRunCommand_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-// GoAwayFromKeyboard Post 钩子：将新创建的 Bot 附属给闲置玩家，并显示接管面板
+// GoAwayFromKeyboard Post 钩子：结束 GoAway 期间的默认装备分配放行状态
 MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Post(int pThis, DHookReturn hReturn)
 {
-    if (g_bShouldFixAFK && g_iSurvivorBot > 0 && IsFakeClient(g_iSurvivorBot))
-    {
-        g_bShouldIgnore = true;
-        SetHumanSpec(g_iSurvivorBot, pThis);
-        WriteTakeoverPanel(pThis, g_iSurvivorBot);
-        g_bShouldIgnore = false;
-    }
-    g_iSurvivorBot  = 0;
-    g_bShouldFixAFK = false;
-    return MRES_Ignored;
-}
-
-// SetHumanSpectator Pre 钩子：AFK 修复期间阻止游戏原有的 SetHumanSpectator 调用
-MRESReturn DD_SurvivorBot_SetHumanSpectator_Pre(int pThis, DHookParam hParams)
-{
-    if (!g_bShouldFixAFK)
-        return MRES_Ignored;
-    if (g_bShouldIgnore)
-        return MRES_Ignored;
-    if (g_iSurvivorBot < 1)
-        return MRES_Ignored;
-    return MRES_Supercede;
-}
-
-// SetModel Post 钩子：记录生还者玩家的模型路径，用于 Bot 替换时同步模型
-MRESReturn DD_CBasePlayer_SetModel_Post(int pThis, DHookParam hParams)
-{
-    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis) || IsFakeClient(pThis))
-        return MRES_Ignored;
-    if (GetClientTeam(pThis) != TEAM_SURVIVOR)
-    {
-        g_ePlayer[pThis].Model[0] = '\0';
-        return MRES_Ignored;
-    }
-    char model[128];
-    hParams.GetString(1, model, sizeof model);
-    if (StrContains(model, "models/survivors/survivor_", false) == 0)
-        strcopy(g_ePlayer[pThis].Model, sizeof Player::Model, model);
+    g_bGoAwayInProgress = false;
     return MRES_Ignored;
 }
 
@@ -6377,7 +6192,8 @@ MRESReturn DD_CTerrorPlayer_GiveDefaultItems_Pre(int pThis)
 {
     if (!g_iCvars[Cvar_GiveType])
         return MRES_Ignored;
-    if (g_bShouldFixAFK || g_iCvars[Cvar_GiveTime] && !g_bInSpawnTime)
+    // GoAwayFromKeyboard 期间放行引擎自己的装备分配，避免闲置转换出来的 Bot 丢失默认装备
+    if (g_bGoAwayInProgress || g_iCvars[Cvar_GiveTime] && !g_bInSpawnTime)
         return MRES_Ignored;
     if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
         return MRES_Ignored;
@@ -6551,36 +6367,7 @@ int Math_GetRandomInt(int min, int max)
     return RoundToCeil(float(random) / (float(SIZE_OF_INT) / float(max - min + 1))) + min - 1;
 }
 
-// ==================== 事件回调（bots 整合）====================
-
-// 玩家替换 Bot 事件：记录玩家与 Bot 的对应关系，同步角色和模型
-void Event_PlayerBotReplace(Event event, char[] name, bool dontBroadcast)
-{
-    int playerId = event.GetInt("player");
-    int player   = GetClientOfUserId(playerId);
-    if (!player || !IsClientInGame(player) || IsFakeClient(player) || GetClientTeam(player) != TEAM_SURVIVOR)
-        return;
-    int botId             = event.GetInt("bot");
-    int bot               = GetClientOfUserId(botId);
-    g_ePlayer[bot].Player = playerId;
-    g_ePlayer[player].Bot = botId;
-    // ★ 身份/模型/名字的同步已全部移除。
-    //   生还者的角色与模型改由 l4d2_survivor_identity_manager 在【出生期】设定：
-    //   实体构造时动画状态就按出生那一具模型建立，存活后再改模型会让动画全丢，
-    //   所以这里不再做任何 SetEntProp / SetEntityModel / SetClientInfo。
-    //   （g_ePlayer[bot].Player / g_ePlayer[player].Bot 的关联信息仍保留，供别处使用。）
-}
-
-// （SetModelIfDifferent / SetCharacterIfDifferent 已随身份同步逻辑一并移除）
-
-// Bot 替换玩家事件：同步玩家的角色和模型到 Bot
-void Event_BotPlayerReplace(Event event, const char[] name, bool dontBroadcast)
-{
-    int player = GetClientOfUserId(event.GetInt("player"));
-    if (!player || !IsClientInGame(player) || IsFakeClient(player) || GetClientTeam(player) != TEAM_SURVIVOR)
-        return;
-    // ★ 身份/模型同步已移除，理由同上（改由出生期注入插件处理）。
-}
+// ==================== 事件回调 ====================
 
 // 终局车辆离开事件：为超过4人的生还者创建额外的 info_survivor_position 实体（修复5+人上车问题）
 void Event_FinaleVehicleLeaving(Event event, const char[] name, bool dontBroadcast)
@@ -7186,11 +6973,9 @@ void ResetOldPlayerState(int client)
     g_iOldPendingTicks[client]  = 0;
     g_iOldRecordedTeam[client]  = 0;
     g_iOldMode[client]          = OLD_MODE_NONE;
-    g_iSearchedBot[client]      = 0;
     g_iPendingBot[client]       = 0;
     g_bNeedGoAway[client]       = false;
     g_iGoAwayRetry[client]      = 0;
-    g_iFateTeam[client]         = 0;
 
     // 只置空句柄：这些定时器会在下一拍检查句柄为 null 后自行结束，
     // 避免在回调链内部销毁自身导致 "Invalid timer handle ... during timer end"
@@ -7361,19 +7146,12 @@ void FinishOldPhase()
              g_iOldPhaseTicks, g_iOldPlayerTotal);
 
     // ========================================================================
-    // 收尾：结束"阵营恢复窗口"，并在这里【重新启用 SpawnCheck 的创建能力】
+    // 收尾：
+    //   1) 放行处置阶段内进服、被暂缓分配的新玩家；
+    //   2) 延迟 1 秒再解禁 SpawnCheck，等引擎清理完成后补齐 Bot。
     //
-    // 上面已经把 g_bRestoringTeams 置回 false，所以 SpawnCheck 内部的
-    // "过关 + 恢复窗口内禁止创建"条件不再成立，本次调用会真正补齐 Bot。
-    //
-    // 为什么必须在这里补一次：
-    //   - 换图：老玩家全处置完后生还者阵营可能仍是空的（记录全是旁观者/感染者），
-    //     这里补齐，保证新玩家处置模块一开始就有可接管的 Bot。
-    //   - 过关：恢复窗口关闭 = 引擎已经把它该生成的那批过渡 Bot 生成完了，
-    //     此刻再补齐不会与引擎冲突；同时把窗口期内"欠下"的 Bot 一次性补上。
-    //
-    // 注意调用时机：必须放在 g_iOldPhaseState / g_bRestoringTeams 都复位之后，
-    //   这样 SpawnCheck 看到的才是"处置已结束"的最终状态，才能恢复创建。
+    // 上面的 g_iOldPhaseState / g_bRestoringTeams 已复位；
+    // 解禁后 SpawnCheck 看到的是"处置已结束"的最终状态，恢复创建能力。
     // ========================================================================
     // ========================================================================
     // 放行"处置阶段内进服、被暂缓分配"的新玩家
@@ -7468,7 +7246,7 @@ public Action Timer_OldPhaseCheck(Handle timer)
     // ========================================================================
     // 【修复】上限判断必须放在"是否已有老玩家进服"之前
     //
-    // 原代码把上限判断放在 g_bOldPhaseSeen 之后（见下方原来的 6180 附近），
+    // 原代码曾把上限判断放在 g_bOldPhaseSeen 之后，
     // 于是"记录表里有老玩家、但他们一个都没回来"这条路径可以无限等待：
     //    g_bCommandsDisabled / g_bRestoringTeams 永远为 true
     //    → sm 指令全禁、go_away_from_keyboard 禁用、新玩家不分配、Bot 不补建
@@ -7803,7 +7581,6 @@ void StartOldPlayerBotSearch(int client, int mode)
 
     g_iOldMode[client]     = mode;
     g_iPendingBot[client]  = 0;
-    g_iSearchedBot[client] = 0;
 
     DebugLog("[OldPhase] client=%d 开始搜寻空闲 Bot（方式=%s，持续到恢复阶段结束）",
              client, mode == OLD_MODE_SURVIVOR ? "生还者-自动接管" : "闲置者-不自动接管");
@@ -7909,7 +7686,6 @@ void AttachOldPlayerToBot(int client, int bot)
     L4D_SetHumanSpec(bot, client);
     SetPlayerObserverMode(client, 5);
     SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
-    g_iSearchedBot[client] = bot;
 
     if (g_iOldMode[client] == OLD_MODE_IDLE)
     {
@@ -8078,8 +7854,6 @@ void FinishOldPlayer(int client, int fate)
     if (client < 1 || client > MaxClients)
         return;
 
-    g_iFateTeam[client]         = fate;
-
     // 只置空标记，避免残留的搜寻状态。
     g_bOldSearching[client]     = false;
     g_iPendingBot[client]       = 0;
@@ -8199,8 +7973,8 @@ public Action Timer_ForceGoAwayFromKeyboard(Handle timer, int userid)
     {
         g_bNeedGoAway[client]    = false;
 
-        // 先清理可能残留的修复标志，避免上一次调用异常中断后影响本次判断
-        g_bShouldFixAFK          = false;
+        // 先清理可能残留的 GoAway 放行标志，避免上一次调用异常中断后影响本次判断
+        g_bGoAwayInProgress      = false;
         g_bForcingGoAway[client] = true;
 
         if (g_bHasGoAwayNative)

@@ -1,79 +1,57 @@
 # [L4D2] 修复连接更快的新玩家抢掉占位 Bot 的问题
 
-> 本 README 记录实际触发原因。问题并不是“新玩家直接抢占上一关玩家的占位 Bot”，而是过渡结束同一帧的 `SpawnCheck` 竞态。
+> 本插件修复的是 L4D2 原版过关/换图过渡流程中的 BUG：旧玩家仍在连接或加载时，其过渡占位 Bot 可能被连接更快的新玩家接管；同时上一关其余带装备的生还者 Bot 恢复时机偏晚，进服玩家可能以全新生还者（仅手枪）加入。插件独立运行，不依赖其它插件。
 
-插件文件：`l4d2_transition_wrest_fix.smx`  
-源码：`l4d2_transition_wrest_fix.sp`  
-gamedata：`l4d2_transition_wrest_fix.txt`
+- 插件文件：`l4d2_transition_wrest_fix.smx`
+- 源码：`l4d2_transition_wrest_fix.sp`
+- gamedata：`l4d2_transition_wrest_fix.txt`
 
-## 实际原因
+## 问题现象（原版游戏 BUG）
 
-过渡阶段的实际顺序是：
+过关/换图时，引擎会执行过渡流程：
 
-```text
-1. 引擎为上一关玩家创建占位 Bot
-   → 占位 Bot 带有 m_humanSpectatorUserID
+1. 为尚未完成连接的旧玩家创建“过渡占位 Bot”，并在其 `m_humanSpectatorUserID` 中记录对应玩家的 UserID。
+2. 上一关其余生还者 Bot 要等玩家真正进入服务器后才恢复。
 
-2. 此时其他空闲 AI Bot 还没有创建
+原版逻辑在这个过渡窗口存在两个问题：
 
-3. 老玩家处置阶段结束的同一帧
-   → 最后一个生还者/占位 Bot 仍在创建或尚未完成计数
+- **占位 Bot 被快速连接的新玩家抢走**：旧玩家仍在连接或加载、尚未完全进入游戏时，`CDirector::IsHumanSpectatorValid` 可能把该占位 Bot 判为无效，连接更快的新玩家便会接管本应留给旧玩家的占位 Bot。
+- **进服玩家丢失上一关装备**：上一关带装备的生还者 Bot 恢复偏晚，新玩家可能直接以全新生还者（仅手枪）加入，而不是接管上一关保存的 Bot。
 
-4. All_round_team_manager 的 SpawnCheck 被立即解禁
-   → 此时读取到的生还者人数可能是 0
+这是原版引擎过渡流程自身的问题，本插件独立修复，不依赖其他插件。
 
-5. SpawnCheck 认为生还者数量不足
-   → SpawnSurBot 创建了一个额外的 AI Bot
+## 修复方式
 
-6. 连接更快的新玩家接管的是这个额外 Bot
-   → 看起来像“抢走了占位 Bot”
-```
+### 1. 提前恢复其余过渡 Bot
 
-因此真正的问题是：
+Post Hook `DD::CreateInfoTransitioningPlayers`：在占位 Bot 创建完成后，立即调用一次 `RestoreTransitionedSurvivorBots`，把上一关其余生还者 Bot（连同装备）提前恢复出来。后续进服的玩家会优先接管这些 Bot，而不是直接以新角色出生。
 
-```text
-过渡阶段结束同帧
-+ SpawnCheck 立即执行
-+ 当时人数统计为 0
-→ 插件额外创建了一个 Bot
-```
+### 2. 跳过引擎的第二次恢复
 
-不是：
+Pre Hook `DD::RestoreTransitionedSurvivorBots`：插件已经提前执行过恢复时返回 `MRES_Supercede`，跳过引擎随后的再次调用。
 
-```text
-新玩家直接通过 IsHumanSpectatorValid 抢走了旧玩家的占位 Bot
-```
+原因是该函数结束时会把保存的过渡 Bot 数组搬运并清空，但相关保存计数不会同步清零；再次执行时可能使用旧计数访问已经释放的数组，存在野指针/崩溃风险。插件用 `g_bInEarlyRestore` 允许自身提前调用，只拦截引擎的后续调用。
 
-## 当前实际修复
+### 3. 保护仍然有效的占位 Bot
 
-### All_round_team_manager
+Pre Hook `DD::CDirector::IsHumanSpectatorValid`：
 
-- 老玩家处置阶段结束后，`SpawnCheck` 延迟 1 秒再解禁。
-- 延迟期间 `SpawnSurBot` 也禁止创建 Bot。
-- `GetSurvivorPlayerCount()` 将带 `m_humanSpectatorUserID` 的生还者 Bot 计为一名玩家生还者。
-- `sm_join` / `sm_join2` 在场上已有生还者或闲置者时不再创建 Bot。
+- 从参数读取占位 Bot，并读取其 `m_humanSpectatorUserID`；
+- 通过 `GetClientOfUserId()` 查找对应玩家；
+- 只要该玩家仍处于连接状态（包括正在加载、尚未完成 `IsClientInGame`），就强制将返回值设为 `1` 并 `MRES_Supercede`；
+- 这样其他新玩家无法接管该占位 Bot。由于使用 `GetClientOfUserId()` 而不是仅检查 `IsClientInGame()`，正在加载中的旧玩家也会被正确保护。
 
-### l4d2_transition_wrest_fix
+### 状态复位
 
-本插件保留两项过渡处理：
+- `OnMapStart` 重置提前恢复与“正在提前恢复”状态；
+- `round_start` 重置提前恢复状态，保证下一轮过渡可以再次提前恢复。
 
-- 在 `CreateInfoTransitioningPlayers` 创建占位 Bot 后，提前调用 `RestoreTransitionedSurvivorBots`。
-- Hook `DD::CDirector::IsHumanSpectatorValid`，保护仍然有效的过渡占位 Bot。
+## 控制台变量
 
-它不是上述 `SpawnCheck` 竞态的修复主体；该竞态由 `All_round_team_manager` 的延迟和人数统计逻辑修复。
-
-## 功能
-
-- 在 `CreateInfoTransitioningPlayers` 的 Post 中提前调用 `RestoreTransitionedSurvivorBots`。
-- 提前创建上一关保存的其余 AI Bot，使进服玩家优先接管带装备的空闲 Bot。
-- 给 `RestoreTransitionedSurvivorBots` 的 Pre 返回 `MRES_Supercede`，跳过引擎的第二次恢复，避免旧计数遍历已释放数组。
-- Hook `DD::CDirector::IsHumanSpectatorValid` 的 Pre：
-  - 读取占位 Bot 的 `m_humanSpectatorUserID`；
-  - 使用 `GetClientOfUserId` 判断对应玩家是否仍处于连接状态；
-  - 玩家仍然连接时强制返回 `1` 并 `MRES_Supercede`。
-- 支持已经连接、但仍在加载、尚未完全进入游戏的过渡玩家。
-- 自动在地图开始和回合开始时复位提前恢复状态。
-- 提供调试日志开关，可查看占位保护命中的 Bot、userID、客户端连接状态。
+| cvar | 默认值 | 说明 |
+|---|---|---|
+| `l4d2_transition_wrest_fix_enabled` | `1` | 是否启用过渡 Bot 提前恢复与占位保护（0：否 \| 1：是） |
+| `l4d2_transition_wrest_fix_debug` | `0` | 调试日志（0：否 \| 1：是） |
 
 ## 支持环境
 
@@ -88,33 +66,32 @@ gamedata：`l4d2_transition_wrest_fix.txt`
 |---|---|---|
 | Windows / Linux | `left4dead2/addons/sourcemod/plugins/l4d2_transition_wrest_fix.smx` | `left4dead2/addons/sourcemod/gamedata/l4d2_transition_wrest_fix.txt` |
 
-## 控制台变量
-
-| cvar | 默认值 | 说明 |
-|---|---|---|
-| `l4d2_transition_wrest_fix_enabled` | `1` | 是否启用过渡 Bot 提前恢复与占位保护（0：否 \| 1：是） |
-| `l4d2_transition_wrest_fix_debug` | `0` | 调试日志（0：否 \| 1：是） |
+安装后插件自动加载，并在 `left4dead2/cfg/sourcemod/l4d2_transition_wrest_fix.cfg` 生成/读取配置；不需要其他插件或额外配置。
 
 ## 编译（可选）
 
 ```text
-spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_transition_wrest_fix.sp -i left4dead2/addons/sourcemod/scripting/include -o left4dead2/addons/sourcemod/plugins/l4d2_transition_wrest_fix.smx
+spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_transition_wrest_fix.sp -i <SourceMod>/addons/sourcemod/scripting/include -o left4dead2/addons/sourcemod/plugins/l4d2_transition_wrest_fix.smx
 ```
 
-编译依赖：标准 include（sourcemod / dhooks）。
+编译依赖：SourceMod SDK（`sourcemod`、`sdktools`）和 `dhooks` 扩展的 include。
 
 ## 测试要点
 
-- 使用 `All_round_survivor_number_of_players = 1`、`All_round_survivor_target_number_of_players = 1`。
-- 让一名新玩家在过渡结束前后快速连接。
-- 观察是否还会出现额外的 AI Bot。
-- 打开 `l4d2_transition_wrest_fix_debug 1` 后，日志应出现：
+- 准备至少两名玩家，在过关/换图时让一名旧玩家连接较慢（处于加载中），同时让另一名新玩家快速连接。
+- 观察快速连接的新玩家是否抢走旧玩家的占位 Bot；旧玩家随后进入时是否仍能回到自己的槽位/Bot。
+- 观察进服玩家是否接管上一关带装备的生还者 Bot，而不是以仅手枪的全新生还者加入。
+- 打开 `l4d2_transition_wrest_fix_debug 1` 后，日志应出现类似内容：
 
 ```text
 [TransitionWrestFix] protect placeholder Bot=... userid=... client=... (connected=1 inGame=0)
+[TransitionWrestFix] 占位 Bot 已创建 → 提前恢复其余过渡 Bot（进服玩家将接管 Bot 而非直接加入）
 ```
+
+- 可临时设置 `l4d2_transition_wrest_fix_enabled 0` 对比关闭插件前后的过渡行为。
 
 ## 备注
 
-- Windows 下 `CDirector` 地址通过 `CDirectorGlobalLoad` 签名 + 指令内 imm32 读取。
-- Windows 签名只匹配 2243 版 `server.dll`；服务器更新后需要重新生成。
+- Windows 签名只匹配 2243 版 `server.dll`；服务器更新后需要重新生成或更新 gamedata。
+- Linux 使用 `gamedata` 中的符号名定位，不依赖结构体偏移。
+- 本插件只处理过渡占位 Bot 与上一关 Bot 的恢复时机，不改变其他游戏逻辑。

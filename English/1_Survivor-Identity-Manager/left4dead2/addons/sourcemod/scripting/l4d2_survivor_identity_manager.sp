@@ -563,7 +563,7 @@ void SetupDetours()
         }
         else
         {
-            // Some older Linux environments have no ChangeTeam signature: the inlined ChangeTeam path does not exist,
+            // Some older environments (or mismatched signatures) have no ChangeTeam signature: the inlined ChangeTeam path is unavailable,
             // so just skip it; this should not be treated as a plugin load error.
             if (DebugOn())
                 DebugPrint("[IdentityManager] CTerrorPlayer::ChangeTeam signature unavailable, skipping Windows inline hook");
@@ -1578,6 +1578,10 @@ void QueueIdentityAssignment(int client)
         return;
 
     g_bIdentityAssignQueued[client] = true;
+
+    if (DebugOn())
+        DebugPrint("[IdentityFix] QueueIdentityAssignment: client=%d", client);
+
     RequestFrame(Frame_ApplyIdentityAssignment, GetClientUserId(client));
 }
 
@@ -2173,7 +2177,7 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
     // ★★ Bottom line: any character/model injection only applies to the survivor team.
     //    Infected (3) / spectators (1) etc. are never handled, preventing injection when jointeam3 successfully joins the infected.
     //    Exception: Windows ChangeTeam(2) can call SetCharacter before the team actually becomes 2;
-    //    CCSChangeTeam_Pre marked this direct join, so allow this spawn flow to continue.
+    //    Hook_CCSChangeTeam_Pre marked this direct join, so allow this spawn flow to continue.
     if (GetClientTeam(pThis) != 2 && !g_bDirectJoinPending[pThis])
         return MRES_Ignored;
 
@@ -2320,9 +2324,6 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
         DecideNewSurvivor(pThis, hParams);
         return MRES_Ignored;
     }
-
-    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
-        return MRES_Ignored;
 
     int top  = g_iCtxDepth - 1;
     int kind = g_iCtxKind[top];

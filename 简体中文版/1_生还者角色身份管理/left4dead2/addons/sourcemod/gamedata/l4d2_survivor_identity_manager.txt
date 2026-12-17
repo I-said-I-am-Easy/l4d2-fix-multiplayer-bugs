@@ -38,15 +38,9 @@
 				"windows"	"\x55\x8B\xEC\x56\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x50"
 			}
 
-			/* 引擎"当前实际使用的 survivor_set"查询入口：
-			 *   GetSurvivorSet / FastGetSurvivorSet
-			 * 本插件挂它们的 Post，实时观测引擎返回的值（不依赖其它插件）。
-			 * All_round_enable_identity_of_l4d2_in_l4d1_map 开启时，
-			 * 该值会被另一个插件改写为 2，我们观测到的就是改写后的值。 */
-
 			/* CTerrorGameRules::GetMissionInfo()
 			 * 用于读取地图 mission 文件里的 survivor_set（一代=1 / 二代=2），
-			 * 与 All_round_enable_identity_of_l4d2_in_l4d1_map 联动判断
+			 * 与 l4d2_survivor_set_manager 的 Identity_of_l4d2_in_l4d1_map 联动判断
 			 * 引擎当前实际使用哪一套角色索引池。 */
 			"CTerrorGameRules::GetMissionInfo"
 			{
@@ -193,26 +187,6 @@
 				"library"	"server"
 				"linux"		"@_ZNK9CDirector14IsInTransitionEv"
 				"windows"	"\x80\x3D\x2A\x2A\x2A\x2A\x00\x75\x2A\x80\xB9\x8C\x02\x00\x00\x00"
-			}
-
-			"CDirector::AddSurvivorBot"
-			{
-				"library"	"server"
-				"linux"		"@_ZNK9CDirector14AddSurvivorBotE21SurvivorCharacterType"
-			}
-
-
-			"CTerrorPlayer::TransitionRestore"
-			{
-				"library"	"server"
-				"linux"		"@_ZN13CTerrorPlayer17TransitionRestoreEv"
-			}
-
-
-			"CDirector::Restart"
-			{
-				"library"	"server"
-				"linux"		"@_ZN9CDirector7RestartEv"
 			}
 
 

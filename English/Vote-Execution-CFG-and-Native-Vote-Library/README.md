@@ -44,3 +44,12 @@ You can change the configuration file read by the plugin with the `All_round_vot
 ```text
 All_round_vote_cfg_datafile "data/lizi.txt"
 ```
+
+## Admin vote control
+
+`l4d2_nativevote` provides two admin commands (requiring `ADMFLAG_VOTE`, the `vote` admin flag):
+
+- `sm_pass`: end the current vote immediately as passed.
+- `sm_veto`: end the current vote immediately as vetoed/failed.
+
+By default the vote initiator no longer votes Yes automatically (`l4d2_nativevote_initiator_auto_voteyes` defaults to `0`, matching the original 0.4 server library behavior). If a server cfg sets that cvar to `1`, remove the line or change it to `0`.

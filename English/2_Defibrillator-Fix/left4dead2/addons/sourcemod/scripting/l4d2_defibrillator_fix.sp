@@ -36,7 +36,6 @@ Handle g_hDefibOnStartAction;
 bool   g_bDefibFixChar;
 int    g_iDefibCurrentDeathModel;
 int    g_iDefibDeathModelOwner[2048 + 1];
-int    g_iDefibTempClient;
 
 int    g_iDefibScanFramesLeft = 0;
 int    g_iDefibUnownedCorpses[2048 + 1];
@@ -100,12 +99,10 @@ void InitGameDataDefib()
     if (!DHookEnableDetour(hDetour, false, Defib_GetPlayerByCharacter))
         SetFailState("Failed to detour 'CTerrorPlayer::GetPlayerByCharacter'");
 
-    // Detour: corpse creation (Pre+Post)
+    // Detour: corpse creation (Post)
     hDetour = DHookCreateFromConf(hGameData, "CSurvivorDeathModel::Create");
     if (!hDetour)
         SetFailState("Failed to find 'CSurvivorDeathModel::Create' signature");
-    if (!DHookEnableDetour(hDetour, false, Defib_DeathModelCreatePre))
-        SetFailState("Failed to detour pre: 'CSurvivorDeathModel::Create'");
     if (!DHookEnableDetour(hDetour, true, Defib_DeathModelCreatePost))
         SetFailState("Failed to detour post: 'CSurvivorDeathModel::Create'");
 
@@ -207,29 +204,24 @@ public MRESReturn Defib_OnStartActionPre(Handle hReturn, Handle hParams)
     return MRES_Ignored;
 }
 
-public MRESReturn Defib_DeathModelCreatePre(int pThis)
-{
-    g_iDefibTempClient = pThis;
-    return MRES_Ignored;
-}
-
 public MRESReturn Defib_DeathModelCreatePost(int pThis, Handle hReturn)
 {
     int iDeathModel = DHookGetReturn(hReturn);
     if (!iDeathModel)
         return MRES_Ignored;
 
+    // The gamedata "this" is set to entity, so pThis is the dead survivor's client index
     // Teleport the corpse to the dead player's position
     float vPos[3];
-    GetClientAbsOrigin(g_iDefibTempClient, vPos);
+    GetClientAbsOrigin(pThis, vPos);
     TeleportEntity(iDeathModel, vPos, NULL_VECTOR, NULL_VECTOR);
 
     // Record the corpse -> dead player UserID mapping
-    g_iDefibDeathModelOwner[iDeathModel] = GetClientUserId(g_iDefibTempClient);
+    g_iDefibDeathModelOwner[iDeathModel] = GetClientUserId(pThis);
 
     // Fire the global forward to notify other plugins
     Call_StartForward(g_hDefibForward_DeathModelCreated);
-    Call_PushCell(g_iDefibTempClient);
+    Call_PushCell(pThis);
     Call_PushCell(iDeathModel);
     Call_Finish();
     return MRES_Ignored;
@@ -237,7 +229,7 @@ public MRESReturn Defib_DeathModelCreatePost(int pThis, Handle hReturn)
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
-    // Defib Fix: hook the DHooks onto the defibrillator entity (always on, unaffected by the auto-assign toggle)
+    // Defib Fix: hook the DHooks onto the defibrillator entity
     if (classname[0] == 'w' && StrEqual(classname, "weapon_defibrillator", false))
     {
         DHookEntity(g_hDefibOnActionComplete, false, entity, _, Defib_OnActionCompletePre);
@@ -287,17 +279,6 @@ void RequestScan_Defib()
 public void OnClientDisconnect(int client)
 {
     RequestScan_Defib();
-
-    // [Required] Check IsClientInGame before calling GetClientTeam:
-    //   By the time OnClientDisconnect fires the client is already out of the game, so GetClientTeam throws
-    //   "Client N is not in game" (on a map change every client disconnects at once -> a dozen errors in one burst).
-    //   This check is exactly the same check GetClientTeam uses internally -- it throws that exception
-    //   precisely because IsClientInGame() returned false, so guarding here covers every throwing case.
-    //   Note that you [must not] switch to IsClientConnected: it is also false while disconnecting,
-    //   but its semantics differ in the "human takes over a Bot" handover case and would break the Bot disconnect check below.
-    if (!IsClientInGame(client))
-        return;
-
 }
 
 void Defib_ReassignOwnership()

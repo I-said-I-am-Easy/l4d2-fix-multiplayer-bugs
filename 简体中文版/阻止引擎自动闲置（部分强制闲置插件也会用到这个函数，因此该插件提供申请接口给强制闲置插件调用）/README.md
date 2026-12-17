@@ -30,7 +30,7 @@
 | cvar | 默认值 | 说明 |
 |---|---|---|
 | `All_round_block_auto_idle_enable` | `1` | 是否阻止引擎自动闲置（0：否 \| 1：是） |
-| `All_round_block_auto_idle_manual_ttl` | `0.0` | 手动闲置配额的存活时间（秒 \| 0：配额只在收到命令的那一帧内有效（仅放行同帧的一次调用）） |
+| `All_round_block_auto_idle_manual_ttl` | `0.0` | 手动闲置配额的存活时间（秒 \| 0：配额只在收到命令的下一帧有效（仅放行那一帧的一次调用）） |
 | `All_round_block_auto_idle_debug` | `0` | 调试日志（0：关 \| 1：开，每个挂机玩家最多每分钟一条） |
 
 ## 命令

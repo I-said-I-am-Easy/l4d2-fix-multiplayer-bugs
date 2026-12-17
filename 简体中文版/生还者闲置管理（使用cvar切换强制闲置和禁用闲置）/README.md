@@ -13,6 +13,7 @@
 - SourceMod 1.11+（推荐 1.12）
 - MetaMod:Source 1.11+
 - 不依赖 DHooks
+- 不依赖 gamedata
 
 ## 安装
 
@@ -20,7 +21,6 @@
 
 ```text
 left4dead2/addons/sourcemod/plugins/All_round_go_away.smx
-left4dead2/addons/sourcemod/gamedata/All_round_go_away.txt
 ```
 
 ## 控制台变量
@@ -47,4 +47,3 @@ left4dead2/addons/sourcemod/translations/All_round_go_away.phrases.txt
 ## `sb_all_bot_game`
 
 建议将 `sb_all_bot_game` 设置为 `1`。否则在只有一名玩家的情况下，该玩家闲置时，因为场上没有玩家生还者，会导致任务失败。
-

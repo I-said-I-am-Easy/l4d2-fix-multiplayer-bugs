@@ -49,7 +49,7 @@
 //      误放行。改成一次性配额后，一次命令最多只能放行一次调用，堵住了这个洞。
 //
 //    ✔ 关于"延迟闲置"（实测确认，不必担心配额存活时间太短）：
-//      All_round_go_away 的 xiaolinRM_goafk_*_interval 并不是延迟执行同一个
+//      All_round_go_away 的 All_round_goafk_interval 并不是延迟执行同一个
 //      闲置，而是在间隔到期后【重新发出一次 go_away_from_keyboard 命令】
 //      （其 OnPlayerRunCmd 里的 FakeClientCommand）。所以每一次真正的闲置
 //      尝试前面都紧跟着一次命令 → 配额总是新鲜的。
@@ -68,7 +68,7 @@
 #define PLUGIN_VERSION      "1.0.0"
 #define GAMEDATA            "All_round_block_auto_idle"
 
-#define DEFAULT_CREDIT_TTL  1.0     // 手动配额的存活时间（秒）。
+#define DEFAULT_CREDIT_TTL  0.0     // 手动配额的存活时间（秒），与 cvar 默认值一致。
                                     //   只需覆盖"命令 → 引擎调用 GoAwayFromKeyboard"之间的几拍，
                                     //   与 All_round_go_away 的闲置间隔无关（它会重新发出命令）。
                                     //   设小一点可以缩小"命令没生效时配额被自动闲置蹭掉"的窗口。
@@ -137,7 +137,7 @@ public void OnPluginStart()
     g_cEnable.AddChangeHook(OnCvarChanged);
 
     g_cCreditTtl = CreateConVar("All_round_block_auto_idle_manual_ttl", "0.0",
-                                "=== 手动闲置配额的存活时间（秒 | 0：配额只在收到命令的那一帧内有效（仅放行同帧的一次调用）） === ",
+                                "=== 手动闲置配额的存活时间（秒 | 0：配额只在收到命令的下一帧有效（仅放行那一帧的一次调用）） === ",
                                 _, true, 0.0, true, 30.0);
     g_cCreditTtl.AddChangeHook(OnCvarChanged);
 
@@ -161,13 +161,6 @@ public void OnPluginStart()
     if (g_bDebug)
         LogMessage("[BlockAutoIdle] 已加载 version=%s enable=%d credit_ttl=%.1f",
                    PLUGIN_VERSION, g_bEnable, g_fCreditTtl);
-}
-
-public void OnAllPluginsLoaded()
-{
-    // gamedata 若在 OnPluginStart 里加载失败，这里再试一次（此时所有扩展都已就绪）
-    if (g_hGoAwayDetour == null)
-        CreateDetour();
 }
 
 public void OnPluginEnd()

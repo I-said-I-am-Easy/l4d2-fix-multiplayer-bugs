@@ -24,7 +24,7 @@
  *   ② On handover, repoint the victim at "the replacement the engine just created"
  *      · ReplaceWithBot  Pre/Post: the path where the engine explicitly creates the replacement Bot
  *      · TakeOverBot     Pre/Post: a player takes over a Bot
- *      · CTerrorPlayer::ChangeTeam Post: Windows inlines ReplaceWithBot here,
+ *      · CTerrorPlayer::ChangeTeam Pre/Post: Windows inlines ReplaceWithBot here,
  *        so a direct switch to spectator / leaving the survivor team can only obtain the replacement Bot through this entry
  *      The handle used for the rewrite comes from CBaseEntity::GetRefEHandle (with the correct serial number)
  *      and is stored in a map-wide reusable alias table for WitchKillIncapVictim instances created later.
@@ -45,7 +45,8 @@
  *   GCC returns it through a hidden sret first parameter, and DHooks does not model that implicit parameter, which leads to a call 0x0 crash.
  *   The actions extension hooks them at the C++ level with the correct ABI and exposes the OnActionCreated / OnActionDestroyed callbacks.
  *
- * Dependencies: actions extension (3.9.2+; the 4.x interface changed considerably, compatibility must be confirmed), dhooks extension
+ * Dependencies: actions extension (3.9.2+; the 4.x interface changed considerably, compatibility must be confirmed), dhooks extension;
+ *       the safe-zone feature additionally needs left4dhooks to forward L4D2_OnGetScriptValueInt
  */
 
 #pragma newdecls required
@@ -168,10 +169,6 @@ public void OnPluginStart()
     SetupHandoverDetours(hGd);
     SetupVictimSwitchDetour(hGd);
     delete hGd;
-
-    HookEvent("player_spawn", Event_Changed, EventHookMode_Post);
-    HookEvent("player_team", Event_Changed, EventHookMode_Post);
-    HookEvent("player_disconnect", Event_Changed, EventHookMode_Post);
 }
 
 public void OnPluginEnd()
@@ -843,7 +840,7 @@ void ApplyAlias(Address addr)
 }
 
 // ============================================================================
-// Safe zones
+// Target switching
 // ============================================================================
 /**
  * Target switch control
@@ -957,15 +954,4 @@ public Action L4D2_OnGetScriptValueInt(const char[] key, int &retVal, int hScope
     WLog("Script value override (L4D2_): %s → 1 (scope=%d)", key, hScope);
     retVal = 1;
     return Plugin_Handled;
-}
-
-// ============================================================================
-// Other events: give objects that do not exist yet one more chance
-// ============================================================================
-public void Event_Changed(Event event, const char[] name, bool dontBroadcast)
-{
-    if (!g_cEnable.BoolValue)
-        return;
-
-    WLog("Event %s (objects %d)", name, g_aObj.Length);
 }

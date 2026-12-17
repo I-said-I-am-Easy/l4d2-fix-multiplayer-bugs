@@ -104,10 +104,7 @@ void EnableDetours(bool enable)
     if (enable)
     {
         if (g_ddRestoreTransitionedSurvivorBot != null)
-        {
             g_ddRestoreTransitionedSurvivorBot.Enable(Hook_Pre, DD_RestoreTransitionedSurvivorBot_Pre);
-            g_ddRestoreTransitionedSurvivorBot.Enable(Hook_Post, DD_RestoreTransitionedSurvivorBot_Post);
-        }
 
         if (g_ddIsHumanSpectatorValid != null)
             g_ddIsHumanSpectatorValid.Enable(Hook_Pre, DD_IsHumanSpectatorValid_Pre);
@@ -115,10 +112,7 @@ void EnableDetours(bool enable)
     else
     {
         if (g_ddRestoreTransitionedSurvivorBot != null)
-        {
             g_ddRestoreTransitionedSurvivorBot.Disable(Hook_Pre, DD_RestoreTransitionedSurvivorBot_Pre);
-            g_ddRestoreTransitionedSurvivorBot.Disable(Hook_Post, DD_RestoreTransitionedSurvivorBot_Post);
-        }
 
         if (g_ddIsHumanSpectatorValid != null)
             g_ddIsHumanSpectatorValid.Disable(Hook_Pre, DD_IsHumanSpectatorValid_Pre);
@@ -208,14 +202,9 @@ MRESReturn DD_RestoreTransitionedSurvivorBot_Pre()
     return MRES_Ignored;
 }
 
-MRESReturn DD_RestoreTransitionedSurvivorBot_Post()
-{
-    return MRES_Ignored;
-}
-
 MRESReturn DD_CreateInfoTransitioningPlayers_Post()
 {
-    TRFLog("[SurvivorIdentity] CreateInfoTransitioningPlayers Post 触发 (TRF=%d earlyDone=%d inEarly=%d)",
+    TRFLog("[TransitionWrestFix] CreateInfoTransitioningPlayers Post 触发 (TRF=%d earlyDone=%d inEarly=%d)",
            g_bTRF_Enabled, g_bEarlyRestoreDone, g_bInEarlyRestore);
 
     if (!g_bTRF_Enabled || g_bEarlyRestoreDone || g_bInEarlyRestore)
@@ -228,7 +217,7 @@ MRESReturn DD_CreateInfoTransitioningPlayers_Post()
     g_bInEarlyRestore   = false;
     g_bEarlyRestoreDone = true;
 
-    TRFLog("[SurvivorIdentity] 占位 Bot 已创建 → 提前恢复其余过渡 Bot（进服玩家将接管 Bot 而非直接加入）");
+    TRFLog("[TransitionWrestFix] 占位 Bot 已创建 → 提前恢复其余过渡 Bot（进服玩家将接管 Bot 而非直接加入）");
 
     return MRES_Ignored;
 }

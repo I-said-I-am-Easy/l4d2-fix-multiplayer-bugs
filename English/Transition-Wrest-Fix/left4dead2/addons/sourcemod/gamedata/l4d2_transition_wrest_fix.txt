@@ -1,16 +1,5 @@
 "Games"
 {
-    "#default"
-    {
-        "Offsets"
-        {
-            "OS"
-            {
-                "linux"         "1"
-            }
-        }
-    }
-
     "left4dead2"
     {
         "Functions"

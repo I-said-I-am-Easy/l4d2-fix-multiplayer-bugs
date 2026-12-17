@@ -36,3 +36,12 @@ All_round_vote_cfg 是基于 cfg 的投票插件，配置非常简单，就算�
 我提供了配合该多人整合包的一些基础设置：详情可以查看cfg中的配置文件。需要注意，需要在游戏中设置的cvar，必须将对应插件默认生成的cfg文件里的cvar给注释掉，否则每一关都会被重置。
 
 可以设置All_round_vote_cfg_datafile这项cvar来修改插件读取的配置文件，例如All_round_vote_cfg_datafile "data/lizi.txt"。
+
+## 管理员投票控制
+
+`l4d2_nativevote` 提供两个管理员命令（需要 `ADMFLAG_VOTE` 权限，即管理员 `vote` 标志）：
+
+- `sm_pass`：当前投票立即按“通过”结束。
+- `sm_veto`：当前投票立即按“否决”结束。
+
+投票发起人默认不会自动投赞成票（`l4d2_nativevote_initiator_auto_voteyes` 默认值为 `0`，与原服务器使用的 0.4 版行为一致）；如果服务器 cfg 中手动设置过该 cvar 为 `1`，请删除该行或改为 `0`。

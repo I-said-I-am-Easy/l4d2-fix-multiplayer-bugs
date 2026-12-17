@@ -5,7 +5,7 @@
 #include <sdktools>
 #include <l4d2_nativevote>
 
-#define VERSION "0.5"
+#define VERSION "0.5.1"
 
 enum struct VoteData
 {
@@ -72,8 +72,10 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 public void OnPluginStart()
 {
 	CreateConVar("l4d2_nativevote_version", VERSION, "version", FCVAR_NOTIFY);
-	g_cvInitiatorAutoVoteYes = CreateConVar("l4d2_nativevote_initiator_auto_voteyes", "1", "If 1, initiator will auto vote yes", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_cvInitiatorAutoVoteYes = CreateConVar("l4d2_nativevote_initiator_auto_voteyes", "0", "If 1, initiator will auto vote yes", FCVAR_NONE, true, 0.0, true, 1.0);
 	AddCommandListener(vote_Listener, "vote");
+	RegAdminCmd("sm_pass", cmdPass, ADMFLAG_VOTE);
+	RegAdminCmd("sm_veto", cmdVeto, ADMFLAG_VOTE);
 }
 
 public void OnMapStart()
@@ -86,6 +88,30 @@ public void OnMapEnd()
 {
 	delete g_hEndVoteTimer;
 	g_VoteData.bVoteInProgress = false;
+}
+
+// Force the currently running vote to end as passed (ADMFLAG_VOTE).
+Action cmdPass(int client, int args)
+{
+	if (!g_VoteData.bVoteInProgress)
+		return Plugin_Handled;
+
+	g_VoteData.iNoCount = 0;
+	g_VoteData.iYesCount = g_VoteData.iPlayerCount;
+	UpdateVotes(VoteAction_End, VOTEEND_FULLVOTED);
+	return Plugin_Handled;
+}
+
+// Force the currently running vote to end as failed/vetoed (ADMFLAG_VOTE).
+Action cmdVeto(int client, int args)
+{
+	if (!g_VoteData.bVoteInProgress)
+		return Plugin_Handled;
+
+	g_VoteData.iYesCount = 0;
+	g_VoteData.iNoCount = g_VoteData.iPlayerCount;
+	UpdateVotes(VoteAction_End, VOTEEND_FULLVOTED);
+	return Plugin_Handled;
 }
 
 // public native L4D2NativeVote CreateVote(L4D2VoteHandler handler);

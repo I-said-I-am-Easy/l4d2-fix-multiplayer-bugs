@@ -28,7 +28,6 @@
 
 #define GAMEDATA "charger_collision_patch"
 #define CHARGE_MARKSURVIVOR_KEY "CCharge::HandleCustomCollision()::MarkSurvivor"
-#define CHARGE_ISINCAPPED_KEY "CCharge::HandleCustomCollision()::IsIncap"
 #define PLUGIN_VERSION	"2.0.1"
 
 
@@ -36,7 +35,6 @@
 
 enum struct ChargerCharge
 {
-	int m_Index;
 	float m_NextImpactSND;
 	bool m_MarkHit[MAXPLAYERS+1];
 	
@@ -80,11 +78,6 @@ public void OnPluginStart()
 {
 	CreateConVar("charger_collision_patch_version", PLUGIN_VERSION, "", FCVAR_NOTIFY|FCVAR_DONTRECORD);
 	
-	for(int i; i <= MAXPLAYERS; ++i)
-	{
-		g_ChargerCharge[i].m_Index = i;
-	}
-	
 	Handle hGamedata = LoadGameConfigFile(GAMEDATA);
 	if(hGamedata == null) 
 	{
@@ -121,6 +114,7 @@ public void OnPluginStart()
 	{
 		SetFailState("Failed to detour 'Lux::ThrowImpactedSurvivor'");
 	}
+	delete hDetour;
 	
 	if(Charge_MarkSurvivor.Enable())
 	{

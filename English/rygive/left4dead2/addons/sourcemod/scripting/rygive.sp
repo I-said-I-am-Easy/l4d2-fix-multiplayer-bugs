@@ -80,10 +80,10 @@ char
 
 static const char
     g_sTargetTeam[][] = {
-        "闲置(仅生还)",
-        "观众",
-        "生还",
-        "感染"
+        "Idle (survivors only)",
+        "Spectator",
+        "Survivor",
+        "Infected"
     },
     g_sZombieClass[][] = { "smoker", "boomer", "hunter", "spitter", "jockey", "charger", "tank" }, g_sMeleeModels[][] = { "models/weapons/melee/v_fireaxe.mdl", "models/weapons/melee/w_fireaxe.mdl", "models/weapons/melee/v_frying_pan.mdl", "models/weapons/melee/w_frying_pan.mdl", "models/weapons/melee/v_machete.mdl", "models/weapons/melee/w_machete.mdl", "models/weapons/melee/v_bat.mdl", "models/weapons/melee/w_bat.mdl", "models/weapons/melee/v_crowbar.mdl", "models/weapons/melee/w_crowbar.mdl", "models/weapons/melee/v_cricket_bat.mdl", "models/weapons/melee/w_cricket_bat.mdl", "models/weapons/melee/v_tonfa.mdl", "models/weapons/melee/w_tonfa.mdl", "models/weapons/melee/v_katana.mdl", "models/weapons/melee/w_katana.mdl", "models/weapons/melee/v_electric_guitar.mdl", "models/weapons/melee/w_electric_guitar.mdl", "models/v_models/v_knife_t.mdl", "models/w_models/weapons/w_knife_t.mdl", "models/weapons/melee/v_golfclub.mdl", "models/weapons/melee/w_golfclub.mdl", "models/weapons/melee/v_shovel.mdl", "models/weapons/melee/w_shovel.mdl", "models/weapons/melee/v_pitchfork.mdl", "models/weapons/melee/w_pitchfork.mdl", "models/weapons/melee/v_riotshield.mdl", "models/weapons/melee/w_riotshield.mdl" }, g_sSpecialModels[][] = { "models/infected/smoker.mdl", "models/infected/boomer.mdl", "models/infected/hunter.mdl", "models/infected/spitter.mdl", "models/infected/jockey.mdl", "models/infected/charger.mdl", "models/infected/hulk.mdl", "models/infected/witch.mdl", "models/infected/witch_bride.mdl" }, g_sUncommonModels[][] = {
         "models/infected/common_male_riot.mdl",
@@ -111,6 +111,8 @@ static const char
         "riotshield",         //Shield
     };
 
+// Must mirror enum L4D2WeaponType from the WeaponHandling extension's public API.
+// WH_On* callbacks receive weapontype values produced from that enum, so do not remove members or change their order/values.
 enum L4D2WeaponType
 {
     L4D2WeaponType_Unknown = 0,
@@ -1361,7 +1363,6 @@ void TeleportToSurvivor(int client)
         GetClientAbsOrigin(target, vPos);
         TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
     }
-    //Give primary and secondary weapons.
 }
 
 // Remove all weapons from the player one frame later (so no weapons are assigned when respawning survivors)
@@ -1955,13 +1956,13 @@ void SwitchTeam(int client, int item)
         switch (GetClientTeam(i))
         {
             case 1:
-                Format(disp, sizeof disp, "%s - %s", GetBotOfIdlePlayer(i) ? "闲置" : "观众", disp);
+                Format(disp, sizeof disp, "%s - %s", GetBotOfIdlePlayer(i) ? "Idle" : "Spectator", disp);
 
             case 2:
-                Format(disp, sizeof disp, "生还 - %s", disp);
+                Format(disp, sizeof disp, "Survivor - %s", disp);
 
             case 3:
-                Format(disp, sizeof disp, "感染 - %s", disp);
+                Format(disp, sizeof disp, "Infected - %s", disp);
         }
 
         menu.AddItem(info, disp);
@@ -2357,7 +2358,7 @@ int WeaponSpeedUp_MenuHandler(Menu menu, MenuAction action, int client, int para
                     if (IsClientInGame(i))
                         g_fSpeedUp[i] = fSpeedUp;
                 }
-                TChat(client, "\x05所有玩家 \x01", "SpeedAll", fSpeedUp);
+                TChat(client, "\x05All players' \x01", "SpeedAll", fSpeedUp);
                 Rygive(client);
             }
             else {
@@ -2661,7 +2662,7 @@ void CheatCommand(int client, const char[] command)
         if (strcmp(command[5], "health") == 0)
             L4D_SetPlayerTempHealth(client, 0);    // Prevents "give health" from exceeding 100 HP when temp health is present
         else if (strcmp(command[5], "ammo") == 0)
-            ReloadAmmo(client);    // Grants ammo to the grenade launcher
+            ReloadAmmo(client);    // Refill the primary weapon's ammo
     }
 }
 
@@ -2970,7 +2971,7 @@ public Action L4D2_OnPummelVictim(int attacker, int victim)
     dPack.WriteCell(GetClientUserId(victim));
     RequestFrame(OnPummelTeleport, dPack);
 
-    // To block the stumble animation, uncomment and use the following 2 lines:
+    // Block the stumble animation (the following 2 lines are already enabled):
     AnimHookEnable(victim, OnPummelOnAnimPre, INVALID_FUNCTION);
     CreateTimer(0.3, TimerOnPummelResetAnim, victim);
 

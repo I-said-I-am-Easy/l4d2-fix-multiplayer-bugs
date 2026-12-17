@@ -9,15 +9,16 @@
  * Provides:
  *   Command sm_setleast (admin) — reassign all survivors to the character with the "fewest current duplicates"
  *
- * Soft dependency on l4d2_survivor_set_manager:
+ * Hard dependency on l4d2_survivor_set_manager (1_ group; the two are hard dependencies of each other):
+ *   · The manager provides L4D2_SurvivorSet_GetEffective() to read the current index pool.
  *   · When Identity_of_l4d2_in_l4d1_map is detected, additionally register
  *       l4d2_survivor_identity_setleast_l4d1_home
  *     used for "when an L4D1 map's character pool has been changed to L4D2, let the L4D1 characters appear first".
- *   · When that cvar is not detected (manager not loaded), keep the original assignment rules.
+ *   · If the manager's cvar is not available (defensive fallback), keep the original assignment rules.
  *
- * Environment rules (same as the old version):
+ * Environment rules:
  *   Environment 1  L4D2 map                    → indices prioritized 0,1,2,3,4,5,6,7 (0-7 cyclic)
- *   Environment 2  L4D1 map (pool unmodified)  → indices prioritized 7,6,5,4,3,2,1,0 (four L4D1 characters cyclic)
+ *   Environment 2  L4D1 map (pool unmodified)  → indices prioritized 4,5,7,6 (four L4D1 characters cyclic)
  *   Environment 3  L4D1 map (pool changed to L4D2) → indices prioritized 0,1,2,3,4,5,6,7 (0-7 cyclic)
  *
  * When manager exists, switch=1, l4d1_home=1 and the map is originally an L4D1 map:
@@ -120,7 +121,7 @@ public void OnConfigsExecuted()
 {
     // ★ Hard dependency on l4d2_survivor_set_manager:
     //   the native is resolved at the load stage; if it is missing, this plugin will not load;
-    //   it is used once here, and the current index pool is printed for confirmation.
+    //   when debug is on, the current index pool is printed here for confirmation.
     if (g_cvDebug.BoolValue)
     {
         PrintToServer("[SetLeast] l4d2_survivor_set_manager is ready (current index pool=%d)",
@@ -136,7 +137,6 @@ public void OnMapStart()
     for (int i = 0; i < CHAR_COUNT; i++)
         PrecacheModel(g_sSurModels[i], true);
 
-    ReadMissionSet();
     RefreshOrder();
 }
 
@@ -151,8 +151,8 @@ void DetectManager()
     if (!g_bHasManager)
         return;
 
-    g_cvPoolEnable.AddChangeHook(OnOrderCvarChanged);
-
+    // Identity_of_l4d2_in_l4d1_map changes are triggered centrally by the manager's OnEnableChanged
+    // calling L4D2_SetLeast_Run() (which includes RefreshOrder); only this plugin's own l4d1_home needs a hook here.
     if (g_cvL4D1Home == null)
     {
         g_cvL4D1Home = CreateConVar("l4d2_survivor_identity_setleast_l4d1_home", "1",
@@ -357,7 +357,7 @@ int ModelToIndex(const char[] model)
 }
 
 // ============================================================================
-//  The following are helper functions extracted verbatim from All_round_survivor_identity_select
+//  The following helper functions are extracted from All_round_survivor_identity_select (trimmed to this plugin's scope)
 // ============================================================================
 void SetCharacterInfo(int client, int character, int modelIndex)
 {
@@ -365,50 +365,24 @@ void SetCharacterInfo(int client, int character, int modelIndex)
     if (client <= 0 || client > MaxClients || !IsClientInGame(client))
         return;
 
+    // This plugin only organizes team 2 survivors (ExecuteSetLeast already filters by team)
+    if (GetClientTeam(client) != 2)
+        return;
+
     // If the engine currently uses the L4D1 index pool, the L4D2 index needs to be converted to the L4D1 internal index
     if (EffectiveSet() == 1)
         character = ConvertToInternalCharacter(character);
 
-    switch (GetClientTeam(client))
-    {
-        case 1:    // Idle spectator
-        {
-            int iBot = iGetBotOfIdlePlayer(client);
-            if (iBot != 0)
-            {
-                SetEntProp(iBot, Prop_Send, "m_survivorCharacter", character, 2);
-                SetEntityModel(iBot, g_sSurModels[modelIndex]);
-                ReEquipWeapons(iBot);
-            }
-        }
-        case 2:    // Survivor
-        {
-            SetEntProp(client, Prop_Send, "m_survivorCharacter", character, 2);
-            SetEntityModel(client, g_sSurModels[modelIndex]);
+    SetEntProp(client, Prop_Send, "m_survivorCharacter", character, 2);
+    SetEntityModel(client, g_sSurModels[modelIndex]);
 
-            if (IsFakeClient(client))
-            {
-                g_bBlockUserMsg = true;
-                SetClientInfo(client, "name", g_sSurNames[modelIndex]);
-                g_bBlockUserMsg = false;
-            }
-            ReEquipWeapons(client);
-        }
-    }
-}
-int iGetBotOfIdlePlayer(int client)
-{
-    for (int i = 1; i <= MaxClients; i++)
+    if (IsFakeClient(client))
     {
-        if (IsClientInGame(i) && IsFakeClient(i) && GetClientTeam(i) == 2 && IsClientIdle(i) == client)
-            return i;
+        g_bBlockUserMsg = true;
+        SetClientInfo(client, "name", g_sSurNames[modelIndex]);
+        g_bBlockUserMsg = false;
     }
-    return 0;
-}
-int IsClientIdle(int client)
-{
-    if (!HasEntProp(client, Prop_Send, "m_humanSpectatorUserID")) return 0;
-    return GetClientOfUserId(GetEntProp(client, Prop_Send, "m_humanSpectatorUserID"));
+    ReEquipWeapons(client);
 }
 int ConvertToInternalCharacter(int SurvivorCharacterType)
 {

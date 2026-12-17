@@ -10,7 +10,12 @@
  *
  * Approach: detour CDirector::Restart / CTerrorPlayer::TransitionRestore /
  *       PlayerSaveData::Restore etc., and match saves by UserId instead;
- *       for newly added Bots with no save, refill equipment from the idle save pool.
+ *       for survivors with no matching save, allocate an idle save and temporarily rewrite its character/model.
+ *
+ * Scope: only active during a wipe restart (CDirector::Restart);
+ *       the transition Bot restore cap is raised by a memory patch to runtime MaxClients (Windows) / MaxClients - 1 (Linux).
+ *
+ * Depends: dhooks and sourcescramble extensions; L4D2_OnSavingEntities is forwarded by Left4DHooks (without it the sm_ge save lock does not apply).
  * ============================================================================
  */
 
@@ -188,6 +193,9 @@ void TRF_InitPatchs(GameData hGameData = null)
     if (!g_mpTRF_RestoreByUserId.Validate())
         SetFailState("Failed to verify patch: \"CTerrorPlayer::TransitionRestore::RestoreByUserId\"");
 
+    // Maximum number of transitioned Bots to restore:
+    // Windows restores < MaxClients, Linux restores <= MaxClients - 1.
+    // Use runtime MaxClients to keep native behavior instead of hardcoding 31/32.
     g_mpTRF_MaxRestoreBots = MemoryPatch.CreateFromConf(hGameData, "RestoreTransitionedSurvivorBots::MaxRestoreSurvivorBots");
     if (!g_mpTRF_MaxRestoreBots.Validate())
         SetFailState("Failed to verify patch: \"RestoreTransitionedSurvivorBots::MaxRestoreSurvivorBots\"");
@@ -216,9 +224,11 @@ MRESReturn TRF_CDirector_Restart_Pre(Address pThis, DHookReturn hReturn)
     g_aTRF_BotData.Clear();
     g_iConsumedCount = 0;    // ★ Plan C: new restart round, clear the exclusive-claim records
 
-    // ★ Before Restart actually executes (= respawns all survivors), first write the idle save's 4 last* fields
-    //   into bots that are "new to this map and have no save" — the engine then builds weapons from them at Spawn.
-    //   This must be done before g_bTRF_OnRestart is set, so our own writes are not reprocessed by the Restore hooks below.
+    // ★ Before Restart actually executes (= respawns all survivors), first give survivors that are
+    //   "new to this map and have no matching save" an idle save and temporarily rewrite that save's
+    //   character / ModelName to the survivor's values — the engine can then match it by
+    //   (team, character) during transition restore and rebuild the equipment.
+    //   This must be done before g_bTRF_OnRestart is set, so the rewritten saves are not reprocessed by the Restore hooks below.
     TRF_FillMissingBotEquipment();
 
     g_bTRF_OnRestart = true;
@@ -257,6 +267,7 @@ MRESReturn TRF_CDirector_Restart_Post(Address pThis, DHookReturn hReturn)
                GetEntProp(i, Prop_Send, "m_survivorCharacter"), items, wname);
     }
 
+    g_mpTRF_RestoreByUserId.Disable();
     g_bTRF_OnRestart = false;
     return MRES_Ignored;
 }
@@ -622,7 +633,7 @@ Action cmdGiveUpSave(int client, int args)
     }
 
     TChat(client, "PrefixHint", "SaveDiscarded");
-    TRFLog("[SurvivorIdentity] Player %d voluntarily gave up the level-completion save ptr=%d", client, view_as<int>(ptr));
+    TRFLog("[TRF] Player %d voluntarily gave up the level-completion save ptr=%d", client, view_as<int>(ptr));
 
     return Plugin_Handled;
 }
@@ -843,33 +854,6 @@ Address TRF_FindBotDataByCharacter(int character)
     return ptr;
 }
 
-// ====================================================================================================
-// Wipe restart: give equipment to Bots that are "new on this map and have no matching save from the previous level"
-//
-//   Background (engine behavior, confirmed by decompilation):
-//     On a wipe restart, PlayerSaveData::Restore unconditionally writes four fields —
-//         +4068  m_iLastPrimaryWeaponId
-//         +4069  m_iLastPrimaryWeaponAmmo
-//         +4070  m_iLastSecondaryWeaponId
-//         +16284 m_bLastHadElites (byte)
-//     Then CTerrorPlayer::Spawn -> RestoreWeapons() uses these four fields to build
-//     "previous primary weapon + previous secondary weapon + reserve ammo".
-//     (On a wipe restart the engine does 【not】 run the per-weapon rebuild block in PlayerSaveData::Restore,
-//       because that block is guarded by !IsTransitionScenarioRestart().)
-//
-//   Problem:
-//     The equipment of the 4 survivors from the previous level (e.g. Nick/Ellis/Rochelle/Coach) lives in g_SavedLevelRestartSurvivorBots,
-//     and if someone switches to a character that did not exist in the previous level (e.g. Francis) and then leaves,
-//     on the wipe restart that Francis bot has no save at all → the four fields are 0 → only the starting pistol is left.
-//
-//   This function:
-//     1. Collect the characters of save entries (teamNumber==2)
-//     2. Collect the characters of all survivors present
-//     3. uncovered = Bots whose present character has no save (new on this map)
-//        leftovers = entries whose saved character is not present (unclaimed)
-//     4. Only fill min(count) pairs; do nothing when there are no leftovers
-//     5. Pair by pair: write the leftover's four last* fields directly onto the Bot (character unchanged)
-// ====================================================================================================
 // Wipe restart: apply an idle save's equipment to survivors that have "no transition data"
 //
 //   ★ Engine mechanism (confirmed by decompiling CTerrorPlayer::TransitionRestore):
@@ -1216,12 +1200,7 @@ void TRF_SetupDetours(GameData hGameData = null)
         SetFailState("Failed to create DynamicDetour: \"DD::PlayerSaveData::Restore\"");
     dDetour.Enable(Hook_Pre, TRF_PlayerSaveData_Restore_Pre);
     dDetour.Enable(Hook_Post, TRF_PlayerSaveData_Restore_Post);
-
-
-
 }
-
-
 
 void TChat(int client, const char[] prefix, const char[] phrase)
 {

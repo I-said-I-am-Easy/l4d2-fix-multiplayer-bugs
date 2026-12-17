@@ -15,6 +15,7 @@
 - SourceMod 1.11+ (1.12 recommended)
 - MetaMod:Source 1.11+
 - No dependency on DHooks
+- No dependency on gamedata
 
 ## Installation
 
@@ -22,7 +23,6 @@ Merge the `left4dead2` in this directory into the server root directory:
 
 ```text
 left4dead2/addons/sourcemod/plugins/All_round_go_away.smx
-left4dead2/addons/sourcemod/gamedata/All_round_go_away.txt
 ```
 
 ## Console Variables
@@ -49,4 +49,3 @@ Supports Simplified Chinese (chi), Traditional Chinese (zho), English (en), and 
 ## `sb_all_bot_game`
 
 It is recommended to set `sb_all_bot_game` to `1`. Otherwise, when only one player is present, that player idling will cause the mission to fail because there are no player-controlled survivors on the field.
-

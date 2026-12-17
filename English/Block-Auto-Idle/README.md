@@ -32,7 +32,7 @@ No prerequisites; it can be loaded independently.
 | cvar | Default | Description |
 |---|---|---|
 | `All_round_block_auto_idle_enable` | `1` | Whether to block engine auto-idle (0: no \| 1: yes) |
-| `All_round_block_auto_idle_manual_ttl` | `0.0` | Lifetime of the manual-idle quota (seconds \| 0: the quota is only valid during the frame in which the command was received (allowing only one call in the same frame)) |
+| `All_round_block_auto_idle_manual_ttl` | `0.0` | Lifetime of the manual-idle quota (seconds \| 0: the quota is only valid on the frame after the command was received (allowing only one call on that frame)) |
 | `All_round_block_auto_idle_debug` | `0` | Debug logging (0: off \| 1: on, at most one line per idle player per minute) |
 
 ## Commands

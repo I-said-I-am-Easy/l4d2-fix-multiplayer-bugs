@@ -69,41 +69,6 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define BOT_RESTORE_SLEEP_MAX_MS 30000    // Per-player cumulative sleep cap (milliseconds): prevents a flow from being stuck forever if the engine's transition state goes wrong
 #define BOT_RESTORE_SLEEP_RESET  2.0      // Leaving sleep for longer than this many seconds → treat as a new wait round and reset the cumulative sleep
 
-// ==================== Spectator collision group ====================
-//
-// [Why the solid flag is no longer changed]
-//   The exact place where the engine detects "in solid list (not solid)":
-//     CTraceListData::EnumElement (engine_srv.so 2243 @0x149370)
-//     v2 = pCollideable->GetSolidFlags();
-//     if ( pCollideable->GetSolid() == SOLID_NONE || (v2 & FSOLID_NOT_SOLID) != 0 )
-//         Msg("%s in solid list (not solid)\n", name);   // ← print and skip
-//   In other words: as long as the entity is still registered in the solid list while reporting itself as "not solid"
-//   (m_nSolidType = SOLID_NONE, or SolidFlags containing FSOLID_NOT_SOLID),
-//   the engine prints this warning every frame.
-//   → writing either m_usSolidFlags / m_nSolidType to make it "not solid" triggers it,
-//     and writing the property does not make the engine remove the entity from the solid list, so the warning cannot be eliminated.
-//
-// [Correct approach: change the collision group and keep the entity solid]
-//   Spectator players do not need to block survivors, but they do not need to become "not solid" either.
-//   Switch the collision group to COLLISION_GROUP_DEBRIS (collides only with the world/static objects):
-//     · survivors can walk through him → no more "ghost entity" blocking
-//     · the entity stays solid and stays in the list, so the state is consistent → the engine no longer warns
-//   the group switch goes through the engine's official interface CBaseEntity::SetCollisionGroup (which calls CollisionRulesChanged internally),
-//   it only needs to be called once per faction change, no per-frame handling required.
-#define SOLID_NONE               0    // no collision (the engine's own SetSolid syncs the partition)
-#define SOLID_BBOX               2    // standard solid type for player entities
-
-// 2243 server_srv.so: CBaseEntity::m_Collision is at entity offset 404
-//   (basis: CCollisionProperty::SetSolid internally records this as entity+404;
-//     its +4 field holds m_pOuter, which should equal the entity pointer itself; the plugin uses this for a self-check)
-#define COLLISION_PROP_OFFSET    404
-
-// ==================== Returning player faction restore: effective game mode bitmask ====================
-// Value convention matches the common l4d_gear_transfer / l4d2_* plugin series (add the values together):
-//   0 = disabled in all modes    1 = campaign/realism    2 = survival    4 = versus (including team/realism versus)    8 = scavenge
-
-// By default only enabled in campaign/realism (non-versus) modes
-
 // ==================== Player tag bits (as required: the returning player handling module / new player handling module share one set of tags) ====================
 // Returning players
 #define TAG_OLD_PROCESSED        (1 << 0)    // Returning player handling complete
@@ -119,20 +84,12 @@ enum
     OLD_PHASE_WAIT,       // Returning player handling in progress: check every second whether all carry the "returning player handling complete" tag, up to Cvar_OldProcessCheckTime seconds
 }
 
-// ==================== Returning player handling module: scenario ====================
-enum
-{
-    OLD_SCENE_MAPCHANGE = 0,    // Map change scenario
-    OLD_SCENE_CAMPAIGN          // Chapter end scenario
-}
-
 // ==================== Returning player handling module: how this player was handled ====================
 enum
 {
     OLD_MODE_NONE = 0,
     OLD_MODE_SURVIVOR,    // Survivor: find a free Bot and [take it over automatically]
-    OLD_MODE_IDLE,        // Idler: map change scenario = attach to a free Bot without auto-takeover; chapter end scenario = do not control the faction, idle automatically after entering survivor
-    OLD_MODE_PASSIVE      // Spectator / infected / fallback: done as soon as the command is issued
+    OLD_MODE_IDLE         // Idler: map change scenario = attach to a free Bot without auto-takeover; chapter end scenario = do not control the faction, idle automatically after entering survivor
 }
 
 // Return values of EnsureFreeSurvivorBot (three states)
@@ -266,7 +223,6 @@ bool      g_bSvVisibleMaxPlayersFound;       // Whether sv_visiblemaxplayers has
 // ==================== Global variables ====================
 int       RestartScenarioTimer;              // Offset of RestartScenarioTimer in CDirector, used to detect the finale
 int       g_iServerNowPlayers;               // Currently configured total server player count (used to sync engine CVars)
-int       g_iSurvivorBot;                    // For the AFK fix: records the entity index of a newly created survivor_bot
 int       m_hWeaponHandle;                   // Weapon handle offset (m_knockdownTimer + 100)
 int       m_iRestoreAmmo;                    // Restore ammo offset
 int       m_restoreWeaponID;                 // Restore weapon ID offset
@@ -279,11 +235,6 @@ bool      g_bLockSurvivorCvar;
 bool      g_bAutoTeamChange[MAXPLAYERS + 1];    // Marks automatic team changes to prevent recursive processing in Event_PlayerTeam
 bool      g_bBlockedOnce[MAXPLAYERS + 1];       // Records whether the player's automatic faction assignment has already been intercepted
 bool      g_bDeferAssign[MAXPLAYERS + 1];       // New players joining during the returning player handling phase: defer faction assignment
-                                                // ★ The sentinel must be -1: SOLID_NONE itself is 0,
-                                                //   if 0 meant "not set", the spectator branch would be wrongly treated as "already set" and skipped.
-                                                // ★ Strictly distinguish it from g_bBlockedOnce:
-                                                //   g_bBlockedOnce may only be set by the ChangeTeam hook,
-                                                //   otherwise the hook would let it through early and the engine would complete the assignment itself.
 Handle    g_hHintTimer[MAXPLAYERS + 1];         // Repeated spectator hint timer (independent per client)
 int       g_iHintCounter[MAXPLAYERS + 1];       // Hint counter (stops once the limit is reached)
 
@@ -294,17 +245,14 @@ bool      g_bRestoringTeams;                      // Whether the returning playe
 bool      g_bIsOldPlayer[MAXPLAYERS + 1];         // Whether this player is a returning player recorded in the previous chapter
 int       g_iOldMode[MAXPLAYERS + 1];             // Returning player handling mode (see the OLD_MODE_* enum)
 int       g_iOldRecordedTeam[MAXPLAYERS + 1];     // Faction recorded for the returning player in the previous chapter (0=unknown)
-int       g_iFateTeam[MAXPLAYERS + 1];            // Which faction the player was placed in when handling finished (for recording)
 bool      g_bOldPlayerPending[MAXPLAYERS + 1];    // The returning player handling module has taken over, but the player has not joined yet (waiting for ChangeTeam to fire)
 int       g_iOldPendingTicks[MAXPLAYERS + 1];     // Seconds to wait for the engine's ChangeTeam(0) after joining (on timeout the plugin starts handling directly)
-bool      g_bOldSearching[MAXPLAYERS + 1];
+bool      g_bOldSearching[MAXPLAYERS + 1];        // Returning player handling: currently searching for a free Bot (driven per frame by OnGameFrame)
 bool      g_bOldPhaseCountdownStarted;              // Counting starts only after at least one player has finished connecting
 float     g_fLastOldSearchHint[MAXPLAYERS + 1];     // Last refresh time of the returning player search hint
 float     g_fNewSearchHintUntil[MAXPLAYERS + 1];    // Until when the new player search hint lasts
-                                                    // Returning player handling: currently searching for a free Bot (driven per frame by OnGameFrame)
 // ---- New player handling module ----
 bool      g_bNewNoSurvivor[MAXPLAYERS + 1];    // No survivor at all on the field when SpawnCheck runs (the first player to join)
-//     It is only ever read by one empty conditional block, so it is dead code.
 bool      g_bIsCampaignTransition;                    // One-shot flag: this map ended with a "chapter end" (set by OnSavingEntities, cleared after OnMapStart consumes it)
 char      g_sCachedIdentifier[MAXPLAYERS + 1][64];    // Cache SteamID/IP to avoid accessing engine clients while the map is closing
 int       g_iCachedFaction[MAXPLAYERS + 1];           // Cached faction (including idle 4)
@@ -338,7 +286,6 @@ bool      g_bOldPhaseCalm;                        // Whether calm_time has relea
 bool      g_bOldPhaseDone;                        // Whether returning player handling has finished on this map (players joining after that always go through the new player handling module)
 bool      g_bNeedGoAway[MAXPLAYERS + 1];          // This player needs go_away_from_keyboard executed after joining survivor (idler restore)
 int       g_iGoAwayRetry[MAXPLAYERS + 1];         // Retry count while waiting for the player to land on the survivor team to run the idle command
-int       g_iSearchedBot[MAXPLAYERS + 1];         // Bot most recently bound successfully by the search flow (for completion checks and troubleshooting)
 int       g_iPendingBot[MAXPLAYERS + 1];          // Bot already found but taken over one tick later (0=none)
 float     g_fLastBotSpawnTime[MAXPLAYERS + 1];    // Throttle timestamp for actively spawning a Bot during the search flow
 float     g_fBotSleepTotal[MAXPLAYERS + 1];       // Bot restore: this player's cumulative sleep seconds (see ShouldDeferForBotRestore)
@@ -347,11 +294,9 @@ bool      g_bCommandsDisabled;                    // Whether all sm commands are
 bool      g_bSpawnCheckLocked;                     // Delay SpawnCheck for 1 second after the old-player phase ends
 Handle    g_hSpawnCheckUnlockTimer;                // Unlock timer for that delay
 bool      g_bInSpawnTime;                         // Whether the plugin is currently creating a Bot/respawning a player
-bool      g_bShouldFixAFK;                        // Whether the AFK fix is needed (set when GoAwayFromKeyboard fires)
+bool      g_bGoAwayInProgress;                    // GoAwayFromKeyboard is in progress (used to let the engine's default item grant through)
 bool      g_bForcingGoAway[MAXPLAYERS + 1];       // The plugin is actively running go_away_from_keyboard for this player (lets it pass two interception points)
 bool      g_bHasGoAwayNative;                     // Whether Left4DHooks provides the L4D_GoAwayFromKeyboard native
-bool      g_bShouldIgnore;                        // Whether to ignore SetHumanSpectator calls (prevents duplicate handling)
-bool      g_bBlockUserMsg;                        // Whether to block user messages (temporarily set while renaming Bots)
 bool      g_bPluginShuttingDown;                  // The plugin is shutting down; timer callbacks should return immediately
 
 // Check whether any survivor (real player or Bot) is already on the field, used for returning player survivor/idler restore
@@ -370,7 +315,6 @@ bool   g_bLockingAfkTimeout;                   // Lock flag preventing recursion
 float  g_fLastActiveTime[MAXPLAYERS + 1];      // Last activity timestamp for each player
 bool   g_bWasDead[MAXPLAYERS + 1];             // Whether the player was a "dead survivor" in the previous second (used to detect the respawn instant)
 bool   g_bAfkAtDeath[MAXPLAYERS + 1];          // Cumulative inactivity during death already exceeded the threshold → should become idle on respawn (the elapsed value is reset by the view switch at the respawn instant, so the flag is set in advance while dead)
-float  g_fOldViewAngles[MAXPLAYERS + 1][3];    // Each player's view angles from the previous frame (used by AFK detection to detect mouse movement)
 Handle g_hAfkCheckTimer;                       // Repeating AFK check timer
 
 // ==================== AFK kick system (integrated from l4d2_kick_afk_player)====================
@@ -401,17 +345,7 @@ enum struct Weapon
 }
 Weapon g_eWeapon[MAX_SLOT];
 
-// Player association info: records the player-to-Bot mapping, model, SteamID, etc.
-enum struct Player
-{
-    int  Bot;
-    int  Player;
-    char Model[128];
-}
-Player            g_ePlayer[MAXPLAYERS + 1];
-
 // ==================== Constant arrays ====================
-// (g_sSurvivorNames / g_sSurvivorModels were removed along with the identity sync logic)
 
 static const char g_sWeaponName[MAX_SLOT][][] = {
     {//              slot 0(primary weapon)
@@ -560,7 +494,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
     // [L4D2] Block Auto Idle is an optional dependency: this plugin loads normally when it is not installed.
     MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
 
-    // Register the native so the map-change plugin can trigger a record before changing maps
+    // Register the plugin library identifier so other plugins can detect whether this plugin is loaded
     RegPluginLibrary("all_round_team_manager");
 
     return APLRes_Success;
@@ -575,8 +509,16 @@ public void OnPluginStart()
     LoadTranslations("All_round_team_manager.phrases");
 
     InitData();    // Initialization: read gamedata, set up SDKCalls and memory patches
+    // Create the per-player jointeam attach-mark maps and set up the jointeam detour for players already online
+    for (int i = 0; i <= MaxClients; i++)
+        g_hJoinMarks[i] = new StringMap();
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && !IsFakeClient(i))
+            SetupJoinTeamDetour(i);
+    }
     g_aMeleeScripts = new ArrayList(ByteCountToCells(64));
-    HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
     // Get the game's native survivor_limit and modify its properties
     g_cSurLimit              = FindConVar("survivor_limit");
@@ -624,16 +566,14 @@ public void OnPluginStart()
     HookEvent("player_death", Event_PlayerDeath);                            // Player death
     HookEvent("player_team", Event_PlayerTeam);                              // Player switches team
 
-    // Cutscene detection: start a timer that watches for player view-entity changes
-    HookEvent("player_bot_replace", Event_PlayerBotReplace);            // Player replaces a Bot
-    HookEvent("bot_player_replace", Event_BotPlayerReplace);            // Bot replaces a player
+    // Other events and player input listeners
     HookEvent("finale_vehicle_leaving", Event_FinaleVehicleLeaving);    // Finale vehicle leaves
     AddCommandListener(OnPlayerSay, "say");                             // Player public chat (AFK activity detection)
     AddCommandListener(OnPlayerSay, "say_team");                        // Player team chat (AFK activity detection)
     AddCommandListener(OnPlayerRadioUsed, "speak");                     // Player voice wheel selection (triggered by the speak command in L4D2)
     AddCommandListener(OnPlayerRadioUsed, "vocalize");                  // Player vocalize command (compatible with the vocalize command)
 
-    // Auto-generate the config file: cfg/All_round/Function
+    // Auto-generate the config file: cfg/sourcemod
     AutoExecConfig(true, "All_round_team_manager");
 
     // Initialize the old-player record table
@@ -704,7 +644,11 @@ public void OnPluginEnd()
     g_iOldPhaseState      = OLD_PHASE_OFF;
     ClearAllPlayerTags();
 
-    // Command listeners are removed automatically when the plugin unloads
+    // Command listeners are removed automatically by SourceMod when the plugin unloads.
+    // Do not call RemoveCommandListener manually here: jointeam is now handled by the
+    // CTerrorPlayer::ClientCommand DHook, so an OnJoinTeam/jointeam command listener was
+    // never registered; the old code that removed it here would throw
+    // "No matching callback was registered".
 
     // ========== 1. Restore memory patches ==========
     StatsConditionPatch(false);
@@ -726,11 +670,7 @@ public void OnPluginEnd()
         g_bOldSearching[i] = false;
     }
 
-    // ========== 3. Remove command listeners and user message hooks ==========
-
-    UnhookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
-
-    // ========== 4. Release the director_afk_timeout lock and restore the original value ==========
+    // ========== 3. Release the director_afk_timeout lock and restore the original value ==========
     if (g_bAfkTimeoutFound && g_cAfkTimeout != null)
     {
         UnhookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
@@ -746,7 +686,7 @@ public void OnPluginEnd()
         g_cAfkTimeout.Flags = g_iAfkTimeoutOriginalFlags;
     }
 
-    // ========== 5. Restore the original survivor_limit state ==========
+    // ========== 4. Restore the original survivor_limit state ==========
     if (g_cSurLimit != null)
     {
         g_cSurLimit.Flags    = g_iSurLimitOriginalFlags;
@@ -755,13 +695,13 @@ public void OnPluginEnd()
             g_cSurLimit.SetBounds(ConVarBound_Upper, false, 0.0);
     }
 
-    // ========== 6. Restore sv_maxplayers and sv_visiblemaxplayers ==========
+    // ========== 5. Restore sv_maxplayers and sv_visiblemaxplayers ==========
     if (g_bSvMaxPlayersFound && sv_maxplayers != null)
         sv_maxplayers.SetInt(g_iSvMaxPlayersOriginal);
     if (g_bSvVisibleMaxPlayersFound && sv_visiblemaxplayers != null)
         sv_visiblemaxplayers.SetInt(g_iSvVisibleMaxPlayersOriginal);
 
-    // ========== 7. Clean up data structures ==========
+    // ========== 6. Clean up data structures ==========
     delete g_hOldPlayerTeams;
     delete g_aMeleeScripts;
 }
@@ -1121,20 +1061,15 @@ public Action Timer_AfkCheck(Handle timer)
 
 /**
  * Player input callback
- * Detects player activity and updates the last activity time
+ * Handles button and impulse input and updates the last activity time.
+ * View rotation is not judged here: angles is the final camera angle after the camera has been taken over,
+ * so it cannot distinguish active input from camera follow-through;
+ * AFK activity detection is done by DD_CTerrorPlayer_PlayerRunCommand_Pre reading CUserCmd's mousedx/mousedy.
  */
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
     if (!IsClientInGame(client) || IsFakeClient(client))
         return Plugin_Continue;
-
-    // Save this frame's view angles (recording only; no longer part of the "is active" check).
-    //   The angle delta cannot distinguish "player turns the view" from "camera taken over by the engine" (death camera, follow, cutscene),
-    //   so that check was moved to DD_CTerrorPlayer_PlayerRunCommand_Pre, which reads CUserCmd's
-    //   mousedx/mousedy for an exact result.
-    g_fOldViewAngles[client][0] = angles[0];
-    g_fOldViewAngles[client][1] = angles[1];
-    g_fOldViewAngles[client][2] = angles[2];
 
     // Buttons and impulse (flashlight toggle, spray and other impulse commands) — input the player really pressed, reliable.
     if (buttons == 0 && impulse == 0)
@@ -1632,9 +1567,7 @@ public void OnMapStart()
         g_bIsOldPlayer[i]        = false;
         g_iOldMode[i]            = OLD_MODE_NONE;
         g_iOldRecordedTeam[i]    = 0;
-        g_iFateTeam[i]           = 0;
         g_iTags[i]               = 0;
-        g_iSearchedBot[i]        = 0;
         g_iPendingBot[i]         = 0;
         g_fLastBotSpawnTime[i]   = 0.0;
         g_fBotSleepTotal[i]      = 0.0;    // Bot sleep total during the restore phase (recomputed for each map)
@@ -1695,7 +1628,7 @@ public void OnMapStart()
     }
 
     // Records exist → start the old-player handling phase:
-    //   1) Old players are flagged in OnClientAuthorized and handled by Timer_OldRoleHandler after joining
+    //   1) Old players are flagged in OnClientAuthorized and handled by Timer_OldPlayerDeferred → HandleOldPlayerRole after joining
     //   2) The new-player handling module is paused
     //   3) All sm commands and go_away_from_keyboard are disabled
     g_iOldPhaseState    = OLD_PHASE_WAIT;
@@ -1843,18 +1776,16 @@ public void OnMapEnd()
     // timers that finished normally already released themselves in their own callbacks
     // (e.g. FinishOldPhase nulls g_hOldPhaseTimer, tmrBotsUpdate nulls g_hBotsTimer).
     delete g_hBotsTimer;        // Bot count check timer
-    delete g_hOldPhaseTimer;
+    delete g_hOldPhaseTimer;    // Old player handling phase: per-second check timer
     delete g_hSpawnCheckUnlockTimer;
     g_hSpawnCheckUnlockTimer = null;
-    g_bSpawnCheckLocked      = false;    // Old player handling phase: per-second check timer
+    g_bSpawnCheckLocked      = false;
     delete g_hAfkCheckTimer;    // AFK detection timer
     delete g_hKickAfkTimer;     // Idle kick check timer
-    // Lobby cvar delayed forced-set timer
 
     // Per-player timers: these also carry TIMER_FLAG_NO_MAPCHANGE and leave stale handles across maps, so clean them one by one.
     // Namely:
     //   g_hHintTimer         -- repeated spectator !join hint
-    //   g_hOldRoleTimer      -- old player handling: look for a free Bot every second
     // Note: ResetClientStatesOnMapEnd() fully cleans only the [disconnected] slots,
     //       players still online are not cleared, so they must be handled one by one here.
     for (int i = 1; i <= MaxClients; i++)
@@ -1938,10 +1869,6 @@ public void OnClientPutInServer(int client)
     //   runs unconditionally before the whole new player assignment logic (1 second later, the engine's ClientActive is done).
     CreateTimer(1.0, Timer_PrepareNewPlayerSpectator, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 
-    // Note: cleaning up the stale spectator collision does NOT happen in this callback; OnGameFrame handles it every frame.
-    //   Reason: measurements show the engine writes that collision later than this callback, so clearing once here gets overwritten by the engine.
-    //   See the notes on ClearSpectatorCollision / OnGameFrame for details.
-
     // ========================================================================
     // [Feature toggle] When automatic team handling is off (master switch=0 or automatic_faction=-1):
     // schedule no handling, no auto-assignment, touch no flags; the player's team is left entirely to the game itself.
@@ -1960,7 +1887,7 @@ public void OnClientPutInServer(int client)
     //   By the time OnClientPutInServer identifies him as an old player, that ChangeTeam(0) signal is already used up;
     //   waiting only for the hook leaves the player stuck in spectator -- observed as "only the fastest-connecting idle
     //   player successfully takes over a Bot, all the other idle players are left in spectator".
-    //   HandleOldPlayerRole has its own re-entry protection (g_hOldRoleTimer / TAG_OLD_PROCESSED),
+    //   HandleOldPlayerRole has its own re-entry protection (TAG_OLD_PROCESSED / g_bOldSearching),
     //   so actively scheduling once here is safe: if the hook arrives first the hook handles it, otherwise this does.
     if (g_bIsOldPlayer[client])
     {
@@ -2052,13 +1979,11 @@ public Action Timer_ClearOldPlayerMark(Handle timer, DataPack pack)
 
 /**
  * Called when a player disconnects
- * Records the player's team, clears the flags and starts a Bot count check
+ * Clears the player's cache and state, and delays the Bot count check when needed
  */
 public void OnClientDisconnect(int client)
 {
     g_bCachedValid[client] = false;
-
-    // Do not record the team on disconnect (only the map change plugin triggers recording through a native)
 
     // Clear all records for this player (including the slot): every flag bit, g_bBlockedOnce,
     // g_bNeedGoAway, the various hint/AFK timers and counters, etc.
@@ -2246,21 +2171,6 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
     g_iCachedFaction[client] = GetRealFaction(client);
     if (!g_bCachedValid[client])
         g_bCachedValid[client] = GetPlayerIdentifier(client, g_sCachedIdentifier[client], sizeof(g_sCachedIdentifier[]));
-
-    // ========================================================================
-    // Spectator solid type: stop spectators from blocking survivors
-    //
-    // [Measured conclusion]
-    //   While a player is on the spectator team the entity is still SOLID_BBOX (solid) and blocks survivors;
-    //   this is the "ghost entity". Changing m_CollisionGroup does not work (player-vs-player collision ignores collision groups),
-    //   the only fix is to set the solid type to SOLID_NONE.
-    //
-    // [Why use SetPlayerSolidType instead of writing a netprop]
-    //   See the function comment: it must go through CCollisionProperty::SetSolid,
-    //   otherwise the entity stays in the solid list and the engine prints "in solid list (not solid)" every frame.
-    //
-    // [Call timing] Called once only when the team actually changes; no per-frame handling needed.
-    // ========================================================================
 
     // Player left the spectator team voluntarily (not the initial join team switch), stop the repeating hint
     if (oldTeam != 0 && newTeam != TEAM_SPECTATOR)
@@ -2774,7 +2684,7 @@ void DebugLog(const char[] format, any...)
 // Only when elapsed >= threshold is the player set to idle at the moment of respawn.
 // ============================================================================
 /**
- * Every frame: keep spectators non-solid guard (see SpectatorSolidFix)
+ * Every frame: advance the returning-player Bot search and refresh the assignment countdown hints
  */
 public void OnGameFrame()
 {
@@ -2866,16 +2776,6 @@ bool TrySendTakeoverPrompt(int client)
     return true;
 }
 
-/**
- * Set the player's observer mode through the engine's proper interface.
- *
- * Going through CBasePlayer::SetObserverMode sends the client the observer-HUD switch message,
- * which is why the client then shows the vanilla "hold X to play as XXX" prompt.
- * Writing the m_iObserverMode network property directly cannot achieve this.
- *
- * @param client  Target player
- * @param mode    Observer mode (5 = OBS_MODE_CHASE, chase view)
- */
 /**
  * Spectator movement type normalization: when an ordinary new player enters spectator the engine sets MOVETYPE_OBSERVER,
  * but a late-connecting old player's entity may still be MOVETYPE_WALK and block other players as a solid.
@@ -2972,6 +2872,16 @@ void TeleportSpectatorToView(int client)
     TeleportEntity(client, pos, ang, NULL_VECTOR);
 }
 
+/**
+ * Set the player's observer mode through the engine's proper interface.
+ *
+ * Going through CBasePlayer::SetObserverMode sends the client the observer-HUD switch message,
+ * which is why the client then shows the vanilla "hold X to play as XXX" prompt.
+ * Writing the m_iObserverMode network property directly cannot achieve this.
+ *
+ * @param client  Target player
+ * @param mode    Observer mode (5 = OBS_MODE_CHASE, chase view; 6 = OBS_MODE_ROAMING, free look)
+ */
 void SetPlayerObserverMode(int client, int mode)
 {
     if (g_hSDK_CBasePlayer_SetObserverMode == null)
@@ -4348,12 +4258,6 @@ bool AttachNewPlayerToBot(int client, int bot)
     L4D_SetHumanSpec(bot, client);
     SetPlayerObserverMode(client, 5);
     SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
-    // Note: clearing the leftover spectator collision is NOT done here; it is handled every frame by OnGameFrame
-    //   (see ClearSpectatorCollision).
-    //   It cannot hang off a callback: in practice the engine writes that collision later than OnClientPutInServer,
-    //   and also later than the "attach to bot" moment -- a single clear in a callback is always overwritten by the engine afterwards.
-    //   And if both survivors and infected are already full when the player joins, the player stays in spectator,
-    //   this function is never called, and the collision can never be cleared; only a per-frame check covers all branches.
     SetTag(client, TAG_ASSIGNED);
 
     // Stop the search timer: only null the handle and let the callback's own return Plugin_Stop finish it
@@ -4429,7 +4333,7 @@ Action Timer_AutoAssignFaction(Handle timer, int userid)
 
 /**
  * Get a player's identifier (used for old player matching)
- * Returns steamId or IP depending on g_cOldPlayerMatchMode
+ * Returns steamId or IP depending on Cvar_OldPlayerMatchMode
  * @param client player client index
  * @param identifier output buffer
  * @param maxlen buffer size
@@ -4534,10 +4438,8 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     dst.Clear();
 
-    // During OnSavingEntities the engine clients are still valid, so the cache can be refreshed safely (including idle state);
-    // during the changelevel command the entities may already be invalid, so only read from the cache.
-    // OnSavingEntities: the engine has not force-taken over idle players yet, safe to refresh;
-    // map change native: the map change command has not been executed yet and players are still online, also safe to refresh.
+    // Engine clients are still valid during OnSavingEntities; the changelevel command has not actually run yet, so players are still online;
+    // the cache (including idle state) can be safely refreshed in both phases; in the other map-shutdown phases entities may already be invalid, so only read the cache.
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
@@ -5423,7 +5325,7 @@ void InitData()
     // Initialize memory patches (used to bypass the respawn restriction)
     InitPatchs(hGameData);
 
-    // Set up DHook dynamic hooks (AFK fix, model recording, equipment assignment)
+    // Set up DHook dynamic hooks (idle restore, equipment assignment, map-change paths, automatic faction assignment)
     SetupDetours(hGameData);
 
     delete hGameData;
@@ -5515,28 +5417,18 @@ void ResetClientState(int client)
     g_iOldPendingTicks[client]  = 0;
     g_iOldMode[client]          = OLD_MODE_NONE;
     g_iOldRecordedTeam[client]  = 0;
-    g_iFateTeam[client]         = 0;
-    g_iSearchedBot[client]      = 0;
 
     // ---- Global handshake flags (guard against leftovers after an interrupted previous call) ----
     g_bForcingGoAway[client]    = false;
-    g_bShouldFixAFK             = false;
+    g_bGoAwayInProgress         = false;
 
     // ---- Hint and handling timers ----
     delete g_hHintTimer[client];
     g_hHintTimer[client]            = null;
     g_iHintCounter[client]          = 0;
     g_bOldSearching[client]         = false;
-    g_bOldSearching[client]         = false;
 
-    // ---- New player survivor assignment search timer ----
-    //   [Cleanup was originally missing here, which is the root cause of "Handle xxxxxxxx is invalid (error 3)"]
-    //   Failure chain:
-    //     A disconnects     → this function does not clear it
-    //     → on the next tick the timer sees GetClientOfUserId() is already 0 and returns Plugin_Stop itself,
-    //       the engine recycles that handle, but the array still holds a [stale but non-null] value
-    //     → player B reuses the same slot → team switch triggers Event_PlayerTeam
-    //     → delete an already invalid handle → Handle.~Handle throws error 3
+    // ---- New player assignment state ----
     g_bNewNoSurvivor[client]        = false;
 
     // ---- AFK detection / AFK kick system ----
@@ -5544,9 +5436,6 @@ void ResetClientState(int client)
     g_fLastActiveTime[client]       = 0.0;
     g_bWasDead[client]              = false;
     g_bAfkAtDeath[client]           = false;
-    g_fOldViewAngles[client][0]     = 0.0;
-    g_fOldViewAngles[client][1]     = 0.0;
-    g_fOldViewAngles[client][2]     = 0.0;
     g_iKickLookOnPlayer[client]     = 0;
     g_bAfkNoticeSent[client]        = false;
     g_fAfkHintSuppressUntil[client] = 0.0;
@@ -5580,12 +5469,10 @@ void ResetClientStatesOnMapEnd()
 
         // Online slot: clear only the handling state bound to the "previous map", keep g_bIsOldPlayer / g_bBlockedOnce
         g_bOldSearching[i]     = false;
-        g_bOldSearching[i]     = false;
         g_bOldPlayerPending[i] = false;
         g_iOldPendingTicks[i]  = 0;
         g_iOldMode[i]          = OLD_MODE_NONE;
         g_iOldRecordedTeam[i]  = 0;
-        g_iFateTeam[i]         = 0;
     }
 }
 
@@ -5873,20 +5760,6 @@ void PrintSpectatorHint(int client)
 }
 // ==================== Weapon assignment (bots integration feature) ====================
 
-// SayText2 user message hook: block the name-change notice when a bot is renamed
-Action umSayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNum, bool reliable, bool init)
-{
-    if (!g_bBlockUserMsg)
-        return Plugin_Continue;
-    msg.ReadByte();
-    msg.ReadByte();
-    char buffer[254];
-    msg.ReadString(buffer, sizeof buffer, true);
-    if (strcmp(buffer, "#Cstrike_Name_Change") == 0)
-        return Plugin_Handled;
-    return Plugin_Continue;
-}
-
 // Weapon config CVar changed callback
 void CvarChanged_Weapon(ConVar convar, const char[] oldValue, const char[] newValue)
 {
@@ -5955,7 +5828,7 @@ void GiveMelee(int client, const char[] meleeName)
 
 // ==================== SDKCall wrapper functions ====================
 
-// Attach the spectator to the specified Bot (calls SurvivorBot::SetHumanSpectator), set the observer target and model
+// Attach the spectator to the specified Bot (calls SurvivorBot::SetHumanSpectator), set the observer target and observer mode
 void SetHumanSpec(int bot, int client)
 {
     SDKCall(g_hSDK_SurvivorBot_SetHumanSpectator, bot, client);
@@ -5977,7 +5850,7 @@ DynamicDetour g_ddOnChangeMissionVote;    // Built-in changelevel vote (mission 
 DynamicDetour g_ddRestart;                // CDirector::Restart, wipe/restart current campaign
 DynamicDetour g_ddTakeOverIdlePlayers;    // exact engine loop that takes over idle players before changelevel
 
-// Set up DHooks for four functions: GoAwayFromKeyboard(Pre+Post), SetHumanSpectator(Pre), SetModel(Post), GiveDefaultItems(Pre)
+// Set up all DHook / DynamicDetour hooks required by the plugin
 void          SetupDetours(GameData hGameData = null)
 {
     DynamicDetour dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::GoAwayFromKeyboard");
@@ -5993,18 +5866,6 @@ void          SetupDetours(GameData hGameData = null)
         SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_PlayerRunCommand_Pre))
         SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
-
-    dDetour = DynamicDetour.FromConf(hGameData, "DD::SurvivorBot::SetHumanSpectator");
-    if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
-    if (!dDetour.Enable(Hook_Pre, DD_SurvivorBot_SetHumanSpectator_Pre))
-        SetFailState("Failed to detour pre: \"DD::SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
-
-    dDetour = DynamicDetour.FromConf(hGameData, "DD::CBasePlayer::SetModel");
-    if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CBasePlayer::SetModel\" (%s)", PLUGIN_VERSION);
-    if (!dDetour.Enable(Hook_Post, DD_CBasePlayer_SetModel_Post))
-        SetFailState("Failed to detour post: \"DD::CBasePlayer::SetModel\" (%s)", PLUGIN_VERSION);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::GiveDefaultItems");
     if (!dDetour)
@@ -6080,7 +5941,8 @@ void          SetupDetours(GameData hGameData = null)
     DebugLog("[SetupDetours] All hooks created successfully");
 }
 
-// GoAwayFromKeyboard Pre hook: flag that AFK needs fixing, trigger OnEntityCreated to record the new Bot
+// GoAwayFromKeyboard Pre hook: let plugin-initiated calls through, block players from idling during
+// the old-player restore phase, and mark GoAway as in progress so GiveDefaultItems Pre lets the engine's default item grant through.
 MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hReturn)
 {
     // Let it through when the plugin itself needs to turn an old player back into an idle spectator (Timer_ForceGoAwayFromKeyboard).
@@ -6089,7 +5951,7 @@ MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hRetur
     if (pThis >= 1 && pThis <= MaxClients && g_bForcingGoAway[pThis])
     {
         g_bForcingGoAway[pThis] = false;
-        g_bShouldFixAFK         = true;
+        g_bGoAwayInProgress      = true;
         return MRES_Ignored;
     }
 
@@ -6097,7 +5959,7 @@ MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Pre(int pThis, DHookReturn hRetur
     if (IsOldPhaseRestrictionActive())
         return MRES_Supercede;
 
-    g_bShouldFixAFK = true;
+    g_bGoAwayInProgress = true;
     return MRES_Ignored;
 }
 
@@ -6142,47 +6004,10 @@ MRESReturn DD_CTerrorPlayer_PlayerRunCommand_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-// GoAwayFromKeyboard Post hook: attach the newly created Bot to the idle player and show the takeover panel
+// GoAwayFromKeyboard Post hook: end the default-item-grant pass-through state during GoAway
 MRESReturn DD_CTerrorPlayer_GoAwayFromKeyboard_Post(int pThis, DHookReturn hReturn)
 {
-    if (g_bShouldFixAFK && g_iSurvivorBot > 0 && IsFakeClient(g_iSurvivorBot))
-    {
-        g_bShouldIgnore = true;
-        SetHumanSpec(g_iSurvivorBot, pThis);
-        WriteTakeoverPanel(pThis, g_iSurvivorBot);
-        g_bShouldIgnore = false;
-    }
-    g_iSurvivorBot  = 0;
-    g_bShouldFixAFK = false;
-    return MRES_Ignored;
-}
-
-// SetHumanSpectator Pre hook: block the game's own SetHumanSpectator calls while AFK repair is in progress
-MRESReturn DD_SurvivorBot_SetHumanSpectator_Pre(int pThis, DHookParam hParams)
-{
-    if (!g_bShouldFixAFK)
-        return MRES_Ignored;
-    if (g_bShouldIgnore)
-        return MRES_Ignored;
-    if (g_iSurvivorBot < 1)
-        return MRES_Ignored;
-    return MRES_Supercede;
-}
-
-// SetModel Post hook: record the model path of survivor players, used to sync the model when a Bot is replaced
-MRESReturn DD_CBasePlayer_SetModel_Post(int pThis, DHookParam hParams)
-{
-    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis) || IsFakeClient(pThis))
-        return MRES_Ignored;
-    if (GetClientTeam(pThis) != TEAM_SURVIVOR)
-    {
-        g_ePlayer[pThis].Model[0] = '\0';
-        return MRES_Ignored;
-    }
-    char model[128];
-    hParams.GetString(1, model, sizeof model);
-    if (StrContains(model, "models/survivors/survivor_", false) == 0)
-        strcopy(g_ePlayer[pThis].Model, sizeof Player::Model, model);
+    g_bGoAwayInProgress = false;
     return MRES_Ignored;
 }
 
@@ -6382,7 +6207,8 @@ MRESReturn DD_CTerrorPlayer_GiveDefaultItems_Pre(int pThis)
 {
     if (!g_iCvars[Cvar_GiveType])
         return MRES_Ignored;
-    if (g_bShouldFixAFK || g_iCvars[Cvar_GiveTime] && !g_bInSpawnTime)
+    // GoAwayFromKeyboard in progress: let the engine's own item grant through so the Bot created by the idle transition keeps its default items
+    if (g_bGoAwayInProgress || g_iCvars[Cvar_GiveTime] && !g_bInSpawnTime)
         return MRES_Ignored;
     if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
         return MRES_Ignored;
@@ -6556,36 +6382,7 @@ int Math_GetRandomInt(int min, int max)
     return RoundToCeil(float(random) / (float(SIZE_OF_INT) / float(max - min + 1))) + min - 1;
 }
 
-// ==================== Event callbacks (bots integration) ====================
-
-// Player replaces Bot event: record the player-to-Bot correspondence, sync character and model
-void Event_PlayerBotReplace(Event event, char[] name, bool dontBroadcast)
-{
-    int playerId = event.GetInt("player");
-    int player   = GetClientOfUserId(playerId);
-    if (!player || !IsClientInGame(player) || IsFakeClient(player) || GetClientTeam(player) != TEAM_SURVIVOR)
-        return;
-    int botId             = event.GetInt("bot");
-    int bot               = GetClientOfUserId(botId);
-    g_ePlayer[bot].Player = playerId;
-    g_ePlayer[player].Bot = botId;
-    // ★ Syncing of identity/model/name has been removed entirely.
-    //   The survivor's character and model are now set by l4d2_survivor_identity_manager at [spawn time]:
-    //   the entity's animation state is established against the model it spawned with; changing the model while alive loses all animations,
-    //   so no SetEntProp / SetEntityModel / SetClientInfo is done here anymore.
-    //   (The g_ePlayer[bot].Player / g_ePlayer[player].Bot associations are still kept for use elsewhere.)
-}
-
-// (SetModelIfDifferent / SetCharacterIfDifferent were removed together with the identity sync logic)
-
-// Bot replaces player event: sync the player's character and model to the Bot
-void Event_BotPlayerReplace(Event event, const char[] name, bool dontBroadcast)
-{
-    int player = GetClientOfUserId(event.GetInt("player"));
-    if (!player || !IsClientInGame(player) || IsFakeClient(player) || GetClientTeam(player) != TEAM_SURVIVOR)
-        return;
-    // ★ Identity/model sync removed, same reason as above (now handled by the spawn-time injection plugin).
-}
+// ==================== Event callbacks ====================
 
 // Finale vehicle leaving event: create extra info_survivor_position entities for survivors beyond 4 (fixes the 5+ players boarding issue)
 void Event_FinaleVehicleLeaving(Event event, const char[] name, bool dontBroadcast)
@@ -7191,11 +6988,9 @@ void ResetOldPlayerState(int client)
     g_iOldPendingTicks[client]  = 0;
     g_iOldRecordedTeam[client]  = 0;
     g_iOldMode[client]          = OLD_MODE_NONE;
-    g_iSearchedBot[client]      = 0;
     g_iPendingBot[client]       = 0;
     g_bNeedGoAway[client]       = false;
     g_iGoAwayRetry[client]      = 0;
-    g_iFateTeam[client]         = 0;
 
     // Only null out the handle: these timers will end themselves after seeing a null handle on the next tick,
     // avoiding destroying themselves inside the callback chain and causing "Invalid timer handle ... during timer end"
@@ -7366,59 +7161,28 @@ void FinishOldPhase()
              g_iOldPhaseTicks, g_iOldPlayerTotal);
 
     // ========================================================================
-    // Wrap-up: close the "team restoration window" and [re-enable SpawnCheck's spawning ability] here
+    // Wrap-up:
+    //   1) Release new players that joined during handling with deferred assignment;
+    //   2) Re-enable SpawnCheck after a 1-second delay so the engine cleanup can settle and Bots can be filled in.
     //
-    // g_bRestoringTeams was already set back to false above, so SpawnCheck's internal
-    // "no spawning during completion + restoration window" condition no longer holds, and this call really does fill in Bots.
-    //
-    // Why a fill-in is mandatory here:
-    //   - Map change: after all old players are handled the survivor team may still be empty (all records are spectators/infected),
-    //     so fill it in here to guarantee the new player handling module has a Bot to take over from the very start.
-    //   - Completion: the restoration window closing = the engine has finished spawning the transition Bots it was supposed to spawn,
-    //     so filling in now does not conflict with the engine; it also makes up in one go the Bots "owed" during the window.
-    //
-    // Note the call timing: it must come after both g_iOldPhaseState / g_bRestoringTeams have been reset,
-    //   so that SpawnCheck sees the final "handling has ended" state and can resume spawning.
+    // g_iOldPhaseState / g_bRestoringTeams were already reset above;
+    // once unlocked, SpawnCheck sees the final "handling has ended" state and can create Bots again.
     // ========================================================================
     // ========================================================================
     // Release new players that "joined during the handling phase and had their assignment deferred"
     //
     // They were flagged with g_bDeferAssign on join, and ChangeTeam(0) was rewritten to spectator by the hook,
-    // so the engine will not assign them on its own. Old player handling ends here, so assign them all on a schedule here.
+    // so the engine will not assign them on its own. They are assigned on a schedule when calm_time is reached
+    // or the handling phase ends.
     // ========================================================================
-    for (int i = 1; i <= MaxClients; i++)
-    {
-        if (!IsClientInGame(i) || IsFakeClient(i) || !g_bDeferAssign[i])
-            continue;
+    ReleaseDeferredAssignments();
 
-        g_bDeferAssign[i] = false;
+    // Transition phase ended: delay SpawnCheck by 1 second so engine cleanup can settle.
+    g_bSpawnCheckLocked = true;
+    delete g_hSpawnCheckUnlockTimer;
+    g_hSpawnCheckUnlockTimer = CreateTimer(1.0, Timer_UnlockSpawnCheck, _, TIMER_FLAG_NO_MAPCHANGE);
 
-        if (GetClientTeam(i) != TEAM_SPECTATOR)
-        {
-            DebugLog("[OldPhase] client=%d deferred assignment ended, but it is no longer a spectator (team=%d), skipping",
-                     i, GetClientTeam(i));
-            continue;
-        }
-
-        if (!IsAutoFactionAllowed())
-        {
-            DebugLog("[OldPhase] client=%d deferred assignment ended, but automatic faction handling is disabled; staying spectator", i);
-            continue;
-        }
-
-        if (g_iCvars[Cvar_AutoFaction] > 0)
-        {
-            CreateTimer(1.0, Timer_AutoAssignFaction, GetClientUserId(i), TIMER_FLAG_NO_MAPCHANGE);
-            DebugLog("[OldPhase] client=%d deferred assignment ended, scheduling automatic team assignment", i);
-        }
-        else
-        {
-            CreateTimer(3.0, Timer_DelayedSpectatorHint, GetClientUserId(i), TIMER_FLAG_NO_MAPCHANGE);
-            DebugLog("[OldPhase] client=%d deferred assignment ended, assignment strategy=0, staying spectator", i);
-        }
-    }
-
-    SpawnCheck();
+    DebugLog("[OldPhase] old-player phase ended; SpawnCheck unlock delayed by 1 second");
 }
 
 /**
@@ -7436,12 +7200,7 @@ public Action Timer_UnlockSpawnCheck(Handle timer)
         return Plugin_Stop;
 
     DebugLog("[SpawnCheck] 1-second unlock delay finished; SpawnCheck allowed again");
-    // Transition phase ended: delay SpawnCheck by 1 second so engine cleanup can settle.
-    g_bSpawnCheckLocked = true;
-    delete g_hSpawnCheckUnlockTimer;
-    g_hSpawnCheckUnlockTimer = CreateTimer(1.0, Timer_UnlockSpawnCheck, _, TIMER_FLAG_NO_MAPCHANGE);
-
-    DebugLog("[OldPhase] old-player phase ended; SpawnCheck unlock delayed by 1 second");
+    SpawnCheck();
     return Plugin_Stop;
 }
 
@@ -7503,7 +7262,7 @@ public Action Timer_OldPhaseCheck(Handle timer)
     // ========================================================================
     // [Fix] The limit check must come before the "has any old player joined" check
     //
-    // The original code put the limit check after g_bOldPhaseSeen (see the original code near 6180 below),
+    // The original code used to put the limit check after g_bOldPhaseSeen,
     // so the path "the record table has old players, but none of them came back" could wait forever:
     //    g_bCommandsDisabled / g_bRestoringTeams stay true forever
     //    → all sm commands disabled, go_away_from_keyboard disabled, new players not assigned, Bots not re-created
@@ -7838,7 +7597,6 @@ void StartOldPlayerBotSearch(int client, int mode)
 
     g_iOldMode[client]     = mode;
     g_iPendingBot[client]  = 0;
-    g_iSearchedBot[client] = 0;
 
     DebugLog("[OldPhase] client=%d starting free Bot search (mode=%s, runs until the restore phase ends)",
              client, mode == OLD_MODE_SURVIVOR ? "survivor-auto takeover" : "idler-no auto takeover");
@@ -7944,7 +7702,6 @@ void AttachOldPlayerToBot(int client, int bot)
     L4D_SetHumanSpec(bot, client);
     SetPlayerObserverMode(client, 5);
     SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", bot);
-    g_iSearchedBot[client] = bot;
 
     if (g_iOldMode[client] == OLD_MODE_IDLE)
     {
@@ -8113,8 +7870,6 @@ void FinishOldPlayer(int client, int fate)
     if (client < 1 || client > MaxClients)
         return;
 
-    g_iFateTeam[client]         = fate;
-
     // Only clear the flags, to avoid leftover search state.
     g_bOldSearching[client]     = false;
     g_iPendingBot[client]       = 0;
@@ -8234,8 +7989,8 @@ public Action Timer_ForceGoAwayFromKeyboard(Handle timer, int userid)
     {
         g_bNeedGoAway[client]    = false;
 
-        // Clear the fixup flag that may be left over first, so an abnormally aborted previous call does not affect this decision
-        g_bShouldFixAFK          = false;
+        // First clear any leftover GoAway pass flag, so an abnormally aborted previous call does not affect this decision
+        g_bGoAwayInProgress      = false;
         g_bForcingGoAway[client] = true;
 
         if (g_bHasGoAwayNative)

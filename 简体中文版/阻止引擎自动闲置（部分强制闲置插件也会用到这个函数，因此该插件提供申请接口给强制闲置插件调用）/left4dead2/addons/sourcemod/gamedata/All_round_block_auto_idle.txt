@@ -1,17 +1,5 @@
 "Games"
 {
-	"#default"
-	{
-		"Offsets"
-		{
-			"OS"
-			{
-				"linux"		"1"
-				"windows"	"0"
-			}
-		}
-	}
-
 	"left4dead2"
 	{
 		"Functions"
@@ -23,7 +11,7 @@
 			 *   函数内部调用 SurvivorBot::SetHumanSpectator() 完成闲置
 			 *
 			 * 在入口处 Supercede 即可阻止一切引擎发起的闲置，
-			 * 而玩家手动 go_away_from_keyboard 通过放行窗口保留。
+			 * 而玩家手动 go_away_from_keyboard 通过一次性配额保留。
 			 */
 			"DD::CTerrorPlayer::GoAwayFromKeyboard"
 			{

@@ -41,7 +41,7 @@ int    g_iSurvivorDeathModel[MAX_PLAYERS + 1];
 int    g_iPendingCorpse[2048 + 1];
 // cvar：是否启用无归属尸体自动删除
 ConVar g_cRemoveUnowned;
-// 第一步剩余执行帧数：事件触发后第一步跑2帧，第二步只在第一帧跑一次
+// 扫描窗口剩余帧数：事件触发后跑 2 帧（第 1 帧建无主列表并分配，第 2 帧再补一次分配）
 int    g_iScanFramesLeft = 0;
 // 本帧扫描到的无主尸体列表（第1帧建，分配时直接取，不重复扫尸体）
 int    g_iUnownedCorpses[2048 + 1];
@@ -140,7 +140,7 @@ void RequestScan()
 public void OnClientDisconnect(int client)
 {
     // 不立即删尸体：尸体留在场上交给扫描窗口处理——
-    // 无尸体的死亡生还者可接管分配；无人要的无主尸体再由第二步清理删除。
+    // 无尸体的死亡生还者可接管分配；无人要的无主尸体再由延后一帧的复查清理删除。
     // 若这里调 vRemoveSurvivorDeathModel 会在分配前就把尸体删掉。
     RequestScan();
 }

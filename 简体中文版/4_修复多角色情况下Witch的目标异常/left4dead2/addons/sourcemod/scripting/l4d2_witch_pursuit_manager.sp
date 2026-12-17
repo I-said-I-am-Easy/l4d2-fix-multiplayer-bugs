@@ -24,7 +24,7 @@
  *   ② 交接时把受害者改指到"引擎刚创建的接替者"
  *      · ReplaceWithBot  Pre/Post：引擎明确创建承接 Bot 的路径
  *      · TakeOverBot     Pre/Post：玩家接管 Bot
- *      · CTerrorPlayer::ChangeTeam Post：Windows 把 ReplaceWithBot 内联进这里，
+ *      · CTerrorPlayer::ChangeTeam Pre/Post：Windows 把 ReplaceWithBot 内联进这里，
  *        直接旁观/离开生还者时只能靠这个入口拿承接 Bot
  *      改写用的句柄由 CBaseEntity::GetRefEHandle 取得（含正确序列号），
  *      并写入本图内可复用的别名表，供之后才创建的 WitchKillIncapVictim 使用。
@@ -45,7 +45,8 @@
  *   GCC 用隐藏的 sret 首参传回，DHooks 不建模该隐式参数，会导致 call 0x0 崩溃。
  *   actions 扩展在 C++ 层以正确 ABI 拦截，并暴露 OnActionCreated / OnActionDestroyed 回调。
  *
- * 依赖：actions 扩展（3.9.2+；4.x 接口变动较大，需确认兼容性）、dhooks 扩展
+ * 依赖：actions 扩展（3.9.2+；4.x 接口变动较大，需确认兼容性）、dhooks 扩展；
+ *       安全区域功能另需 left4dhooks 转发 L4D2_OnGetScriptValueInt
  */
 
 #pragma newdecls required
@@ -168,10 +169,6 @@ public void OnPluginStart()
     SetupHandoverDetours(hGd);
     SetupVictimSwitchDetour(hGd);
     delete hGd;
-
-    HookEvent("player_spawn", Event_Changed, EventHookMode_Post);
-    HookEvent("player_team", Event_Changed, EventHookMode_Post);
-    HookEvent("player_disconnect", Event_Changed, EventHookMode_Post);
 }
 
 public void OnPluginEnd()
@@ -842,7 +839,7 @@ void ApplyAlias(Address addr)
 }
 
 // ============================================================================
-// 安全区域
+// 目标切换
 // ============================================================================
 /**
  * 目标切换开关
@@ -956,15 +953,4 @@ public Action L4D2_OnGetScriptValueInt(const char[] key, int &retVal, int hScope
     WLog("脚本参数覆写（L4D2_）：%s → 1（scope=%d）", key, hScope);
     retVal = 1;
     return Plugin_Handled;
-}
-
-// ============================================================================
-// 其它事件：给尚未创建的对象留一次机会
-// ============================================================================
-public void Event_Changed(Event event, const char[] name, bool dontBroadcast)
-{
-    if (!g_cEnable.BoolValue)
-        return;
-
-    WLog("事件 %s（对象 %d）", name, g_aObj.Length);
 }

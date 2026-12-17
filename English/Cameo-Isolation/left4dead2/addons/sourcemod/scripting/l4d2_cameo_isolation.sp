@@ -4,8 +4,8 @@
  * ============================================================================
  *
  * Author     : DeepSeek | Easy
- * Version    : 1.0.0
- * Depends    : dhooks
+ * Version    : 1.0.3
+ * Depends    : dhooks; left4dhooks (reads the map's original generation; without it cameo isolation is not enabled)
  *
  * ----------------------------------------------------------------------------
  *  Why this plugin is needed
@@ -22,12 +22,13 @@
  *    · Guardians / cameo bots (team 4) → performance fully preserved
  *
  * ----------------------------------------------------------------------------
- *  How it works (three interception points + one check)
+ *  How it works (by interception point)
  * ----------------------------------------------------------------------------
  *  ① Cameo spawn   CL4D1SurvivorSpawn::InputSpawnSurvivor
  *       AddSurvivorBot(ch)                     spawns the guardian character (team 4)
  *       GetPlayerByCharacter(ch) → Teleport    if a survivor occupies the character, teleports him away
- *       → only block Transmit during this function call (does not prevent bot spawning)
+ *       → during the call, GetPlayerByCharacter only returns team 4 guardians, and Teleport
+ *         against survivors is intercepted (bot spawning is not blocked)
  *
  *  ② Positioning choke point   CTerrorPlayer::SetPlayerPositionEntity
  *       Teleport(position coords) / EnableControl(false) / flags |= 0x77B
@@ -36,7 +37,16 @@
  *  ③ Position input   CTerrorPlayer::InputTeleportToSurvivorPosition
  *       SetPlayerPositionEntity(position)      see ②
  *       SetCustomSequence(position anim)       freeze pose
- *       → skip the whole input for the survivor team; guardians pass through
+ *       → skip the whole input for the survivor team and replay it to the same-character guardian; guardians pass through
+ *
+ *  ④ Release position   CTerrorPlayer::InputReleaseFromSurvivorPosition
+ *       → skip the input for the survivor team and replay the release to the same-character guardian
+ *
+ *  ⑤ Cleanup input   CBaseEntity::InputKill
+ *       → intercept a team 2 survivor hit first and kick the same-character guardian in the same frame
+ *
+ *  ⑥ Unnamed positions   info_survivor_position
+ *       → remove positions without targetname / SurvivorName; keep named positions
  *
  *  Both checks are independent of **time**, so later cameo teleports (e.g. re-targeting
  *  after the elevator button is pressed) are intercepted as well and cannot slip through on a timeout.
@@ -55,8 +65,9 @@
  * ----------------------------------------------------------------------------
  *  CVar
  * ----------------------------------------------------------------------------
- *  l4d2_cameo_enable   0/1   master switch (default 1)
- *  l4d2_cameo_debug    0/1   debug log switch (default 0)
+ *  l4d2_cameo_enable                  0/1   master switch (default 1)
+ *  l4d2_cameo_debug                   0/1   debug log switch (default 0)
+ *  l4d2_cameo_clean_unnamed_positions 0/1   remove unnamed info_survivor_position entities (default 1)
  *
  * ----------------------------------------------------------------------------
  *  Development notes (pitfalls hit during implementation, read before changing)
@@ -85,21 +96,21 @@
  *       that level cannot see the victim's team, so it would cancel the guardians' (team 4) poses too.
  *       you must intercept at the "player entity" level.
  *
+ *  7) Windows InputReleaseFromSurvivorPosition takes one inputdata_t& parameter
+ *       registering it with zero parameters makes DHooks fail to find the return address.
+ *
+ *  8) Use the engine's full ReleaseFromSurvivorPosition input
+ *       it performs both SetPlayerPositionEntity(NULL) and CancelCustomSequence();
+ *       calling only SetPlayerPositionEntity leaves the guardian in its frozen pose.
+ *
+ *  9) InputKill is also used by RemoveEntity on non-client entities
+ *       always check 1 <= entity <= MaxClients before calling IsClientInGame().
+ *
  * ----------------------------------------------------------------------------
  *  Compatibility
  * ----------------------------------------------------------------------------
- *  The signatures exist in server build 2243; this plugin relies only on symbols
- *  and on no struct offsets, so the same gamedata works across versions.
- *
- *  7) Windows InputReleaseFromSurvivorPosition takes one inputdata_t& parameter
- *     registering it with zero parameters makes DHooks fail to find the return address.
- *
- *  8) Use the engine's full ReleaseFromSurvivorPosition input
- *     it performs both SetPlayerPositionEntity(NULL) and CancelCustomSequence();
- *     calling only SetPlayerPositionEntity leaves the guardian in its frozen pose.
- *
- *  9) InputKill is also used by RemoveEntity on non-client entities
- *     always check 1 <= entity <= MaxClients before calling IsClientInGame().
+ *  The signatures used by this plugin are based on server build 2243; the gamedata relies only on symbols.
+ *  The inputdata_t field offsets (+8 / +24) are implemented for 2243 and must be re-verified across versions.
  * ============================================================================
  */
 
@@ -369,11 +380,11 @@ void RemoveIfUnnamedPosition(int entity)
 }
 
 /**
- * Detects whether this map enables the L4D1 cameo system
+ * Detects whether cameo isolation is enabled for this map
  *
- * info_l4d1_survivor_spawn is an entity exclusive to the cameo system:
- *   present → this map spawns guardian characters, survivors need protection
- *   absent  → this map has no such performance system, the plugin does not intervene at all
+ * Only the map's own original generation is checked: L4D2_GetSurvivorSetMap()
+ * returning 2 enables it; any other value or an unavailable native does not
+ * intervene (e.g. L4D1 maps use the L4D1 character selector).
  */
 public void Frame_DetectCameoMap()
 {
@@ -390,9 +401,12 @@ public void Frame_DetectCameoMap()
  * Create and enable the detour
  *
  * @param hasEntityParam true = the target function has 1 CBaseEntity parameter (position entity)
+ * @param intParams      number of trailing plain int / pointer parameters to declare
+ * @param objectPtrParam true = append an inputdata_t& ObjectPtr parameter
+ * @param optional       true = do not log a missing signature as an error
  *
  * None of this plugin's callbacks read vector pointers, avoiding crashes from invalid pointers;
- * therefore only "entity" type parameters are declared here.
+ * therefore vector parameters are declared as plain ints, and only the inputdata_t& parameters that are actually read use ObjectPtr.
  */
 Handle MakeHook(GameData hGd, const char[] sigName, DHookCallback cb, bool hasEntityParam, int intParams = 0, bool objectPtrParam = false, bool optional = false)
 {
@@ -641,6 +655,9 @@ public MRESReturn Hook_InputKill(int pThis, DHookParam hParams)
     return MRES_Supercede;
 }
 
+// ============================================================================
+// ⑤ Release position input: only intercept the survivor team, then replay to the same-character guardian
+// ============================================================================
 public MRESReturn Hook_InputRelease(int pThis, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue || !g_bCameoMap || !IsSurvivorClient(pThis))
@@ -691,7 +708,8 @@ bool GetInputStation(DHookParam hParams, char[] station, int maxlen)
  * Replay a cameo input to the same-character guardian.
  *
  * Team 4 cameo bots share m_survivorCharacter with team 2 survivors; match by
- * character index first, then fall back to the model path for older setups.
+ * character index first, then fall back to the model path when the property is
+ * missing or the character index does not match.
  */
 void ReplayCameoToGuardians(int survivor, const char[] station, bool release)
 {
