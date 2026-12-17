@@ -1,6 +1,6 @@
 # [L4D2] Fix for Faster-Connecting New Players Stealing Transition Placeholder Bots
 
-> This plugin fixes a bug in the vanilla L4D2 map-transition flow: while an old player is still connecting or loading, their transition placeholder Bot can be taken over by a new player who connects faster; at the same time, the remaining equipped survivor Bots from the previous chapter are restored too late, so a joining player may spawn directly as a fresh survivor (pistol only). The plugin is standalone and does not depend on other plugins.
+> This plugin fixes a bug in the vanilla L4D2 map-transition flow: while an old player is still connecting or loading, their transition placeholder Bot can be taken over by a new player who connects faster. The plugin is standalone and does not depend on other plugins.
 
 - Plugin: `l4d2_transition_wrest_fix.smx`
 - Source: `l4d2_transition_wrest_fix.sp`
@@ -11,12 +11,11 @@
 During a map transition, the engine does the following:
 
 1. It creates "transition placeholder Bots" for old players who have not finished connecting, storing each player's UserID in the Bot's `m_humanSpectatorUserID`.
-2. The remaining survivor Bots from the previous chapter are restored only after players actually join the server.
+2. Those old players may still be connecting or loading and may not have fully entered the game yet.
 
-The vanilla transition window has two problems:
+The problem in the vanilla transition window is:
 
 - **A faster-connecting new player steals a placeholder Bot:** while the old player is still connecting or loading and has not fully entered the game, `CDirector::IsHumanSpectatorValid` may treat that placeholder Bot as invalid, allowing the faster player to take over the Bot that was reserved for the old player.
-- **A joining player loses the previous chapter's equipment:** the remaining equipped survivor Bots are restored too late, so the joining player may spawn directly as a fresh survivor (pistol only) instead of taking over the saved Bot from the previous chapter.
 
 This is a bug in the engine's transition flow itself; the plugin is standalone and requires no other plugins.
 
@@ -24,7 +23,7 @@ This is a bug in the engine's transition flow itself; the plugin is standalone a
 
 ### 1. Restore the remaining transition Bots early
 
-Post hook on `DD::CreateInfoTransitioningPlayers`: immediately after the placeholder Bots are created, call `RestoreTransitionedSurvivorBots` once to restore the remaining survivor Bots from the previous chapter (with their equipment) early. Players who join afterward will take over those Bots instead of spawning as fresh survivors.
+Post hook on `DD::CreateInfoTransitioningPlayers`: immediately after the placeholder Bots are created, call `RestoreTransitionedSurvivorBots` once to restore the remaining transition Bots saved from the previous chapter early. A new player connecting quickly can then take over one of these restored Bots instead of taking the placeholder Bot that still belongs to the old player.
 
 ### 2. Skip the engine's second restore
 
@@ -80,7 +79,7 @@ Compilation dependencies: SourceMod SDK includes (`sourcemod`, `sdktools`) and t
 
 - Prepare at least two players. During a map transition, have one old player connect slowly (still loading) and another new player connect quickly.
 - Check whether the fast-connecting player takes over the old player's placeholder Bot, and whether the old player still returns to their own slot/Bot when they finish joining.
-- Check that a joining player takes over an equipped survivor Bot from the previous chapter instead of spawning as a fresh survivor with only a pistol.
+- Check that no duplicate or extra Bots are created and that slots are not mixed up.
 - With `l4d2_transition_wrest_fix_debug 1`, the log should contain entries such as:
 
 ```text
