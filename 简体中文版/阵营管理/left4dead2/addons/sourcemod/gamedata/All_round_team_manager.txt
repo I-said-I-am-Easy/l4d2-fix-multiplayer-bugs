@@ -173,6 +173,17 @@
 					"read"		"53"
 				}
 			}
+
+			/* 2155 Linux: mov eax, [abs32] at +63 (2243 Linux uses +57).
+			 * The plugin selects this entry by the RestoreTransitionedSurvivorBots prologue. */
+			"SavedSurvivorBotsCount_2155"
+			{
+				"linux"
+				{
+					"signature"	"RestoreTransitionedSurvivorBots"
+					"read"		"63"
+				}
+			}
 		}
 
 		"Offsets"

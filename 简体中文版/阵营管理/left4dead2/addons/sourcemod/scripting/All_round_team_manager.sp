@@ -5190,8 +5190,31 @@ void InitData()
     if (!g_pDirector)
         SetFailState("Failed to find address: \"CDirector\" (%s)", PLUGIN_VERSION);
 
-    // 获取关卡过渡时保存的 Bot 数量地址
-    g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount");
+    // 获取关卡过渡时保存的 Bot 数量地址。
+    // 2243 与 2155 的 Linux RestoreTransitionedSurvivorBots 指令布局不同：
+    //   2243：+57 处为 mov edi, [abs32] 的地址操作数（read=57）
+    //   2155：+63 处为 mov eax, [abs32] 的地址操作数（read=63）
+    // 两版共用一份 gamedata，按函数入口字节选择对应 Address，避免 2155 取到错误地址。
+    if (!g_bWindowsServer)
+    {
+        Address pRestoreTransitioned = hGameData.GetMemSig("RestoreTransitionedSurvivorBots");
+        if (!pRestoreTransitioned)
+            SetFailState("Failed to find signature: \"RestoreTransitionedSurvivorBots\" (%s)", PLUGIN_VERSION);
+
+        // 2155 Linux 入口：push ebp; mov ebp, esp（55 89 E5）；2243 Linux 入口：mov eax, [abs32]（A1 ...）。
+        int b0 = LoadFromAddress(pRestoreTransitioned, NumberType_Int8) & 0xFF;
+        int b1 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(1), NumberType_Int8) & 0xFF;
+        int b2 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(2), NumberType_Int8) & 0xFF;
+        bool bIs2155 = (b0 == 0x55) && ((b1 == 0x8B && b2 == 0xEC) || (b1 == 0x89 && b2 == 0xE5));
+        if (bIs2155)
+            g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount_2155");
+        else
+            g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount");
+    }
+    else
+    {
+        g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount");
+    }
     if (!g_pSavedSurvivorBotsCount)
         SetFailState("Failed to find address: \"SavedSurvivorBotsCount\"");
 
