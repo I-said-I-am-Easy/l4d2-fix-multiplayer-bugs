@@ -5208,18 +5208,58 @@ void InitData()
     // The Linux RestoreTransitionedSurvivorBots layout differs between builds:
     //   2243: at +57, the absolute operand of mov edi, [abs32] (read=57)
     //   2155: at +63, the absolute operand of mov eax, [abs32] (read=63)
-    // Both builds share one gamedata file, so pick the matching Address by the function prologue.
+    // Both builds share one gamedata file, so pick the matching Address from stable
+    // instruction bytes inside the function. Note: other plugins (for example
+    // l4d2_transition_wrest_fix) detour RestoreTransitionedSurvivorBots, so the
+    // function entry bytes cannot be used for version detection.
     if (!g_bWindowsServer)
     {
         Address pRestoreTransitioned = hGameData.GetMemSig("RestoreTransitionedSurvivorBots");
         if (!pRestoreTransitioned)
             SetFailState("Failed to find signature: \"RestoreTransitionedSurvivorBots\" (%s)", PLUGIN_VERSION);
 
-        // 2155 Linux prologue: push ebp; mov ebp, esp (55 89 E5); 2243 Linux prologue: mov eax, [abs32] (A1 ...).
-        int b0 = LoadFromAddress(pRestoreTransitioned, NumberType_Int8) & 0xFF;
-        int b1 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(1), NumberType_Int8) & 0xFF;
-        int b2 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(2), NumberType_Int8) & 0xFF;
-        bool bIs2155 = (b0 == 0x55) && ((b1 == 0x8B && b2 == 0xEC) || (b1 == 0x89 && b2 == 0xE5));
+        // Stable bytes inside the function, beyond any entry detour:
+        //   2155: +16 = 75 0E 83 C4 3C, +21 = 5B 5E 5F 5D C3
+        //   2243: +16 = 55 89 E5 57 56, +21 = 53 31 DB 83 EC
+        int b16 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(16), NumberType_Int8) & 0xFF;
+        int b17 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(17), NumberType_Int8) & 0xFF;
+        int b18 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(18), NumberType_Int8) & 0xFF;
+        int b19 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(19), NumberType_Int8) & 0xFF;
+        int b20 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(20), NumberType_Int8) & 0xFF;
+        int b21 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(21), NumberType_Int8) & 0xFF;
+        int b22 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(22), NumberType_Int8) & 0xFF;
+        int b23 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(23), NumberType_Int8) & 0xFF;
+        int b24 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(24), NumberType_Int8) & 0xFF;
+        int b25 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(25), NumberType_Int8) & 0xFF;
+
+        bool bIs2155 = false;
+        bool bIs2243 = false;
+        if (b16 == 0x75 && b17 == 0x0E && b18 == 0x83 && b19 == 0xC4 && b20 == 0x3C)
+            bIs2155 = true;
+        else if (b16 == 0x55 && b17 == 0x89 && b18 == 0xE5 && b19 == 0x57 && b20 == 0x56)
+            bIs2243 = true;
+
+        if (!bIs2155 && !bIs2243)
+        {
+            if (b21 == 0x5B && b22 == 0x5E && b23 == 0x5F && b24 == 0x5D && b25 == 0xC3)
+                bIs2155 = true;
+            else if (b21 == 0x53 && b22 == 0x31 && b23 == 0xDB && b24 == 0x83 && b25 == 0xEC)
+                bIs2243 = true;
+        }
+
+        if (!bIs2155 && !bIs2243)
+        {
+            // Last resort: only works when the function entry is not detoured.
+            int b0 = LoadFromAddress(pRestoreTransitioned, NumberType_Int8) & 0xFF;
+            int b1 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(1), NumberType_Int8) & 0xFF;
+            int b2 = LoadFromAddress(pRestoreTransitioned + view_as<Address>(2), NumberType_Int8) & 0xFF;
+            if (b0 == 0x55 && ((b1 == 0x8B && b2 == 0xEC) || (b1 == 0x89 && b2 == 0xE5)))
+                bIs2155 = true;
+        }
+
+        if (!bIs2155 && !bIs2243)
+            PrintToServer("[All_round_team_manager] Warning: unknown RestoreTransitionedSurvivorBots layout; assuming 2243.");
+
         if (bIs2155)
             g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount_2155");
         else

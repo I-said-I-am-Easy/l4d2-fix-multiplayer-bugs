@@ -175,7 +175,8 @@
 			}
 
 			/* 2155 Linux: mov eax, [abs32] at +63 (2243 Linux uses +57).
-			 * The plugin selects this entry by the RestoreTransitionedSurvivorBots prologue. */
+			 * The plugin selects this entry from stable mid-function instruction bytes,
+			 * since RestoreTransitionedSurvivorBots may be detoured at its entry. */
 			"SavedSurvivorBotsCount_2155"
 			{
 				"linux"
