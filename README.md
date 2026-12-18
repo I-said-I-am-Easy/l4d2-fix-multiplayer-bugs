@@ -28,7 +28,7 @@ Languages: [English](English/) | [简体中文](简体中文版/)
 | [Idle-Fix](English/Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](English/Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
 | [rygive](English/rygive/) | Admin item/give menu. |
-| [Survivor-Slot-Mirror](English/Survivor-Slot-Mirror/) | Mirrors L4D2-character survivors when a map teleports the team through the L4D1 character selector. |
+| [Survivor-Slot-Mirror](English/Survivor-Slot-Mirror/) | Cross-generation survivor slot mirroring (一代与二代的角色槽位镜像处理): mirrors counterpart survivors across mixed teams for maps using character selectors, survivor cameras, or forced survivor positions, including 8+ characters and named-position borrowing. |
 | [Transition-Wrest-Fix](English/Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](English/Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 

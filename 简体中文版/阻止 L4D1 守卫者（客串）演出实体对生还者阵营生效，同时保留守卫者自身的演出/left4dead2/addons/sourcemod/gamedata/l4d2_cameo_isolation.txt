@@ -2,6 +2,39 @@
 {
 	"left4dead2"
 	{
+		"Functions"
+		{
+			/* !角色名 的最终解析入口：FindEntityByName 对 ! 前缀会转到
+			 * FindEntityProcedural，直接调用者也会经过这里。
+			 * 放在这里可避免与槽位镜像插件同时 detour FindEntityByName。 */
+			"CGlobalEntityList::FindEntityProcedural"
+			{
+				"signature"	"CGlobalEntityList::FindEntityProcedural"
+				"callconv"	"thiscall"
+				"return"	"cbaseentity"
+				"this"		"ignore"
+				"arguments"
+				{
+					"szName"
+					{
+						"type"	"charptr"
+					}
+					"pSearchingEntity"
+					{
+						"type"	"cbaseentity"
+					}
+					"pActivator"
+					{
+						"type"	"cbaseentity"
+					}
+					"pCaller"
+					{
+						"type"	"cbaseentity"
+					}
+				}
+			}
+		}
+
 		"Signatures"
 		{
 			"CTerrorPlayer::GetPlayerByCharacter"
@@ -9,6 +42,13 @@
 				"library"	"server"
 				"linux"		"@_ZN13CTerrorPlayer20GetPlayerByCharacterE21SurvivorCharacterType"
 				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x83\xEC\x08\x83\xF8\x08"
+			}
+
+			"CGlobalEntityList::FindEntityProcedural"
+			{
+				"library"	"server"
+				"linux"		"@_ZN17CGlobalEntityList20FindEntityProceduralEPKcP11CBaseEntityS3_S3_"
+				"windows"	"\x55\x8B\xEC\x56\x57\x8B\x7D\x08\x8A\x07\x3C\x21\x0F\x85"
 			}
 
 

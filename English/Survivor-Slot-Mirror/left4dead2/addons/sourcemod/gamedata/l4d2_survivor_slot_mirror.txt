@@ -18,14 +18,92 @@
 					}
 				}
 			}
+
+			/* 地图实体输出/镜头输入解析 !角色名 的入口。
+			 * 反向模式下在这里把 L4D2 角色名定向到 team 2 的 L4D1 生还者，
+			 * 不改变引擎全局 GetPlayerByCharacter（避免影响补 Bot 等逻辑）。 */
+			"CGlobalEntityList::FindEntityByName"
+			{
+				"signature"	"CGlobalEntityList::FindEntityByName"
+				"callconv"	"thiscall"
+				"return"	"cbaseentity"
+				"this"		"ignore"
+				"arguments"
+				{
+					"pStartEntity"
+					{
+						"type"	"cbaseentity"
+					}
+					"szName"
+					{
+						"type"	"charptr"
+					}
+					"pSearchingEntity"
+					{
+						"type"	"cbaseentity"
+					}
+					"pActivator"
+					{
+						"type"	"cbaseentity"
+					}
+					"pCaller"
+					{
+						"type"	"cbaseentity"
+					}
+					"pFilter"
+					{
+						"type"	"int"
+					}
+				}
+			}
+
+			/* 场景演员名解析：CSceneEntity 会用 "Coach"/"Mechanic"/"Producer"/
+			 * "Gambler" 等角色别名直接调用 GetPlayerByCharacter。
+			 * 反向模式下若没有原生 L4D2 角色，则在 Pre 钩子里回退到槽位生还者。 */
+			"CSceneEntity::FindNamedEntity"
+			{
+				"signature"	"CSceneEntity::FindNamedEntity"
+				"callconv"	"thiscall"
+				"return"	"cbaseentity"
+				"this"		"ignore"
+				"arguments"
+				{
+					"szName"
+					{
+						"type"	"charptr"
+					}
+					"pSearchingEntity"
+					{
+						"type"	"cbaseentity"
+					}
+					"bReturnClosest"
+					{
+						"type"	"bool"
+					}
+					"bAllowWorld"
+					{
+						"type"	"bool"
+					}
+				}
+			}
 		}
 
 
 		"Signatures"
 		{
-			/* Map's "Teleport To Survivor Position" input:
-			 *   parameter = position name (e.g. billfall / checkpoint1)
-			 *   internally: SetPlayerPositionEntity + sets the animation sequence */
+			/* 角色显示名：ForceSurvivorPositions 用它与 info_survivor_position
+			 * 的 SurvivorName 匹配。Linux 符号；Windows 签名由 2243 server.dll
+			 * 中调用 GetCharacterFromName/GetCharacterDisplayName 的虚函数还原。 */
+			"CTerrorPlayer::GetCharacterDisplayName"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer23GetCharacterDisplayNameEv"
+				"windows"	"\x56\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x50\xE8\x2A\x2A\x2A\x2A\x83\xC4\x04\x84\xC0\x74\x2A\x8B\xB6\x2A\x2A\x2A\x2A\x56\xE8\x2A\x2A\x2A\x2A\x83\xC4\x04\x5E\xC3"
+			}
+
+			/* 地图的"传送到生还者站位"输入：
+			 *   参数 = 站位名（如 billfall / checkpoint1）
+			 *   内部：SetPlayerPositionEntity + 设定动画序列 */
 			"CTerrorPlayer::InputTeleportToSurvivorPosition"
 			{
 				"library"	"server"
@@ -33,11 +111,99 @@
 			
 				"windows"	"\x55\x8B\xEC\x8B\x45\x2A\x53\x56\x83\xC0\x08"
 			}
+			/* 解除站位：镜像/批次补位送入站位的对位玩家需同步解除锁定。 */
+			"CTerrorPlayer::InputReleaseFromSurvivorPosition"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer32InputReleaseFromSurvivorPositionER11inputdata_t"
+				"windows"	"\x56\x6A\x00\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x8B\x8E\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x5E\xC2\x04\x00"
+			}
+			/* 取消当前场景输入：CancelCurrentScene 内部会触发 SceneCancelled
+			 * 语音/响应链；角色槽位被映射到非原生角色时可能造成响应自循环，
+			 * 用于识别并跳过这种不适合套到一代生还者身上的输入。 */
+			"CTerrorPlayer::InputCancelCurrentScene"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer23InputCancelCurrentSceneER11inputdata_t"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x14\x56\x57\x8B\xF9\x8B\x8F\xF8\x3E\x00\x00"
+			}
 			"CTerrorPlayer::GetPlayerByCharacter"
 			{
 				"library"	"server"
 				"linux"		"@_ZN13CTerrorPlayer20GetPlayerByCharacterE21SurvivorCharacterType"
 				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x83\xEC\x08\x83\xF8\x08"
+			}
+			"CGlobalEntityList::FindEntityByName"
+			{
+				"library"	"server"
+				"linux"		"@_ZN17CGlobalEntityList16FindEntityByNameEP11CBaseEntityPKcS1_S1_S1_P17IEntityFindFilter"
+				"windows"	"\x55\x8B\xEC\x53\x8B\x5D\x0C\x56\x8B\xF1\x85\xDB\x0F\x84"
+			}
+			/* CSceneEntity 演员/目标解析；Windows 签名基于 2243 server.dll。 */
+			"CSceneEntity::FindNamedEntity"
+			{
+				"library"	"server"
+				"linux"		"@_ZN12CSceneEntity15FindNamedEntityEPKcP11CBaseEntitybb"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x80\x00\x00\x00\x53\x56\x57\x8B\x7D\x08\x68\x2A\x2A\x2A\x2A\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x83\xC4\x08\x85\xC0\x0F\x84\x2A\x2A\x2A\x2A\x68\x2A\x2A\x2A\x2A\x57\xE8\x2A\x2A\x2A\x2A\x83\xC4\x08\x85\xC0\x0F\x84\x2A\x2A\x2A\x2A"
+			}
+			/* 幸存者摄像机（point_viewcontrol_survivor）Enable 输入；
+			 * 反向 8 角色时由镜像摄像机把对位 L4D1 生还者设为观看目标。 */
+			"CSurvivorCamera::InputEnable"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CSurvivorCamera11InputEnableER11inputdata_t"
+				"windows"	"\x55\x8B\xEC\x56\x57\x8B\x7D\x08\x8B\xF1\x8D\x4F\x08\xC7\x86\x54\x04\x00\x00\x2A\x2A\x2A\x2A\x83\x79\x10\x02\x75\x2A\x8B\x01\x85\xC0\x74\x2A\xEB\x2A\xE8\x2A\x2A\x2A\x2A\x80\x38\x00\x74\x2A\x6A\x00\x6A\x00\x6A\x00"
+			}
+			"CSurvivorCamera::Disable"
+			{
+				"library"	"server"
+				"linux"		"@_ZN15CSurvivorCamera7DisableEv"
+				"windows"	"\xD9\xEE\x53\x6A\x00\x51\xD9\x1C\x24\x8B\xD9\x6A\x00\xC6\x83\x2C\x04\x00\x00\x00\xE8\x2A\x2A\x2A\x2A\x68\x2A\x2A\x2A\x2A\x8B\xCB\xE8\x2A\x2A\x2A\x2A\x8B\x8B\x54\x04\x00\x00\x83\xF9\xFF\x0F\x84\x2A\x2A\x2A\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC1"
+			}
+			/* 玩家视角实体设置：闲置接管/换人时若对位玩家仍在相机演出中，
+			 * 把重置目标改回相机，保持真实相机状态。 */
+			"CBasePlayer::SetViewEntity"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer13SetViewEntityEP11CBaseEntity"
+				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x8C\x20\x00\x00\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x8C\x20\x00\x00\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
+			}
+			/* 相机对位清理时直接调用，确保即使相机实体已销毁也能恢复控制/视图模型。 */
+			"CBasePlayer::EnableControl"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer13EnableControlEb"
+				"windows"	"\x55\x8B\xEC\x80\x7D\x08\x00\x6A\x20\x75\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A"
+			}
+			/* Windows 2243 中 ShowViewModel 被内联，没有独立函数；插件在
+			 * SDKCall 不可用时改用视图模型对象虚函数恢复（见源码回退函数）。 */
+			"CBasePlayer::ShowViewModel"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer13ShowViewModelEb"
+			}
+			/* 地图用 !角色 AddOutput "origin x y z" 归位，镜像给对位生还者。 */
+			"CBaseEntity::InputAddOutput"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBaseEntity14InputAddOutputER11inputdata_t"
+				"windows"	"\x55\x8B\xEC\x81\xEC\x08\x01\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x57\x8B\xF9\x8B\x4D\x08\x83\xC1\x08\x83\x79\x10\x02\x75\x2A\x8B\x01\x85\xC0\x75\x2A\xB8\x2A\x2A\x2A\x2A\xEB\x2A\xE8\x2A\x2A\x2A\x2A\x68\x04\x01\x00\x00"
+			}
+			/* 地图原始 SurvivorSet 读取（与 All_round_survivor_identity_select 相同做法）：
+			 * CTerrorGameRules::GetMissionInfo() → KeyValues::GetInt("survivor_set", 2)。
+			 * 不经过 Left4DHooks 的 L4D2_GetSurvivorSetMap，避免其内部
+			 * GetMissionInfo 地址未就绪/配置不匹配时抛异常打断地图检测。 */
+			"CTerrorGameRules::GetMissionInfo"
+			{
+				"library"	"server"
+				"linux"		"@_ZN16CTerrorGameRules14GetMissionInfoEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x8B\x2A\x8B\x2A\x2A\x56\xFF\x2A\x8B\x2A\x8B\x2A\x8B\x2A\x2A\x6A\x2A\xFF\x2A\x8B\x2A\x85\x2A\x75\x2A\x5E"
+			}
+			"KeyValues::GetInt"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9KeyValues6GetIntEPKci"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x6A\x2A\x50\xE8\x2A\x2A\x2A\x2A\x85\x2A\x74\x2A\x0F\x2A\x2A\x2A\x49"
 			}
 
 
