@@ -103,6 +103,36 @@ This plugin separates **performance entities** from the **survivor team**:
 > Entity scans are cached in `g_bCameoChar` during `OnEntityCreated` / `OnMapStart` /
 > `OnPluginStart`, not inside hook callbacks, avoiding re-entrant entity queries.
 
+### Why the Criterion Changed (Background)
+
+The plugin has been updated to use a more reliable method for deciding whether a map's named teleport targets the guardian team.
+
+Why did the earliest version read the map generation? The `SpawnSurvivor` entity responsible for creating an L4D1 survivor (in an L4D2 map, doing so is normally for creating the guardian team; the only map I currently know that uses this entity directly to create survivor-team characters is 冷锋) is not guaranteed to exist at map start—it may be created mid-map by another entity.
+
+At the time, it seemed safe to assume that if a map author names an L4D1 character in an L4D2 map, it must be for the guardians. Unexpectedly, some "multiplayer-support" map authors really do use named entities in L4D2 maps to teleport L4D1 characters on the **survivor team**. The plugin therefore can no longer infer the target from map generation and L4D1 character names alone; it now uses actual cameo evidence (see Criteria above).
+
+### Currently Tested Maps
+
+#### Official c6 (The Passing): classic performance
+
+#### potu3
+
+- Level 3's L4D1 survivor escort skill.
+- On some servers, clients may crash on potu3. This is **not a plugin issue**: it is very likely that the server compressed the map and removed client-only assets (textures, audio, etc.). Once the potu series is compressed this way, clients simply cannot enter the map; the exact engine-level reason is currently unknown, and so far this behavior has only been observed with the potu series.
+
+#### 冷锋
+
+- This map's `SpawnSurvivor` creates survivor index 4 (effectively Bill).
+- The engine's default `SpawnSurvivor` checks whether that character already exists and only creates it if absent (including on the survivor team—the check is existence-only, not team-aware). That is why the L4D1 survivor is normally not created in c6 when the survivor is pulled up.
+- Cameo Isolation modifies `SpawnSurvivor` so the engine functions cannot see team-2 characters; even if team 2 already has that character, the same-character guardian is still created.
+- Some guardian performances (e.g., action lock (effectively the camera), teleport, kick; coop round-end execution is the default):
+  - `l4d2_prevent_inputkill` can prevent team-2 players from being kicked;
+  - however, the entity executes only once and hits the higher-index target of the same character first;
+  - if team 2 is hit first, `l4d2_prevent_inputkill` protects that survivor, but the guardian that should have been kicked is not kicked;
+  - `l4d2_cameo_isolation` supplies the corresponding handling for the guardian blocked by team 2; in the video demo the guardian still performs normally, and the plugin participates in every step.
+- 冷锋's "Bill" can therefore still be created even when team 2 has Bill.
+- If you like 冷锋's Bill, be aware that bots and related plugins may treat it as an extra survivor and kick it; 冷锋 has also added compatibility updates so the map no longer gets stuck even without this "Bill".
+
 ### Lesson from Early Unnamed-Position Cleanup (1.1.2 fix)
 
 When cleaning "unnamed" `info_survivor_position` entities early on, we made two mistakes:
