@@ -31,7 +31,7 @@ public Plugin myinfo =
 {
 	name = "L4D2 Native vote",
 	author = "Powerlord, fdxx",
-	description = "Voting API to use the game's native vote panels",
+	description = "使用游戏原生投票面板的投票 API",
 	version = VERSION,
 	url = "https://github.com/fdxx/l4d2_nativevote"
 }
@@ -39,7 +39,7 @@ public Plugin myinfo =
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
 {
 	if (GetEngineVersion() != Engine_Left4Dead2) 
-		LogError("Plugin only supports L4D2"); // Only throw error, try to continue loading.
+		LogError("插件仅支持 L4D2"); // 仅记录错误，仍尝试继续加载。
 
 	CreateNative("L4D2NativeVote.L4D2NativeVote", Native_CreateVote);
 	CreateNative("L4D2NativeVote.SetDisplayText", Native_SetDisplayText);
@@ -71,8 +71,8 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 
 public void OnPluginStart()
 {
-	CreateConVar("l4d2_nativevote_version", VERSION, "version", FCVAR_NOTIFY);
-	g_cvInitiatorAutoVoteYes = CreateConVar("l4d2_nativevote_initiator_auto_voteyes", "0", "If 1, initiator will auto vote yes", FCVAR_NONE, true, 0.0, true, 1.0);
+	CreateConVar("l4d2_nativevote_version", VERSION, "L4D2 Native vote 插件版本", FCVAR_NOTIFY);
+	g_cvInitiatorAutoVoteYes = CreateConVar("l4d2_nativevote_initiator_auto_voteyes", "0", "=== 是否让投票发起者自动投赞成票？（0：否 | 1：是） === ", FCVAR_NONE, true, 0.0, true, 1.0);
 	AddCommandListener(vote_Listener, "vote");
 	RegAdminCmd("sm_pass", cmdPass, ADMFLAG_VOTE);
 	RegAdminCmd("sm_veto", cmdVeto, ADMFLAG_VOTE);
@@ -90,7 +90,7 @@ public void OnMapEnd()
 	g_VoteData.bVoteInProgress = false;
 }
 
-// Force the currently running vote to end as passed (ADMFLAG_VOTE).
+// 强制将当前正在进行的投票以“通过”结束（需要 ADMFLAG_VOTE 权限）。
 Action cmdPass(int client, int args)
 {
 	if (!g_VoteData.bVoteInProgress)
@@ -102,7 +102,7 @@ Action cmdPass(int client, int args)
 	return Plugin_Handled;
 }
 
-// Force the currently running vote to end as failed/vetoed (ADMFLAG_VOTE).
+// 强制将当前正在进行的投票以“否决”结束（需要 ADMFLAG_VOTE 权限）。
 Action cmdVeto(int client, int args)
 {
 	if (!g_VoteData.bVoteInProgress)
@@ -119,7 +119,7 @@ any Native_CreateVote(Handle plugin, int numParams)
 {
 	if (!IsAllowNewVote())
 	{
-		ThrowNativeError(SP_ERROR_NATIVE, "Failed to create new vote");
+		ThrowNativeError(SP_ERROR_NATIVE, "创建新投票失败");
 		return 0;
 	}
 
@@ -221,11 +221,11 @@ any Native_DisplayVote(Handle plugin, int numParams)
 	}
 
 	BfWrite bf = UserMessageToBfWrite(StartMessage("VoteStart", clients, g_VoteData.iPlayerCount, USERMSG_RELIABLE));
-	bf.WriteByte(-1);							// team. Valve represents no team as -1
-	bf.WriteByte(initiator);					// initiator
-	bf.WriteString("#L4D_TargetID_Player");		// issue. L4D_TargetID_Player which will let you create any vote you want.
-	bf.WriteString(g_VoteData.sDisplayText);	// Vote issue text
-	bf.WriteString(sName);						// initiatorName
+	bf.WriteByte(-1);							// team：Valve 用 -1 表示没有队伍
+	bf.WriteByte(initiator);					// 发起者
+	bf.WriteString("#L4D_TargetID_Player");		// issue：使用 L4D_TargetID_Player 可发起任意自定义投票。
+	bf.WriteString(g_VoteData.sDisplayText);	// 投票内容文本
+	bf.WriteString(sName);						// 发起者名称
 	EndMessage();
 
 	g_VoteData.bVoteStart = true;
@@ -312,7 +312,7 @@ Action vote_Listener(int client, const char[] command, int argc)
 	return Plugin_Continue;
 }
 
-// function void (L4D2NativeVote vote, VoteAction action, int param1, int param2);
+// 回调函数签名：void (L4D2NativeVote vote, VoteAction action, int param1, int param2);
 void UpdateVotes(VoteAction action, int param1 = -1, int param2 = -1)
 {
 	if (!g_VoteData.bVoteInProgress) return;

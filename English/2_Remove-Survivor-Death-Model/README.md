@@ -9,7 +9,7 @@
 
 > Remove the survivor death models of defibrillator-revived survivors
 
-Plugin file: `l4d2_RemoveSurvivorDeathModel.smx`　Source: `l4d2_RemoveSurvivorDeathModel.sp`　gamedata: `l4d2_RemoveSurvivorDeathModel.txt`
+Plugin file: `l4d2_RemoveSurvivorDeathModel.smx` Source: `l4d2_RemoveSurvivorDeathModel.sp` gamedata: `l4d2_RemoveSurvivorDeathModel.txt`
 
 ## Supported environment
 

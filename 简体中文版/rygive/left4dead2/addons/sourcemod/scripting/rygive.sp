@@ -205,11 +205,11 @@ public void OnPluginStart()
     g_smMeleeTrans  = new StringMap();
     g_aMeleeScripts = new ArrayList(ByteCountToCells(64));
 
-    CreateConVar("rygive_version", PLUGIN_VERSION, "Give Item Menu plugin version.", FCVAR_NOTIFY | FCVAR_DONTRECORD);
+    CreateConVar("rygive_version", PLUGIN_VERSION, "多功能物品菜单插件版本", FCVAR_NOTIFY | FCVAR_DONTRECORD);
     g_hDebug = CreateConVar("rygive_debug", "0", "=== 是否输出 ryGive 调试日志（0：否 | 1：是） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     HookEvent("player_disconnect", Event_PlayerDisconnect, EventHookMode_Pre);
-    RegAdminCmd("sm_rygive", cmdRygive, ADMFLAG_ROOT, "rygive");
+    RegAdminCmd("sm_rygive", cmdRygive, ADMFLAG_ROOT, "打开物品发放菜单");
 
     g_smMeleeTrans.SetString("fireaxe", "斧头");
     g_smMeleeTrans.SetString("frying_pan", "平底锅");
@@ -2681,36 +2681,36 @@ void InitData()
     char sPath[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, sPath, sizeof sPath, "gamedata/%s.txt", GAMEDATA);
     if (!FileExists(sPath))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", sPath);
+        SetFailState("\n==========\n缺少必需的文件：\"%s\"\n==========", sPath);
 
     GameData hGameData = new GameData(GAMEDATA);
     if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
+        SetFailState("加载 \"%s.txt\" gamedata 失败。", GAMEDATA);
 
     g_iOff_m_nFallenSurvivors = hGameData.GetOffset("m_nFallenSurvivors");
     if (g_iOff_m_nFallenSurvivors == -1)
-        SetFailState("Failed to find offset: m_nFallenSurvivors");
+        SetFailState("找不到偏移：m_nFallenSurvivors");
 
     g_iOff_m_FallenSurvivorTimer = hGameData.GetOffset("m_FallenSurvivorTimer");
     if (g_iOff_m_FallenSurvivorTimer == -1)
-        SetFailState("Failed to find offset: m_FallenSurvivorTimer");
+        SetFailState("找不到偏移：m_FallenSurvivorTimer");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "TerrorNavMesh::GetLastCheckpoint"))
-        LogError("Failed to find signature: \"TerrorNavMesh::GetLastCheckpoint\"");
+        LogError("找不到签名：\"TerrorNavMesh::GetLastCheckpoint\"");
     else {
         PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
         if (!(g_hSDK_TerrorNavMesh_GetLastCheckpoint = EndPrepSDKCall()))
-            LogError("Failed to create SDKCall: \"TerrorNavMesh::GetLastCheckpoint\"");
+            LogError("创建 SDKCall 失败：\"TerrorNavMesh::GetLastCheckpoint\"");
     }
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "Checkpoint::GetLargestArea"))
-        LogError("Failed to find signature: \"Checkpoint::GetLargestArea\"");
+        LogError("找不到签名：\"Checkpoint::GetLargestArea\"");
     else {
         PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
         if (!(g_hSDK_Checkpoint_GetLargestArea = EndPrepSDKCall()))
-            LogError("Failed to create SDKCall: \"Checkpoint::GetLargestArea\"");
+            LogError("创建 SDKCall 失败：\"Checkpoint::GetLargestArea\"");
     }
 
     Address pReplaceWithBot = hGameData.GetAddress("NextBotCreatePlayerBot.jumptable");
@@ -2748,20 +2748,20 @@ void InitPatchs(GameData hGameData = null)
 {
     int iOffset = hGameData.GetOffset("RoundRespawn_Offset");
     if (iOffset == -1)
-        SetFailState("Failed to find offset: RoundRespawn_Offset");
+        SetFailState("找不到偏移：RoundRespawn_Offset");
 
     int iByteMatch = hGameData.GetOffset("RoundRespawn_Byte");
     if (iByteMatch == -1)
-        SetFailState("Failed to find byte: RoundRespawn_Byte");
+        SetFailState("找不到字节：RoundRespawn_Byte");
 
     g_pStatsCondition = hGameData.GetMemSig("CTerrorPlayer::RoundRespawn");
     if (!g_pStatsCondition)
-        SetFailState("Failed to find address: CTerrorPlayer::RoundRespawn");
+        SetFailState("找不到地址：CTerrorPlayer::RoundRespawn");
 
     g_pStatsCondition += view_as<Address>(iOffset);
     int iByteOrigin = LoadFromAddress(g_pStatsCondition, NumberType_Int8);
     if (iByteOrigin != iByteMatch)
-        SetFailState("Failed to load 'CTerrorPlayer::RoundRespawn', byte mis-match @ %d (0x%02X != 0x%02X)", iOffset, iByteOrigin, iByteMatch);
+        SetFailState("加载 'CTerrorPlayer::RoundRespawn' 失败，字节不匹配 @ %d（0x%02X != 0x%02X）", iOffset, iByteOrigin, iByteMatch);
 }
 
 // https://forums.alliedmods.net/showthread.php?t=323220
@@ -2800,7 +2800,7 @@ Handle PrepCreateBotCallFromAddress(StringMap SiFuncHashMap, const char[] SIName
     Address pAddr;
     StartPrepSDKCall(SDKCall_Static);
     if (!SiFuncHashMap.GetValue(SIName, pAddr) || !PrepSDKCall_SetAddress(pAddr))
-        SetFailState("Unable to find NextBotCreatePlayer<%s> address in memory.", SIName);
+        SetFailState("在内存中找不到 NextBotCreatePlayer<%s> 的地址。", SIName);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     return EndPrepSDKCall();
@@ -2809,123 +2809,123 @@ Handle PrepCreateBotCallFromAddress(StringMap SiFuncHashMap, const char[] SIName
 void PrepWindowsCreateBotCalls(Address pJumpTableAddr)
 {
     StringMap hashMap = new StringMap();
-    // We have the address of the jump table, starting at the first PUSH instruction of the
-    // PUSH mem32 (5 bytes)
-    // CALL rel32 (5 bytes)
-    // JUMP rel8 (2 bytes)
-    // repeated pattern.
+    // 我们已经拿到跳转表的地址：它从第一个 PUSH 指令开始，按以下模式重复：
+    // PUSH mem32（5 字节）
+    // CALL rel32（5 字节）
+    // JUMP rel8（2 字节）
+    // 反复出现。
 
-    // Each push is pushing the address of a string onto the stack. Let's grab these strings to identify each case.
-    // "Hunter" / "Smoker" / etc.
+    // 每个 PUSH 都是把某个字符串的地址压栈。我们取出这些字符串，以识别各个 case。
+    // 例如 "Hunter" / "Smoker" 等。
     for (int i; i < 7; i++)
     {
-        // 12 bytes in PUSH32, CALL32, JMP8.
+        // PUSH32、CALL32、JMP8 合计 12 字节。
         Address pCaseBase     = pJumpTableAddr + view_as<Address>(i * 12);
         Address pSIStringAddr = view_as<Address>(LoadFromAddress(pCaseBase + view_as<Address>(1), NumberType_Int32));
         char    SIName[32];
         LoadStringFromAdddress(pSIStringAddr, SIName, sizeof SIName);
 
-        Address pFuncRefAddr                 = pCaseBase + view_as<Address>(6);    // 2nd byte of call, 5+1 byte offset.
+        Address pFuncRefAddr                 = pCaseBase + view_as<Address>(6);    // CALL 的第 2 字节，5+1 字节偏移。
         int     funcRelOffset                = LoadFromAddress(pFuncRefAddr, NumberType_Int32);
-        Address pCallOffsetBase              = pCaseBase + view_as<Address>(10);    // first byte of next instruction after the CALL instruction
+        Address pCallOffsetBase              = pCaseBase + view_as<Address>(10);    // CALL 指令之后下一条指令的首字节
         Address pNextBotCreatePlayerBotTAddr = pCallOffsetBase + view_as<Address>(funcRelOffset);
-        DebugPrint("Found NextBotCreatePlayerBot<%s>() @ %08x", SIName, pNextBotCreatePlayerBotTAddr);
+        DebugPrint("找到 NextBotCreatePlayerBot<%s>() @ %08x", SIName, pNextBotCreatePlayerBotTAddr);
         hashMap.SetValue(SIName, pNextBotCreatePlayerBotTAddr);
     }
 
     g_hSDK_NextBotCreatePlayerBot_Smoker = PrepCreateBotCallFromAddress(hashMap, "Smoker");
     if (!g_hSDK_NextBotCreatePlayerBot_Smoker)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateSmoker);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateSmoker);
 
     g_hSDK_NextBotCreatePlayerBot_Boomer = PrepCreateBotCallFromAddress(hashMap, "Boomer");
     if (!g_hSDK_NextBotCreatePlayerBot_Boomer)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateBoomer);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateBoomer);
 
     g_hSDK_NextBotCreatePlayerBot_Hunter = PrepCreateBotCallFromAddress(hashMap, "Hunter");
     if (!g_hSDK_NextBotCreatePlayerBot_Hunter)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateHunter);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateHunter);
 
     g_hSDK_NextBotCreatePlayerBot_Spitter = PrepCreateBotCallFromAddress(hashMap, "Spitter");
     if (!g_hSDK_NextBotCreatePlayerBot_Spitter)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateSpitter);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateSpitter);
 
     g_hSDK_NextBotCreatePlayerBot_Jockey = PrepCreateBotCallFromAddress(hashMap, "Jockey");
     if (!g_hSDK_NextBotCreatePlayerBot_Jockey)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateJockey);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateJockey);
 
     g_hSDK_NextBotCreatePlayerBot_Charger = PrepCreateBotCallFromAddress(hashMap, "Charger");
     if (!g_hSDK_NextBotCreatePlayerBot_Charger)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateCharger);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateCharger);
 
     g_hSDK_NextBotCreatePlayerBot_Tank = PrepCreateBotCallFromAddress(hashMap, "Tank");
     if (!g_hSDK_NextBotCreatePlayerBot_Tank)
-        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateTank);
+        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateTank);
 }
 
 void PrepLinuxCreateBotCalls(GameData hGameData = null)
 {
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateSmoker))
-        SetFailState("Failed to find signature: %s", NAME_CreateSmoker);
+        SetFailState("找不到签名：%s", NAME_CreateSmoker);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Smoker = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Smoker)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateSmoker);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateSmoker);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateBoomer))
-        SetFailState("Failed to find signature: %s", NAME_CreateBoomer);
+        SetFailState("找不到签名：%s", NAME_CreateBoomer);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Boomer = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Boomer)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateBoomer);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateBoomer);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateHunter))
-        SetFailState("Failed to find signature: %s", NAME_CreateHunter);
+        SetFailState("找不到签名：%s", NAME_CreateHunter);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Hunter = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Hunter)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateHunter);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateHunter);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateSpitter))
-        SetFailState("Failed to find signature: %s", NAME_CreateSpitter);
+        SetFailState("找不到签名：%s", NAME_CreateSpitter);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Spitter = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Spitter)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateSpitter);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateSpitter);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateJockey))
-        SetFailState("Failed to find signature: %s", NAME_CreateJockey);
+        SetFailState("找不到签名：%s", NAME_CreateJockey);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Jockey = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Jockey)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateJockey);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateJockey);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateCharger))
-        SetFailState("Failed to find signature: %s", NAME_CreateCharger);
+        SetFailState("找不到签名：%s", NAME_CreateCharger);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Charger = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Charger)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateCharger);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateCharger);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateTank))
-        SetFailState("Failed to find signature: %s", NAME_CreateTank);
+        SetFailState("找不到签名：%s", NAME_CreateTank);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Tank = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Tank)
-        SetFailState("Failed to create SDKCall: %s", NAME_CreateTank);
+        SetFailState("创建 SDKCall 失败：%s", NAME_CreateTank);
 }
 
 public Action L4D_OnGrabWithTongue(int victim, int attacker)
@@ -2965,20 +2965,20 @@ public Action L4D2_OnPummelVictim(int attacker, int victim)
     if (!g_bIgnoreAbility[victim])
         return Plugin_Continue;
 
-    // from "left4dhooks_test.sp"
+    // 来自 "left4dhooks_test.sp"
     DataPack dPack = new DataPack();
     dPack.WriteCell(GetClientUserId(attacker));
     dPack.WriteCell(GetClientUserId(victim));
     RequestFrame(OnPummelTeleport, dPack);
 
-    // The following 2 lines block the stumble animation (already enabled):
+    // 下面两行用于屏蔽踉跄动画（已启用）：
     AnimHookEnable(victim, OnPummelOnAnimPre, INVALID_FUNCTION);
     CreateTimer(0.3, TimerOnPummelResetAnim, victim);
 
     return Plugin_Handled;
 }
 
-// To fix getting stuck use this:
+// 为解决卡住不动的问题，使用下面的做法：
 void OnPummelTeleport(DataPack dPack)
 {
     dPack.Reset();
@@ -3000,7 +3000,7 @@ void OnPummelTeleport(DataPack dPack)
     AcceptEntityInput(victim, "ClearParent");
 }
 
-// To block the stumble animation use the next two functions:
+// 要屏蔽踉跄动画，使用下面两个函数：
 Action OnPummelOnAnimPre(int client, int &anim)
 {
     if (anim == L4D2_ACT_TERROR_SLAMMED_WALL || anim == L4D2_ACT_TERROR_SLAMMED_GROUND)
@@ -3012,7 +3012,7 @@ Action OnPummelOnAnimPre(int client, int &anim)
     return Plugin_Continue;
 }
 
-// Don't need client userID since it's not going to be validated just removed
+// 不需要校验客户端 userID，因为这里只是直接移除，不会做验证
 Action TimerOnPummelResetAnim(Handle timer, any victim)
 {
     AnimHookDisable(victim, OnPummelOnAnimPre);
@@ -3021,11 +3021,11 @@ Action TimerOnPummelResetAnim(Handle timer, any victim)
 }
 
 // ====================================================================================================
-//					WEAPON HANDLING
+//					武器处理
 // ====================================================================================================
 public void WH_OnMeleeSwing(int client, int weapon, float &speedmodifier)
 {
-    speedmodifier = SpeedModifier(client, speedmodifier);    // send speedmodifier to be modified
+    speedmodifier = SpeedModifier(client, speedmodifier);    // 传入 speedmodifier 供后续修改
 }
 
 public void WH_OnStartThrow(int client, int weapon, L4D2WeaponType weapontype, float &speedmodifier)
@@ -3062,7 +3062,7 @@ public void WH_OnDeployModifier(int client, int weapon, L4D2WeaponType weapontyp
 float SpeedModifier(int client, float speedmodifier)
 {
     if (g_fSpeedUp[client] > 1.0)
-        speedmodifier = speedmodifier * g_fSpeedUp[client];    // multiply current modifier to not overwrite any existing modifiers already
+        speedmodifier = speedmodifier * g_fSpeedUp[client];    // 在现有倍率上相乘，避免覆盖已有的任何倍率修正
 
     return speedmodifier;
 }

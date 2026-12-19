@@ -179,7 +179,7 @@ MRESReturn DD_IsHumanSpectatorValid_Pre(Address pThis, DHookReturn hReturn, DHoo
     if (!client)
         return MRES_Ignored;
 
-    TRFLog("[TransitionWrestFix] protect placeholder Bot=%d userid=%d client=%d (connected=%d inGame=%d)",
+    TRFLog("[TransitionWrestFix] 保护占位 Bot=%d userid=%d client=%d (connected=%d inGame=%d)",
            bot, userid, client,
            IsClientConnected(client) ? 1 : 0,
            IsClientInGame(client) ? 1 : 0);

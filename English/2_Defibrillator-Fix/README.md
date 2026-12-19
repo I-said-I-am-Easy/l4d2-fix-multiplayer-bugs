@@ -9,7 +9,7 @@
 
 > Fixes the issue where the defibrillator revives the wrong survivor by character index.
 
-Plugin file: `l4d2_defibrillator_fix.smx`　Source: `l4d2_defibrillator_fix.sp`　gamedata: `l4d2_defibrillator_fix.txt`
+Plugin file: `l4d2_defibrillator_fix.smx` Source: `l4d2_defibrillator_fix.sp` gamedata: `l4d2_defibrillator_fix.txt`
 
 ## Supported Environment
 

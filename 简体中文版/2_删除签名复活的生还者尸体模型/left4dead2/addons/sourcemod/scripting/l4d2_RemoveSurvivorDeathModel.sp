@@ -25,7 +25,7 @@
  *
  */
 #pragma semicolon 1
-//強制1.7以後的新語法
+// 强制 1.7 以后的新语法
 #pragma newdecls required
 #include <sourcemod>
 #include <dhooks>
@@ -61,11 +61,11 @@ public void OnPluginStart()
     char buffer[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, buffer, sizeof buffer, "gamedata/%s.txt", GAMEDATA);
     if (!FileExists(buffer))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", buffer);
+        SetFailState("\n==========\n缺少必需的文件：\"%s\"\n==========", buffer);
 
     GameData hGameData = new GameData(GAMEDATA);
     if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
+        SetFailState("加载 \"%s.txt\" gamedata 失败。", GAMEDATA);
 
     CreateDetour(hGameData, OnRoundRespawn_Post, "CTerrorPlayer::RoundRespawn", true);
 
@@ -85,10 +85,10 @@ stock void CreateDetour(Handle gameData, DHookCallback CallBack, const char[] sN
 {
     Handle hDetour = DHookCreateFromConf(gameData, sName);
     if (!hDetour)
-        SetFailState("Failed to find \"%s\" signature.", sName);
+        SetFailState("找不到 \"%s\" 签名。", sName);
 
     if (!DHookEnableDetour(hDetour, post, CallBack))
-        SetFailState("Failed to detour \"%s\".", sName);
+        SetFailState("无法挂钩 \"%s\"。", sName);
 
     delete hDetour;
 }

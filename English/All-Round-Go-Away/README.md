@@ -7,7 +7,7 @@
 - Plugin: `All_round_go_away.smx`
 - Source: `All_round_go_away.sp`
 - Version: `1.0`
-- Author: 小燐RM; Modification: Easy
+- Author: XiaolinRM; Modification: Easy
 
 ## Supported Environment
 

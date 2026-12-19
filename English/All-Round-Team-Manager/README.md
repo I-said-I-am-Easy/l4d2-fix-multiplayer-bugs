@@ -11,7 +11,7 @@
 
 > All-round campaign server team management
 
-Plugin file: `All_round_team_manager.smx`　Source: `All_round_team_manager.sp`　gamedata: `All_round_team_manager.txt`
+Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
 ## Supported Environment
 

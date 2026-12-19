@@ -1,4 +1,4 @@
-# [L4D2] 一代与二代的角色槽位镜像处理
+# [L4D2] Survivor Slot Mirror
 
 > Cross-Generation Survivor Slot Mirror (Survivor Slot Mirror)
 
@@ -6,7 +6,7 @@
 
 > Mirrors L4D1/L4D2 character selectors by the correct counterpart pairing: L4D1 maps carry L4D2 survivors along, and L4D2 maps make cameras/positions/teleports cover L4D1 survivors.
 
-Plugin: `l4d2_survivor_slot_mirror.smx`　Source: `l4d2_survivor_slot_mirror.sp`　gamedata: `l4d2_survivor_slot_mirror.txt`
+Plugin: `l4d2_survivor_slot_mirror.smx` | Source: `l4d2_survivor_slot_mirror.sp` | gamedata: `l4d2_survivor_slot_mirror.txt`
 
 Current version: **1.2.10**
 
@@ -115,7 +115,7 @@ Controlled by `l4d2_slotmirror_borrow_positions` (default 1).
 | `l4d2_slotmirror_batch_fill` | `0` | After a teleport batch, fill survivors that were neither directly targeted by the map nor covered by counterpart mirroring to the batch's last position (0: off, avoids dragging the team \| 1: on (not recommended unless necessary)) |
 
 > **Batch filling vs counterpart mirroring**
-> Normal `镜像排队` / `镜像执行` logs are counterpart mirroring: when the map teleports a character, the plugin sends its L4D1/L4D2 counterpart to the same position; this is not controlled by `batch_fill`.
+> Normal `mirror queued` / `mirror executing` logs are counterpart mirroring: when the map teleports a character, the plugin sends its L4D1/L4D2 counterpart to the same position; this is not controlled by `batch_fill`.
 > `batch_fill` only handles survivors that were neither directly teleported by the map nor covered by counterpart mirroring. When enabled, after the batch ends these remaining survivors are sent to the batch's last teleport position. The fill behavior itself predates 1.2.2; 1.2.2 added the cvar and turned it off by default. **It is not recommended unless necessary**, as it may drag survivors into an area they should not enter.
 
 Default cfg path in the open-source package:
@@ -239,8 +239,8 @@ Test environment:
 ## VII. Testing Checklist
 
 1. **saltwell_3_d, 8 / >8 players after wipe/restart**:
-   - every survivor without a primary slot should log `站位借用角色`;
-   - `ForceSurvivorPositions 显示名映射（对位）` should cover every L4D1/extra copy;
+   - every survivor without a primary slot should log `position-borrowing role`;
+   - `ForceSurvivorPositions display-name mapping (counterpart)` should cover every L4D1/extra copy;
    - the map should no longer jump straight into the Easter egg.
 2. **8-character mixed team**:
    - native L4D2 owns slots, L4D1 is mirrored; `FindEntityByName`, teleports, camera and positions work by counterpart;
@@ -261,7 +261,7 @@ Test environment:
 - **1.2.9**: `L4D2_GetSurvivorSetMap` now waits for `L4D_HasMapStarted` before reading, avoiding exceptions when Left4DHooks addresses are not ready; added `OnMapEnd` runtime cleanup so stale timers/camera state do not touch entities during map transitions.
 - **1.2.8**: updated the `batch_fill` description to state it is not recommended unless necessary; documented the early unnamed-position cleanup mistake around `SurvivorName`/`targetname` in the README.
 - **1.2.7**: removed the old deprecated cvar registration and config entry.
-- **1.2.6**: formally renamed the plugin to "一代与二代的角色槽位镜像处理"; clarified the difference between `batch_fill` and counterpart mirroring.
+- **1.2.6**: formally renamed the plugin to "Survivor Slot Mirror"; clarified the difference between `batch_fill` and counterpart mirroring.
 - **1.2.5**: added `l4d2_slotmirror_camera`; removed the deprecated finale-stage hook and `OnFinaleEscapeStart` signature; cleaned stale comments; completed Windows 2243 signatures and the viewmodel recovery fallback.
 - **1.2.4**: added `l4d2_slotmirror_borrow_positions`; all unassigned/>8 counterparts and copies borrow named positions.
 - **1.2.3**: same-frame selector burst truncation now lasts only the current frame and recovers next frame.

@@ -10,7 +10,7 @@
 
 > Manages the engine's character index pool (L4D1/L4D2) (supports fully dynamic switching, cvar changes take effect immediately, no need to reload the map), and provides a query interface for other plugins
 
-Plugin file: `l4d2_survivor_set_manager.smx`　Source: `l4d2_survivor_set_manager.sp`　gamedata: `l4d2_survivor_set_manager.txt`
+Plugin file: `l4d2_survivor_set_manager.smx` Source: `l4d2_survivor_set_manager.sp` gamedata: `l4d2_survivor_set_manager.txt`
 
 ## Supported Environment
 

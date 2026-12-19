@@ -83,7 +83,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_transition_wrest_fix.sp 
 - 打开 `l4d2_transition_wrest_fix_debug 1` 后，日志应出现类似内容：
 
 ```text
-[TransitionWrestFix] protect placeholder Bot=... userid=... client=... (connected=1 inGame=0)
+[TransitionWrestFix] 保护占位 Bot=... userid=... client=... (connected=1 inGame=0)
 [TransitionWrestFix] 占位 Bot 已创建 → 提前恢复其余过渡 Bot（进服玩家将接管 Bot 而非直接加入）
 ```
 

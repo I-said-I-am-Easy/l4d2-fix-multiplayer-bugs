@@ -277,7 +277,7 @@ bool      g_bStartAreaUnsafe;          // 本图起点被判定为"没有安全�
 bool      g_bLeftSafeAreaAnnounced;    // 本图是否已经提示过"生还者已离开安全区域"
 
 // ---- 老玩家处置模块状态机 ----
-int       g_iOldPhaseState;                       // OLD_PHASE_OFF / OLD_PHASE_WAIT
+int       g_iOldPhaseState;                       // 老玩家处置状态：OLD_PHASE_OFF / OLD_PHASE_WAIT
 Handle    g_hOldPhaseTimer;                       // 每秒检查定时器
 int       g_iOldPhaseTicks;                       // 检查已经持续了多少秒（上限 = Cvar_OldProcessCheckTime）
 int       g_iOldPlayerTotal;                      // 本图需要处置的老玩家数量（用于日志与"开服"判定）
@@ -909,8 +909,8 @@ bool IsClientPinnedBySpecialInfected(int client)
     return (GetEntPropEnt(client, Prop_Send, "m_pounceAttacker") > 0      // Hunter
             || GetEntPropEnt(client, Prop_Send, "m_jockeyAttacker") > 0   // Jockey
             || GetEntPropEnt(client, Prop_Send, "m_tongueOwner") > 0      // Smoker
-            || GetEntPropEnt(client, Prop_Send, "m_carryAttacker") > 0    // Charger carry
-            || GetEntPropEnt(client, Prop_Send, "m_pummelAttacker") > 0); // Charger pummel
+            || GetEntPropEnt(client, Prop_Send, "m_carryAttacker") > 0    // Charger 抓取（carry）
+            || GetEntPropEnt(client, Prop_Send, "m_pummelAttacker") > 0); // Charger 连续重击（pummel）
 }
 
 /**
@@ -2152,7 +2152,7 @@ void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
     if (newTeam == TEAM_SURVIVOR || newTeam == TEAM_INFECTED)
         ClearJoinMarks(client);
 
-    DebugLog("[PlayerTeam] client=%d %d -> %d auto=%d old=%d blocked=%d tags=%d",
+    DebugLog("[PlayerTeam] 玩家阵营事件：client=%d %d -> %d auto=%d old=%d blocked=%d tags=%d",
              client, oldTeam, newTeam, g_bAutoTeamChange[client], g_bIsOldPlayer[client],
              g_bBlockedOnce[client], g_iTags[client]);
 
@@ -2585,7 +2585,7 @@ void TPrintHintS(int client, const char[] phrase, const char[] s1)
 }
 
 /**
- * Broadcast the AFK kick message with a time string localized for each recipient.
+ * 广播 AFK 踢出消息，时间为每个接收者本地化后的字符串。
  */
 void TPrintChatAllAfkKicked(int target, float duration)
 {
@@ -2778,11 +2778,11 @@ void NormalizeSpectatorMovement(int client)
     if (GetClientTeam(client) != TEAM_SPECTATOR)
         return;
 
-    DebugLog("[Spectator] client=%d team=%d solid=%d flags=0x%X StartObserverMode=%s",
+    DebugLog("[Spectator] 旁观者状态：client=%d team=%d solid=%d flags=0x%X StartObserverMode=%s",
              client, GetClientTeam(client),
              HasEntProp(client, Prop_Send, "m_nSolidType") ? GetEntProp(client, Prop_Send, "m_nSolidType") : -1,
              HasEntProp(client, Prop_Send, "m_usSolidFlags") ? GetEntProp(client, Prop_Send, "m_usSolidFlags") : -1,
-             (g_hSDK_CBasePlayer_StartObserverMode != null) ? "yes" : "no");
+             (g_hSDK_CBasePlayer_StartObserverMode != null) ? "是" : "否");
 
     if (g_hSDK_CBasePlayer_StartObserverMode != null)
     {
@@ -2855,7 +2855,7 @@ void TeleportSpectatorToView(int client)
         GetEntPropVector(spawn, Prop_Data, "m_angRotation", ang);
     }
 
-    DebugLog("[Spectator] teleport client=%d target=%d pos=%.0f %.0f %.0f",
+    DebugLog("[Spectator] 传送 client=%d target=%d pos=%.0f %.0f %.0f",
              client, target, pos[0], pos[1], pos[2]);
 
     TeleportEntity(client, pos, ang, NULL_VECTOR);
@@ -2895,7 +2895,7 @@ void SetPlayerObserverMode(int client, int mode)
  */
 public Action Cmd_CollState(int client, int args)
 {
-    PrintToServer("===== sm_collstate =====");
+    PrintToServer("===== 碰撞状态（sm_collstate） =====");
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2926,7 +2926,7 @@ public Action Cmd_CollState(int client, int args)
         GetClientName(i, name, sizeof name);
 
         PrintToServer("  [%d] %-20s %s team=%d solid=%d flags=0x%X group=%d specUid=%d move=%d obs=%d",
-                      i, name, IsFakeClient(i) ? "(bot)" : "(玩家)",
+                      i, name, IsFakeClient(i) ? "(机器人)" : "(玩家)",
                       team, solid, flags, group, specUid,
                       GetEntityMoveType(i),
                       HasEntProp(i, Prop_Send, "m_iObserverMode") ? GetEntProp(i, Prop_Send, "m_iObserverMode") : -1);
@@ -2948,7 +2948,7 @@ public Action Cmd_AfkState(int client, int args)
     int   threshold = g_iCvars[Cvar_AfkTimeoutOverride];
     float now       = GetEngineTime();
 
-    PrintToServer("===== sm_afk_state =====");
+    PrintToServer("===== AFK 状态（sm_afk_state） =====");
     PrintToServer("阈值(All_round_director_afk_timeout) = %d %s",
                   threshold, (threshold <= 0) ? "❌ 为 0：Timer_AfkCheck 直接 return，AFK 逻辑不执行！" : "");
     PrintToServer("定时器 = %s", (g_hAfkCheckTimer != null) ? "运行中 ✅" : "❌ 已停止");
@@ -3665,7 +3665,7 @@ void SnapshotIdlePlayers(const char[] reason)
         if (bot != 0 && g_hSDK_SurvivorBot_ResetHumanSpectator != null)
         {
             SDKCall(g_hSDK_SurvivorBot_ResetHumanSpectator, bot);
-            DebugLog("[Unify] %s: 解除闲置者 client=%d 与 Bot=%d 的绑定", reason, i, bot);
+            DebugLog("[Unify] %s：解除闲置者 client=%d 与 Bot=%d 的绑定", reason, i, bot);
         }
 
         char id[64];
@@ -3684,7 +3684,7 @@ void SnapshotIdlePlayers(const char[] reason)
         }
     }
 
-    DebugLog("[Unify] %s: 记录 %d 名闲置者快照", reason, g_hVoteIdleSnapshot.Size);
+    DebugLog("[Unify] %s：记录 %d 名闲置者快照", reason, g_hVoteIdleSnapshot.Size);
 }
 
 /**
@@ -3695,7 +3695,7 @@ void SnapshotIdlePlayers(const char[] reason)
 Action Command_ChangeLevel(int client, const char[] command, int argc)
 {
     if (!g_bUnifyFinalized)
-        FinalizePlayerTables("changelevel command");
+        FinalizePlayerTables("changelevel 命令");
 
     return Plugin_Continue;
 }
@@ -4427,7 +4427,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
     // OnSavingEntities 阶段引擎客户端仍然有效；changelevel 命令尚未真正执行，玩家仍在线；
     // 这两个阶段可以安全刷新缓存（含闲置者状态），其余关图阶段实体可能已失效，只读缓存。
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
-                    || StrEqual(reason, "changelevel command");
+                    || StrEqual(reason, "changelevel 命令");
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -4465,7 +4465,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
             continue;
 
         dst.SetValue(g_sCachedIdentifier[i], team);
-        DebugLog("[Unify] %s: client=%d %s team=%d", reason, i, g_sCachedIdentifier[i], team);
+        DebugLog("[Unify] 记录：%s，client=%d %s team=%d", reason, i, g_sCachedIdentifier[i], team);
     }
 }
 
@@ -4885,10 +4885,10 @@ public void SpawnCheck()
              iSurvivor, iHumanSurvivor, iSurvivorLimit, g_bRestoringTeams, IsCampaignScenario());
 
     if (iSurvivor > iSurvivorMax)
-        PrintToConsoleAll("Kicking %d bot(s)", iSurvivor - iSurvivorMax);
+        PrintToConsoleAll("正在踢出 %d 个 Bot", iSurvivor - iSurvivorMax);
 
     if (iSurvivor < iSurvivorLimit)
-        PrintToConsoleAll("Spawning %d bot(s)", iSurvivorLimit - iSurvivor);
+        PrintToConsoleAll("正在生成 %d 个 Bot", iSurvivorLimit - iSurvivor);
 
     // 【本函数严格沿用 bots.sp 原版逻辑：踢与增成对执行，不做任何场景特判】
     //   为什么不再加"过关恢复窗口内禁止创建/踢出"这类特判：
@@ -4959,7 +4959,7 @@ void KickUnusedSurBot()
     {
         // 彻底删除 Bot 的所有装备，防止被踢后掉落装备
         StripAllWeapons(bot);
-        KickClient(bot, "Kicking Useless Client.");
+        KickClient(bot, "踢出多余的 Bot 客户端。");
 
         // ★ 删除完成：按 All_round_setleast 决定是否整理一次角色
         if (g_iCvars[Cvar_SetLeast] == 1)
@@ -5119,7 +5119,7 @@ int SpawnSurBot()
     int teamCount = GetTeamPlayers(TEAM_SURVIVOR, true);
     if (target > 0 && (current >= target || teamCount >= target))
     {
-        PrintToServer("[All_round_team_manager] SpawnSurBot blocked: target=%d current=%d team=%d",
+        PrintToServer("[All_round_team_manager] SpawnSurBot 被拦截：target=%d current=%d team=%d",
                       target, current, teamCount);
         return -1;
     }
@@ -5177,18 +5177,18 @@ void InitData()
     char buffer[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, buffer, sizeof buffer, "gamedata/%s.txt", GAMEDATA);
     if (!FileExists(buffer))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", buffer);
+        SetFailState("\n==========\n缺少必需的文件：\"%s\"\n==========", buffer);
 
     GameData hGameData = new GameData(GAMEDATA);
     if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
+        SetFailState("加载 \"%s.txt\" gamedata 失败。", GAMEDATA);
 
     g_bWindowsServer = (hGameData.GetOffset("OS") == 0);
 
     // 获取 CDirector 全局实例地址
     g_pDirector = hGameData.GetAddress("CDirector");
     if (!g_pDirector)
-        SetFailState("Failed to find address: \"CDirector\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到地址：\"CDirector\" (%s)", PLUGIN_VERSION);
 
     // 获取关卡过渡时保存的 Bot 数量地址。
     // 2243 与 2155 的 Linux RestoreTransitionedSurvivorBots 指令布局不同：
@@ -5201,7 +5201,7 @@ void InitData()
     {
         Address pRestoreTransitioned = hGameData.GetMemSig("RestoreTransitionedSurvivorBots");
         if (!pRestoreTransitioned)
-            SetFailState("Failed to find signature: \"RestoreTransitionedSurvivorBots\" (%s)", PLUGIN_VERSION);
+            SetFailState("找不到签名：\"RestoreTransitionedSurvivorBots\" (%s)", PLUGIN_VERSION);
 
         // 函数内部稳定字节（位于 Detour 改写范围之外）：
         //   2155：+16 = 75 0E 83 C4 3C，+21 = 5B 5E 5F 5D C3
@@ -5243,7 +5243,7 @@ void InitData()
         }
 
         if (!bIs2155 && !bIs2243)
-            PrintToServer("[All_round_team_manager] Warning: unknown RestoreTransitionedSurvivorBots layout; assuming 2243.");
+            PrintToServer("[All_round_team_manager] 警告：未知的 RestoreTransitionedSurvivorBots 布局，按 2243 处理。");
 
         if (bIs2155)
             g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount_2155");
@@ -5255,12 +5255,12 @@ void InitData()
         g_pSavedSurvivorBotsCount = hGameData.GetAddress("SavedSurvivorBotsCount");
     }
     if (!g_pSavedSurvivorBotsCount)
-        SetFailState("Failed to find address: \"SavedSurvivorBotsCount\"");
+        SetFailState("找不到地址：\"SavedSurvivorBotsCount\"");
 
     // 获取 RestartScenarioTimer 偏移，用于检测结局状态
     RestartScenarioTimer = hGameData.GetOffset("RestartScenarioTimer");
     if (RestartScenarioTimer == -1)
-        SetFailState("Failed to find offset: \"RestartScenarioTimer\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到偏移：\"RestartScenarioTimer\" (%s)", PLUGIN_VERSION);
 
     // 初始化武器相关内存偏移（基于 m_knockdownTimer 计算）
     int m_knockdownTimer = FindSendPropInfo("CTerrorPlayer", "m_knockdownTimer");
@@ -5273,46 +5273,46 @@ void InitData()
     StartPrepSDKCall(SDKCall_Static);
     Address addr = hGameData.GetMemSig("NextBotCreatePlayerBot<SurvivorBot>");
     if (!addr)
-        SetFailState("Failed to find address: \"NextBotCreatePlayerBot<SurvivorBot>\" in \"CDirector::AddSurvivorBot\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到地址：\"NextBotCreatePlayerBot<SurvivorBot>\"，位置 \"CDirector::AddSurvivorBot\" (%s)", PLUGIN_VERSION);
 
     // Windows 下需要计算相对跳转地址，Linux 下直接使用
     if (!hGameData.GetOffset("OS"))
     {
         Address offset = view_as<Address>(LoadFromAddress(addr + view_as<Address>(1), NumberType_Int32));
         if (!offset)
-            SetFailState("Failed to find address: \"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
+            SetFailState("找不到地址：\"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
 
         addr += offset + view_as<Address>(5);    // 5 = call 指令长度
     }
     if (!PrepSDKCall_SetAddress(addr))
-        SetFailState("Failed to find address: \"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到地址：\"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);          // 参数：Bot 名称（传空字符串）
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);    // 返回值：CBasePlayer 指针
     if (!(g_hSDK_NextBotCreatePlayerBot_SurvivorBot = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"NextBotCreatePlayerBot<SurvivorBot>\" (%s)", PLUGIN_VERSION);
 
     // ---------- SDKCall: 复活玩家 ----------
     StartPrepSDKCall(SDKCall_Player);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CTerrorPlayer::RoundRespawn"))
-        SetFailState("Failed to find signature: \"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到签名：\"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
     if (!(g_hSDK_CTerrorPlayer_RoundRespawn = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
 
     // ---------- SDKCall: 检测导演系统过渡状态 ----------
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CDirector::IsInTransition"))
-        SetFailState("Failed to find signature: \"CDirector::IsInTransition\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到签名：\"CDirector::IsInTransition\" (%s)", PLUGIN_VERSION);
     PrepSDKCall_SetReturnInfo(SDKType_Bool, SDKPass_Plain);
     if (!(g_hSDK_CDirector_IsInTransition = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CDirector::IsInTransition\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"CDirector::IsInTransition\" (%s)", PLUGIN_VERSION);
 
     // ---------- SDKCall: 设置人类旁观者附属到 Bot ----------
     StartPrepSDKCall(SDKCall_Player);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "SurvivorBot::SetHumanSpectator"))
-        SetFailState("Failed to find signature: \"SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到签名：\"SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
     PrepSDKCall_AddParameter(SDKType_CBasePlayer, SDKPass_Pointer);
     if (!(g_hSDK_SurvivorBot_SetHumanSpectator = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"SurvivorBot::SetHumanSpectator\" (%s)", PLUGIN_VERSION);
 
     // ---------- SDKCall: 解除人类旁观者附属（引擎自带的复位函数）----------
     //   【为什么必须用引擎函数而不是手写 SetEntProp】
@@ -5322,9 +5322,9 @@ void InitData()
     //   ResetHumanSpectator 会把三个字段一起复位并标记 edict 变更，由引擎统一回收。
     StartPrepSDKCall(SDKCall_Player);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "SurvivorBot::ResetHumanSpectator"))
-        SetFailState("Failed to find signature: \"SurvivorBot::ResetHumanSpectator\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到签名：\"SurvivorBot::ResetHumanSpectator\" (%s)", PLUGIN_VERSION);
     if (!(g_hSDK_SurvivorBot_ResetHumanSpectator = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"SurvivorBot::ResetHumanSpectator\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"SurvivorBot::ResetHumanSpectator\" (%s)", PLUGIN_VERSION);
 
     // ---------- SDKCall: 设置观察者模式（引擎正规接口）----------
     //   【为什么必须用引擎函数而不是写网络属性】
@@ -5346,7 +5346,7 @@ void InitData()
             LogError("创建 SDKCall CBasePlayer::SetObserverMode 失败，回退为属性写法");
     }
 
-    // ---------- SDKCall: CBasePlayer::StartObserverMode(int) ----------
+    // ---------- SDKCall: 启动观察者模式 CBasePlayer::StartObserverMode(int) ----------
     StartPrepSDKCall(SDKCall_Player);
     if (PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CBasePlayer::StartObserverMode"))
     {
@@ -5365,10 +5365,10 @@ void InitData()
     // ---------- SDKCall: 接管 Bot ----------
     StartPrepSDKCall(SDKCall_Player);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CTerrorPlayer::TakeOverBot"))
-        SetFailState("Failed to find signature: \"CTerrorPlayer::TakeOverBot\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到签名：\"CTerrorPlayer::TakeOverBot\" (%s)", PLUGIN_VERSION);
     PrepSDKCall_AddParameter(SDKType_Bool, SDKPass_Plain);
     if (!(g_hSDK_CTerrorPlayer_TakeOverBot = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CTerrorPlayer::TakeOverBot\" (%s)", PLUGIN_VERSION);
+        SetFailState("创建 SDKCall 失败：\"CTerrorPlayer::TakeOverBot\" (%s)", PLUGIN_VERSION);
 
     // 初始化内存补丁（用于绕过复活限制）
     InitPatchs(hGameData);
@@ -5387,15 +5387,15 @@ void InitPatchs(GameData hGameData = null)
 {
     int iOffset = hGameData.GetOffset("RoundRespawn_Offset");
     if (iOffset == -1)
-        SetFailState("Failed to find offset: \"RoundRespawn_Offset\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到偏移：\"RoundRespawn_Offset\" (%s)", PLUGIN_VERSION);
 
     int iByteMatch = hGameData.GetOffset("RoundRespawn_Byte");
     if (iByteMatch == -1)
-        SetFailState("Failed to find byte: \"RoundRespawn_Byte\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到字节：\"RoundRespawn_Byte\" (%s)", PLUGIN_VERSION);
 
     g_pStatsCondition = hGameData.GetMemSig("CTerrorPlayer::RoundRespawn");
     if (!g_pStatsCondition)
-        SetFailState("Failed to find address: \"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
+        SetFailState("找不到地址：\"CTerrorPlayer::RoundRespawn\" (%s)", PLUGIN_VERSION);
 
     // 计算目标地址：函数起始 + 偏移
     g_pStatsCondition += view_as<Address>(iOffset);
@@ -5403,7 +5403,7 @@ void InitPatchs(GameData hGameData = null)
     // 校验当前字节是否与预期一致（防止游戏更新后 Patch 错误位置）
     int iByteOrigin = LoadFromAddress(g_pStatsCondition, NumberType_Int8);
     if (iByteOrigin != iByteMatch)
-        SetFailState("Failed to load \"CTerrorPlayer::RoundRespawn\", byte mis-match @ %d (0x%02X != 0x%02X) (%s)", iOffset, iByteOrigin, iByteMatch, PLUGIN_VERSION);
+        SetFailState("加载 \"CTerrorPlayer::RoundRespawn\" 失败，字节不匹配 @ %d（0x%02X != 0x%02X）(%s)", iOffset, iByteOrigin, iByteMatch, PLUGIN_VERSION);
 
     // 定位"FLOW IS BROKEN"报错的判断指令（独立于上面，失败只记日志不阻止加载）
 }
@@ -5902,36 +5902,36 @@ void          SetupDetours(GameData hGameData = null)
 {
     DynamicDetour dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::GoAwayFromKeyboard");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::GoAwayFromKeyboard\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法创建 DynamicDetour \"DD::CTerrorPlayer::GoAwayFromKeyboard\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_GoAwayFromKeyboard_Pre))
-        SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::GoAwayFromKeyboard\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CTerrorPlayer::GoAwayFromKeyboard\" Pre (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Post, DD_CTerrorPlayer_GoAwayFromKeyboard_Post))
-        SetFailState("Failed to detour post: \"DD::CTerrorPlayer::GoAwayFromKeyboard\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CTerrorPlayer::GoAwayFromKeyboard\" Post (%s)", PLUGIN_VERSION);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::PlayerRunCommand");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法创建 DynamicDetour \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_PlayerRunCommand_Pre))
-        SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::PlayerRunCommand\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CTerrorPlayer::PlayerRunCommand\" Pre (%s)", PLUGIN_VERSION);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::GiveDefaultItems");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::GiveDefaultItems\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法创建 DynamicDetour \"DD::CTerrorPlayer::GiveDefaultItems\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_GiveDefaultItems_Pre))
-        SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::GiveDefaultItems\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CTerrorPlayer::GiveDefaultItems\" Pre (%s)", PLUGIN_VERSION);
 
     // 拦截游戏自动阵营分配
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::AutoSelectTeam");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::AutoSelectTeam\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法创建 DynamicDetour \"DD::CTerrorPlayer::AutoSelectTeam\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CTerrorPlayer_AutoSelectTeam_Pre))
-        SetFailState("Failed to detour pre: \"DD::CTerrorPlayer::AutoSelectTeam\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CTerrorPlayer::AutoSelectTeam\" Pre (%s)", PLUGIN_VERSION);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CCSPlayer::ChangeTeam");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CCSPlayer::ChangeTeam\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法创建 DynamicDetour \"DD::CCSPlayer::ChangeTeam\" (%s)", PLUGIN_VERSION);
     if (!dDetour.Enable(Hook_Pre, DD_CCSPlayer_ChangeTeam_Pre))
-        SetFailState("Failed to detour pre: \"DD::CCSPlayer::ChangeTeam\" (%s)", PLUGIN_VERSION);
+        SetFailState("无法挂钩 \"DD::CCSPlayer::ChangeTeam\" Pre (%s)", PLUGIN_VERSION);
 
     // 内置换图投票：OnChangeChapterVote 在引擎接管闲置者/排队 changelevel 之前
     g_ddOnChangeChapterVote = DynamicDetour.FromConf(hGameData, "DD::CDirector::OnChangeChapterVote");
@@ -5985,7 +5985,7 @@ void          SetupDetours(GameData hGameData = null)
         }
     }
 
-    DebugLog("[SetupDetours] All hooks created successfully");
+    DebugLog("[SetupDetours] 所有钩子创建成功");
 }
 
 // GoAwayFromKeyboard Pre 钩子：放行插件主动调用、在老玩家恢复阶段阻止玩家自行闲置，
@@ -6090,7 +6090,7 @@ MRESReturn DD_CCSPlayer_ChangeTeam_Pre(int pThis, DHookParam hParams)
     if (!IsAutoFactionAllowed())
         return MRES_Ignored;
 
-    DebugLog("[ChangeTeam] client=%d ->%d auto=%d old=%d blocked=%d campaign=%d tags=%d",
+    DebugLog("[ChangeTeam] 队伍变更：client=%d ->%d auto=%d old=%d blocked=%d campaign=%d tags=%d",
              client, team, g_bAutoTeamChange[client], g_bIsOldPlayer[client],
              g_bBlockedOnce[client], IsCampaignScenario(), g_iTags[client]);
 
@@ -6233,7 +6233,7 @@ MRESReturn DD_CTerrorPlayer_AutoSelectTeam_Pre(int pThis, DHookReturn hReturn)
     if (!IsAutoFactionAllowed())
         return MRES_Ignored;
 
-    DebugLog("[AutoSelectTeam] client=%d auto=%d restoring=%d old=%d",
+    DebugLog("[AutoSelectTeam] 自动选队：client=%d auto=%d restoring=%d old=%d",
              client, g_bAutoTeamChange[client], g_bRestoringTeams, g_bIsOldPlayer[client]);
 
     if (g_bAutoTeamChange[client])
@@ -7245,7 +7245,7 @@ public Action Timer_UnlockSpawnCheck(Handle timer)
     if (g_bPluginShuttingDown)
         return Plugin_Stop;
 
-    DebugLog("[SpawnCheck] 1-second unlock delay finished; SpawnCheck allowed again");
+    DebugLog("[SpawnCheck] 1 秒解锁延迟结束，现在允许再次执行 SpawnCheck");
     SpawnCheck();
     return Plugin_Stop;
 }

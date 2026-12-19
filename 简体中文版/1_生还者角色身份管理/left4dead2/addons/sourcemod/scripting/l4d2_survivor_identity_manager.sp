@@ -109,7 +109,7 @@ bool              g_bInRoundRespawn      = false;
 Handle            g_hDH_OnRevived        = null;    // CTerrorPlayer::OnRevived
 Handle            g_hDH_OnRevivedByDefib = null;    // OnRevivedByDefibrillator
 
-// ConVars
+// ConVar 相关
 ConVar            g_cvEnabled;
 ConVar            g_cvDebug;
 
@@ -843,7 +843,7 @@ void LogMapSetOnce()
     if (cvar != null && cvar.BoolValue)
         strcopy(source, sizeof(source), "cvar=1（强制二代）");
     else
-        FormatEx(source, sizeof(source), "mission survivor_set=%d", ReadMissionSurvivorSet());
+        FormatEx(source, sizeof(source), "地图 mission survivor_set=%d", ReadMissionSurvivorSet());
 
     if (set == 1)
         DebugPrint("[IdentityFix] 角色索引池=一代（0=Bill 1=Zoey 2=Louis 3=Francis）来源=%s", source);
@@ -1580,7 +1580,7 @@ void QueueIdentityAssignment(int client)
     g_bIdentityAssignQueued[client] = true;
 
     if (DebugOn())
-        DebugPrint("[IdentityFix] QueueIdentityAssignment: client=%d", client);
+        DebugPrint("[IdentityFix] 排队身份分配（QueueIdentityAssignment）：client=%d", client);
 
     RequestFrame(Frame_ApplyIdentityAssignment, GetClientUserId(client));
 }
@@ -1607,7 +1607,7 @@ public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
             g_bDirectJoinPending[pThis] = true;
 
         if (DebugOn())
-            DebugPrint("[IdentityFix] CCSChangeTeam: client=%d old=%d target=%d fake=%d",
+            DebugPrint("[IdentityFix] CCSChangeTeam（队伍变更）：client=%d old=%d target=%d fake=%d",
                           pThis, oldTeam, targetTeam, IsFakeClient(pThis) ? 1 : 0);
 
         QueueIdentityAssignment(pThis);
@@ -1627,7 +1627,7 @@ public void Frame_ApplyIdentityAssignment(int userid)
     g_bSkipCTChangeTeamCtx[client]  = false;
 
     if (DebugOn())
-        DebugPrint("[IdentityFix] Frame_ApplyIdentityAssignment: ent=%d team=%d newChar=%d engine=%d fake=%d",
+        DebugPrint("[IdentityFix] 应用身份分配（Frame_ApplyIdentityAssignment）：ent=%d team=%d newChar=%d engine=%d fake=%d",
                       client, GetClientTeam(client), g_iNewChar[client],
                       g_bEngineIdentitySet[client] ? 1 : 0, IsFakeClient(client) ? 1 : 0);
 

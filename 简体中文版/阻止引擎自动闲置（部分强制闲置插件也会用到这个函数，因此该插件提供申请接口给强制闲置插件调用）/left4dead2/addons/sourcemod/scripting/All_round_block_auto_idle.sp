@@ -378,7 +378,7 @@ public Action OnCommand_GoAway(int client, const char[] command, int argc)
 // ============================================================================
 public Action Cmd_Probe(int client, int args)
 {
-    Report("===== sm_block_auto_idle_probe =====");
+    Report("===== 自动闲置拦截器诊断（sm_block_auto_idle_probe） =====");
     Report("版本 %s   开关 enable=%d   配额存活=%.1f 秒%s   debug=%d",
            PLUGIN_VERSION, g_bEnable, g_fCreditTtl,
            (g_fCreditTtl <= 0.0) ? "（仅命令的下一帧有效）" : "", g_bDebug);

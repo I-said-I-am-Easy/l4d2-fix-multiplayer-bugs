@@ -7,7 +7,7 @@
 /**
  * SourceScramble Manager
  * 
- * A loader for simple memory patches.
+ * 用于加载简单内存补丁的加载器。
  */
 #pragma semicolon 1
 #pragma newdecls required
@@ -19,7 +19,7 @@ public Plugin myinfo =
 {
 	name = "Source Scramble Manager",
 	author = "nosoop",
-	description = "Helper plugin to load simple assembly patches from a configuration file.",
+	description = "从配置文件加载简单汇编补丁的辅助插件。",
 	version = PLUGIN_VERSION,
 	url = "https://github.com/nosoop/SMExt-SourceScramble"
 }
@@ -63,18 +63,18 @@ SMCResult smcPatchMemConfigEntry(SMCParser smc, const char[] key, const char[] v
 	GameData hGameData = new GameData(key);
 	if(!hGameData)
 	{
-		LogError("Failed to load \"%s.txt\" gamedata.", key);
+		LogError("加载 gamedata 文件 \"%s.txt\" 失败。", key);
 		return SMCParse_Continue;
 	}
 
-	// patches are cleaned up when the plugin is unloaded
+	// 插件卸载时会自动清理补丁
 	MemoryPatch patch = MemoryPatch.CreateFromConf(hGameData, value);
 	delete hGameData;
 
 	if(!patch.Validate())
-		LogError("[sourcescramble] Failed to verify patch \"%s\" from \"%s\"", value, key);
+		LogError("[sourcescramble] 校验补丁 \"%s\"（来自 \"%s\"）失败", value, key);
 	else if(patch.Enable())
-		PrintToServer("[sourcescramble] Enabled patch \"%s\" from \"%s\" at address: 0x%08X", value, key, patch.Address);
+		PrintToServer("[sourcescramble] 已启用补丁 \"%s\"（来自 \"%s\"），地址：0x%08X", value, key, patch.Address);
 
 	return SMCParse_Continue;
 }

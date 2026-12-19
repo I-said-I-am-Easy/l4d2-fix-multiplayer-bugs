@@ -15,7 +15,7 @@ public Plugin myinfo =
 {
     name        = PLUGIN_NAME,
     author      = "Harry",
-    description = "Prevent finale softlocks when maps use ForceFinaleStart because not all survivors are in FINALE attribute area",
+    description = "防止地图在并非所有生还者都位于 FINALE 属性区域时使用 ForceFinaleStart 而导致的终局卡死",
     version     = PLUGIN_VERSION,
     url         = "https://steamcommunity.com/profiles/76561198026784913/"
 }
@@ -35,7 +35,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
     }
     else
     {
-        strcopy(error, err_max, "Plugin only supports Left 4 Dead 2.");
+        strcopy(error, err_max, "本插件仅支持 Left 4 Dead 2。");
         return APLRes_SilentFailure;
     }
 
@@ -80,17 +80,17 @@ public void OnPluginStart()
     delete hGameData;
 
     if (offset == -1)
-        SetFailState("Failed to get AcceptInput offset, please install left4dhooks gamedata");
+        SetFailState("获取 AcceptInput 偏移失败，请安装 left4dhooks gamedata");
 
     g_hAcceptInput = new DynamicHook(offset, HookType_Entity, ReturnType_Bool, ThisPointer_CBaseEntity);
     g_hAcceptInput.AddParam(HookParamType_CharPtr);
     g_hAcceptInput.AddParam(HookParamType_CBaseEntity);
     g_hAcceptInput.AddParam(HookParamType_CBaseEntity);
-    g_hAcceptInput.AddParam(HookParamType_Object, 20, DHookPass_ByVal|DHookPass_ODTOR|DHookPass_OCTOR|DHookPass_OASSIGNOP); //varaint_t is a union of 12 (float[3]) plus two int type params 12 + 8 = 20
+    g_hAcceptInput.AddParam(HookParamType_Object, 20, DHookPass_ByVal|DHookPass_ODTOR|DHookPass_OCTOR|DHookPass_OASSIGNOP); // variant_t 是 12 字节（float[3]）加两个 int 类型参数组成的联合体：12 + 8 = 20
     g_hAcceptInput.AddParam(HookParamType_Int);
 
-    g_hCvarEnable 		= CreateConVar( PLUGIN_NAME ... "_enable",        "1",   "0=Plugin off, 1=Plugin on.", CVAR_FLAGS, true, 0.0, true, 1.0);
-    CreateConVar(                       PLUGIN_NAME ... "_version",       PLUGIN_VERSION, PLUGIN_NAME ... " Plugin Version", CVAR_FLAGS_PLUGIN_VERSION);
+    g_hCvarEnable 		= CreateConVar( PLUGIN_NAME ... "_enable",        "1",   "=== 是否启用本插件（0：关闭 | 1：开启） === ", CVAR_FLAGS, true, 0.0, true, 1.0);
+    CreateConVar(                       PLUGIN_NAME ... "_version",       PLUGIN_VERSION, PLUGIN_NAME ... " 插件版本", CVAR_FLAGS_PLUGIN_VERSION);
     AutoExecConfig(true,                PLUGIN_NAME);
 
     GetCvars();
@@ -101,7 +101,7 @@ public void OnPluginStart()
     alNavAreasWithoutFinale = new ArrayList();
 }
 
-// Cvars-------------------------------
+// cvar 相关-------------------------------
 
 void ConVarChanged_Cvars(ConVar hCvar, const char[] sOldVal, const char[] sNewVal)
 {
@@ -113,7 +113,7 @@ void GetCvars()
     g_bCvarEnable = g_hCvarEnable.BoolValue;
 }
 
-// Sourcemod API Forward-------------------------------
+// SourceMod API Forward 回调-------------------------------
 
 public void OnMapStart()
 {
@@ -121,20 +121,20 @@ public void OnMapStart()
     GetCurrentMap(g_sCurrentMap, sizeof(g_sCurrentMap));
 }
 
-// 部分實體會在OnMapStart之前就生成, 需等待下一偵
+// 部分实体会在 OnMapStart 之前就生成，需等待下一帧
 public void OnEntityCreated(int entity, const char[] classname)
 {
     switch (classname[0])
     {
         case 't':
         {
-            //trigger_finale 
-            if (strcmp(classname, "trigger_finale") == 0) //late spawn
+            //trigger_finale
+            if (strcmp(classname, "trigger_finale") == 0) // 延迟生成
             {
                 RequestFrame(OnNextFrame_trigger_finale, EntIndexToEntRef(entity));
             }
-            //trigger_finale_dlc3 => classname becomes trigger_finale on SpawnPost.
-            else if (!g_bL4D2Version && strcmp(classname, "trigger_finale_dlc3") == 0) //late spawn
+            // trigger_finale_dlc3 → 在 SpawnPost 时类名会变成 trigger_finale。
+            else if (!g_bL4D2Version && strcmp(classname, "trigger_finale_dlc3") == 0) // 延迟生成
             {
                 RequestFrame(OnNextFrame_trigger_finale_dlc3, EntIndexToEntRef(entity));
             }
@@ -142,14 +142,14 @@ public void OnEntityCreated(int entity, const char[] classname)
     }
 }
 
-// Event-------------------------------
+// 事件-------------------------------
 
 void Event_RoundStart(Event event, const char[] name, bool dontBroadcast)
 {
     g_bFinaleStarted = false;
 }
 
-// Hook-------------------
+// 实体输出钩子-------------------
 
 void EntityOutput_OnFinaleStart(const char[] output, int caller, int activator, float delay)
 {
@@ -157,7 +157,7 @@ void EntityOutput_OnFinaleStart(const char[] output, int caller, int activator, 
     g_bFinaleStarted = true;
 }
 
-// DHooks-------------------
+// DHooks 钩子-------------------
 
 MRESReturn Hook_AcceptInputPre_trigger_finale(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
@@ -169,7 +169,7 @@ MRESReturn Hook_AcceptInputPre_trigger_finale(int pThis, DHookReturn hReturn, DH
     if (StrEqual(inputName, "ForceFinaleStart"))
     {
         SetAllNavAreasFinale();
-        RequestFrame(Frame_RestoreNavAreas); // Just for safety in case another plugin blocks the input
+        RequestFrame(Frame_RestoreNavAreas); // 仅作保险，以防其他插件拦截该输入
     }
 
     return MRES_Ignored;
@@ -186,7 +186,7 @@ MRESReturn Hook_AcceptInputPost_trigger_finale(int pThis, DHookReturn hReturn, D
     return MRES_Ignored;
 }
 
-// Timer & Frame------------------------
+// 定时器与帧------------------------
 
 void OnNextFrame_trigger_finale(int entityRef)
 {
@@ -209,7 +209,7 @@ void OnNextFrame_trigger_finale(int entityRef)
 
     if(count > 1)
     {
-        LogError("It has more than 1 trigger_finale entity in this shit map: %s, disable the plugin", g_sCurrentMap);
+        LogError("这张地图中存在多个 trigger_finale 实体：%s，已禁用插件", g_sCurrentMap);
 
         return;
     }
@@ -223,7 +223,7 @@ void OnNextFrame_trigger_finale_dlc3(int entityRef)
 {
      if(g_bCvarEnable == false || !g_bIsFinalMap) return;
 
-    //"trigger_finale_dlc3" classname會變成 "trigger_finale" on SpawnPost."
+    // "trigger_finale_dlc3" 的类名会在 SpawnPost 时变成 "trigger_finale"。
     int entity = EntRefToEntIndex(entityRef);
 
     if (entity == INVALID_ENT_REFERENCE)
@@ -241,7 +241,7 @@ void OnNextFrame_trigger_finale_dlc3(int entityRef)
 
     if(count > 1)
     {
-        LogError("It has more than 1 trigger_finale entity in this shit map: %s, disable the plugin", g_sCurrentMap);
+        LogError("这张地图中存在多个 trigger_finale 实体：%s，已禁用插件", g_sCurrentMap);
 
         return;
     }
@@ -254,7 +254,7 @@ void Frame_RestoreNavAreas()
     RestoreNavAreas();
 }
 
-// function
+// 函数
 
 void SetAllNavAreasFinale()
 {

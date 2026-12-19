@@ -857,7 +857,7 @@ Address TRF_FindBotDataByCharacter(int character)
 // Wipe restart: apply an idle save's equipment to survivors that have "no transition data"
 //
 //   ★ Engine mechanism (confirmed by decompiling CTerrorPlayer::TransitionRestore):
-//       on a wipe restart the engine looks up two save collections by 【(teamNumber, character)】:
+//       on a wipe restart the engine looks up two save collections by [(teamNumber, character)]:
 //         g_SavedPlayers               (player saves)
 //         g_SavedLevelRestartSurvivorBots (previous-level Bot saves)
 //       found → PlayerSaveData::Restore(save, entity) → the engine rebuilds all equipment itself;
@@ -868,7 +868,7 @@ Address TRF_FindBotDataByCharacter(int character)
 //   ★ What this plugin does (no engine logic changes, only data changes):
 //       Before CDirector::Restart, temporarily rewrite the character / ModelName of one "idle save"
 //       to the survivor's current character and model ——
-//       then the engine matches it itself and takes 【exactly the same restore path as a player】.
+//       then the engine matches it itself and takes [exactly the same restore path as a player].
 //       Once restoration completes (Restart_Post) the save's original values are restored.
 // ====================================================================================================
 

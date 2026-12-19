@@ -4,7 +4,7 @@
 
 > Blocks the engine's auto-idle; some forced-idle plugins also use this function, so this plugin provides a request interface for forced-idle plugins to call.
 
-Plugin file: `All_round_block_auto_idle.smx`　Source: `All_round_block_auto_idle.sp`　gamedata: `All_round_block_auto_idle.txt`
+Plugin file: `All_round_block_auto_idle.smx` Source: `All_round_block_auto_idle.sp` gamedata: `All_round_block_auto_idle.txt`
 
 ## Supported Environments
 

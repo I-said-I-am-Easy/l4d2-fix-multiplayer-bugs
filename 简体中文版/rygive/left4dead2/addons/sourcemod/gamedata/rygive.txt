@@ -46,12 +46,12 @@
 			"CTerrorPlayer::ReplaceWithBot.jumptable"
 			{
 				"library" "server"
-				// Switch jump with a bunch of cases matching...
-				// PUSH rel32
-				// CALL rel32
-				// JUMP rel8
-				// There are acutally 2 matches of this in the windows binary, 
-				// but they appear to be the same functionality--so it doesn't matter which we get.
+				// switch 跳转表：由一串匹配的 case 组成……
+				// PUSH rel32（5 字节）
+				// CALL rel32（5 字节）
+				// JUMP rel8（2 字节）
+				// Windows 二进制里实际能匹配到 2 处，
+				// 但两者功能相同，所以取哪一处都无所谓。
 				/* FF 24 85 ? ? ? ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 ? ? ? ? EB ? 68 ? ? ? ? E8 */
 				"windows" "\xFF\x24\x85\x2A\x2A\x2A\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\xEB\x2A\x68\x2A\x2A\x2A\x2A\xE8"
 			}

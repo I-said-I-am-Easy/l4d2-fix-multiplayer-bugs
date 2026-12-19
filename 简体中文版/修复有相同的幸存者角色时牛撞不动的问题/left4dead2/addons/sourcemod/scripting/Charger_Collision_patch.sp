@@ -1,5 +1,5 @@
 /*  
-*    Fixes for gamebreaking bugs and stupid gameplay aspects
+*    修复破坏游戏体验的 Bug 与不合理的游戏机制
 *    Copyright (C) 2022  LuxLuma
 *
 *    This program is free software: you can redistribute it and/or modify
@@ -58,7 +58,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
 	if(GetEngineVersion() != Engine_Left4Dead2)
 	{
-		strcopy(error, err_max, "Plugin only supports Left 4 Dead 2");
+		strcopy(error, err_max, "插件仅支持 Left 4 Dead 2。");
 		return APLRes_SilentFailure;
 	}
 	return APLRes_Success;
@@ -68,7 +68,7 @@ public Plugin myinfo =
 {
 	name = "[L4D2] 修复有相同的幸存者角色时牛撞不动的问题",
 	author = "Lux",
-	description = "Fixes charger only allow to his 1 survivor index & allows colliding same target more than once",
+	description = "修复 Charger 仅允许撞到 1 个生还者索引的问题，并允许对同一目标多次碰撞。",
 	version = PLUGIN_VERSION,
 	url = "forums.alliedmods.net/showthread.php?p=2647017"
 };
@@ -81,44 +81,44 @@ public void OnPluginStart()
 	Handle hGamedata = LoadGameConfigFile(GAMEDATA);
 	if(hGamedata == null) 
 	{
-		SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
+		SetFailState("加载 gamedata 文件 \"%s.txt\" 失败。", GAMEDATA);
 	}
 	
 	Charge_MarkSurvivor = MemoryPatch.CreateFromConf(hGamedata, CHARGE_MARKSURVIVOR_KEY);
 	if(!Charge_MarkSurvivor.Validate())
 	{
-		SetFailState("Failed to validate patch \"%s\"", CHARGE_MARKSURVIVOR_KEY);
+		SetFailState("校验补丁 \"%s\" 失败", CHARGE_MARKSURVIVOR_KEY);
 	}
 	
 	Handle hDetour;
 	hDetour = DHookCreateFromConf(hGamedata, "Lux::ThrowImpactedSurvivor");
 	if(!hDetour)
 	{
-		SetFailState("Failed to find 'Lux::ThrowImpactedSurvivor' signature");
+		SetFailState("未找到 'Lux::ThrowImpactedSurvivor' 签名");
 	}
 	
 	StartPrepSDKCall(SDKCall_Entity);
 	if(!PrepSDKCall_SetFromConf(hGamedata, SDKConf_Signature, "CBaseEntity::SetAbsVelocity"))
 	{
-		SetFailState("Error finding the 'CBaseEntity::SetAbsVelocity' signature.");
+		SetFailState("查找 'CBaseEntity::SetAbsVelocity' 签名失败。");
 	}
 	
 	PrepSDKCall_AddParameter(SDKType_Vector, SDKPass_Pointer);
 	g_hSetAbsVelocity = EndPrepSDKCall();
 	if(g_hSetAbsVelocity == null)
 	{
-		SetFailState("Unable to prep SDKCall 'CBaseEntity::SetAbsVelocity'");
+		SetFailState("无法准备 SDKCall 'CBaseEntity::SetAbsVelocity'");
 	}
 	
 	if(!DHookEnableDetour(hDetour, false, ThrowImpactedSurvivor))
 	{
-		SetFailState("Failed to detour 'Lux::ThrowImpactedSurvivor'");
+		SetFailState("挂钩 'Lux::ThrowImpactedSurvivor' 失败");
 	}
 	delete hDetour;
 	
 	if(Charge_MarkSurvivor.Enable())
 	{
-		PrintToServer("[%s] Enabled \"%s\" patch", GAMEDATA, CHARGE_MARKSURVIVOR_KEY);
+		PrintToServer("[%s] 已启用 \"%s\" 补丁", GAMEDATA, CHARGE_MARKSURVIVOR_KEY);
 	}
 	
 	delete hGamedata;
@@ -141,7 +141,7 @@ public MRESReturn ThrowImpactedSurvivor(Handle hReturn, Handle hParams)
 	int iVictim = DHookGetParam(hParams, 2);
 	bool ShouldDamage = DHookGetParam(hParams, 4);
 	
-	//sanity check everything avoids conflicts
+	// 进行安全检查，避免冲突
 	if(!ShouldDamage)
 		return MRES_Ignored;
 	
@@ -169,13 +169,13 @@ public MRESReturn ThrowImpactedSurvivor(Handle hReturn, Handle hParams)
 	
 	if(iCarryVictim == iVictim)
 	{
-		//PrintToChatAll("illegal damage on %N from %N", iVictim, iCharger);
+		//PrintToChatAll("对 %N 的非法伤害来自 %N", iVictim, iCharger);
 		g_ChargerCharge[iCharger].m_NextImpactSND = GetGameTime() + IMPACT_SND_INTERVAL;
 		DHookSetReturn(hReturn, 1);
 		return MRES_Supercede;
 	}
 	
-	//Set velocity to 0 so impulse velocity does not account for current velocity
+	// 将速度设为 0，避免冲量速度把当前速度计算在内
 	static float vecNoVel[3] = {0.0, 0.0, 0.0};
 	SDKCall(g_hSetAbsVelocity, iVictim, vecNoVel);
 	

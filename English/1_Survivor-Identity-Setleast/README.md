@@ -9,7 +9,7 @@
 
 > Organize the survivor characters on the field so that duplicates occur as few times as possible.
 
-Plugin file: `l4d2_survivor_identity_setleast.smx`　Source: `l4d2_survivor_identity_setleast.sp`　gamedata: `l4d2_survivor_identity_setleast.txt`
+Plugin file: `l4d2_survivor_identity_setleast.smx` Source: `l4d2_survivor_identity_setleast.sp` gamedata: `l4d2_survivor_identity_setleast.txt`
 
 ## Supported Environment
 

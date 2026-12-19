@@ -80,31 +80,31 @@ void InitGameDataDefib()
 {
     Handle hGameData = LoadGameConfigFile(GAMEDATA_IDENTITY);
     if (hGameData == null)
-        SetFailState("Failed to load \"%s.txt\" gamedata for Defib Fix.", GAMEDATA_IDENTITY);
+        SetFailState("加载 Defib Fix 的 \"%s.txt\" gamedata 失败。", GAMEDATA_IDENTITY);
 
     // DHook：电击完成
     g_hDefibOnActionComplete = DHookCreateFromConf(hGameData, "CItemDefibrillator::OnActionComplete");
     if (g_hDefibOnActionComplete == null)
-        SetFailState("Failed to make hook for 'CItemDefibrillator::OnActionComplete'");
+        SetFailState("无法为 'CItemDefibrillator::OnActionComplete' 创建钩子");
 
     // DHook：电击开始
     g_hDefibOnStartAction = DHookCreateFromConf(hGameData, "CItemDefibrillator::OnStartAction");
     if (g_hDefibOnStartAction == null)
-        SetFailState("Failed to make hook for 'CItemDefibrillator::OnStartAction'");
+        SetFailState("无法为 'CItemDefibrillator::OnStartAction' 创建钩子");
 
     // Detour：角色索引查找（核心修复点）
     Handle hDetour = DHookCreateFromConf(hGameData, "CTerrorPlayer::GetPlayerByCharacter");
     if (!hDetour)
-        SetFailState("Failed to find 'CTerrorPlayer::GetPlayerByCharacter' signature");
+        SetFailState("找不到 'CTerrorPlayer::GetPlayerByCharacter' 签名");
     if (!DHookEnableDetour(hDetour, false, Defib_GetPlayerByCharacter))
-        SetFailState("Failed to detour 'CTerrorPlayer::GetPlayerByCharacter'");
+        SetFailState("无法挂钩 'CTerrorPlayer::GetPlayerByCharacter'");
 
     // Detour：尸体创建（Post）
     hDetour = DHookCreateFromConf(hGameData, "CSurvivorDeathModel::Create");
     if (!hDetour)
-        SetFailState("Failed to find 'CSurvivorDeathModel::Create' signature");
+        SetFailState("找不到 'CSurvivorDeathModel::Create' 签名");
     if (!DHookEnableDetour(hDetour, true, Defib_DeathModelCreatePost))
-        SetFailState("Failed to detour post: 'CSurvivorDeathModel::Create'");
+        SetFailState("无法挂钩 Post：'CSurvivorDeathModel::Create'");
 
     delete hGameData;
 }
@@ -344,10 +344,10 @@ int ConvertToInternalCharacter(int SurvivorCharacterType)
 {
     switch (SurvivorCharacterType)
     {
-        case 4: return 0;    // Bill -> Nick slot
-        case 5: return 1;    // Zoey -> Rochelle slot
-        case 6: return 3;    // Francis -> Ellis slot
-        case 7: return 2;    // Louis -> Coach slot
+        case 4: return 0;    // Bill → Nick 槽位
+        case 5: return 1;    // Zoey → Rochelle 槽位
+        case 6: return 3;    // Francis → Ellis 槽位
+        case 7: return 2;    // Louis → Coach 槽位
         case 9: return 8;    // 扩展
     }
     return SurvivorCharacterType;

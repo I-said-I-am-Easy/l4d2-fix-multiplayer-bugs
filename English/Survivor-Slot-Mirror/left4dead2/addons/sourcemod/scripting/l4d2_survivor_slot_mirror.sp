@@ -1,156 +1,156 @@
 /**
  * ============================================================================
- *  [L4D2] 一代与二代的角色槽位镜像处理
+ *  [L4D2] Survivor Slot Mirror
  * ============================================================================
  *
- * 作者      ：DeepSeek | Easy
- * 版本      ：1.2.10
- * 依赖      ：dhooks、sdktools、left4dhooks
+ * Author    : DeepSeek | Easy
+ * Version   : 1.2.10
+ * Requires  : dhooks, sdktools, left4dhooks
  *
  * ----------------------------------------------------------------------------
- *  解决什么问题
+ *  What problem does it solve?
  * ----------------------------------------------------------------------------
- *  很多地图用「角色选择器」搬运整队生还者或控制镜头，例如：
+ *  Many maps use "character selectors" to move the whole survivor team or control cameras, for example:
  *
  *      point_viewcontrol_survivor view1
  *          OnStartTouch  view1 | Enable | !nick
  *      info_survivor_position mf_sur_pos1
  *          SurvivorName  nick
- *          → 地图触发器 mf_director | ForceSurvivorPositions
+ *          → map trigger mf_director | ForceSurvivorPositions
  *      !bill | TeleportToSurvivorPosition | billfall
  *
- *  `!名字` / `SurvivorName` 最终都会走到：
+ *  `!name` / `SurvivorName` ultimately resolve through:
  *      CGlobalEntityList::FindEntityByName / FindEntityProcedural
- *        → GetCharacterFromName("bill")      = 角色 4
+ *        → GetCharacterFromName("bill")      = character 4
  *        → CTerrorPlayer::GetPlayerByCharacter(4)
  *      CDirector::OnForceSurvivorPositions
- *        → CTerrorPlayer::GetCharacterDisplayName 与 SurvivorName 比对
+ *        → CTerrorPlayer::GetCharacterDisplayName compared with SurvivorName
  *
- *  角色枚举与正确的**镜像对位**（与 Windows 2243 引擎内部映射及
- *  l4d2_fix_character_mixed 的 ConvertCharacter 一致）：
+ *  Character enum and correct **counterpart pairing** (matching the Windows 2243 engine's internal mapping and
+ *  ConvertCharacter in l4d2_fix_character_mixed):
  *      Nick=0 ↔ Bill=4
  *      Rochelle=1 ↔ Zoey=5
  *      Coach=2 ↔ Louis=7
  *      Ellis=3 ↔ Francis=6
  *
  * ----------------------------------------------------------------------------
- *  两个方向
+ *  Two directions
  * ----------------------------------------------------------------------------
- *  正向（仅 L4D1 地图，survivor_set=1）：
- *    地图写 L4D1 角色选择器，队伍是 L4D2 角色（或混搭）：
- *      1) GetPlayerByCharacter 把缺失的 L4D1 角色映射到对位 L4D2 生还者；
- *      2) TeleportToSurvivorPosition 触发后，按镜像对位把另一名生还者
- *         用同一个站位再传送一次；
- *      3) （可选，默认关闭）0.75 秒内未覆盖到的生还者补传到最后一个站位，
- *         由 l4d2_slotmirror_batch_fill 1 开启；默认不做全队补位；
- *      4) ForceSurvivorPositions 期间通过 GetCharacterDisplayName 把 L4D2
- *         生还者映射到对位/空余 L4D1 角色名，使其匹配 L4D1 命名站位。
- *      5) ReleaseFromSurvivorPosition 触发后，被镜像送进站位的对位生还者
- *         也同步解除站位（否则会一直保持 EnableControl(false) 锁定）。
- *      6) 演出结束的 `AddOutput "origin x y z"` 归位也会镜像给对位生还者。
+ *  Forward (L4D1 maps only, survivor_set=1):
+ *    The map uses L4D1 character selectors while the team contains L4D2 characters (or a mix):
+ *      1) GetPlayerByCharacter maps a missing L4D1 character to its L4D2 counterpart survivor;
+ *      2) after TeleportToSurvivorPosition fires, teleport another survivor to the same position
+ *         a second time by counterpart pairing;
+ *      3) (optional, off by default) fill survivors not covered within 0.75 s to the last position,
+ *         enabled with l4d2_slotmirror_batch_fill 1; full-team filling is off by default;
+ *      4) during ForceSurvivorPositions, GetCharacterDisplayName maps L4D2
+ *         survivors to the counterpart/free L4D1 role name so they match L4D1 named positions.
+ *      5) after ReleaseFromSurvivorPosition fires, the counterpart survivor placed in a position
+ *         by mirroring is released too (otherwise it stays locked by EnableControl(false)).
+ *      6) the `AddOutput "origin x y z"` reset at the end of a scene is mirrored to the counterpart too.
  *
- *  反向（仅 L4D2 地图，survivor_set=2）：
- *    地图写 L4D2 角色选择器（!nick/!rochelle/!coach/!ellis）、
- *    info_survivor_position SurvivorName 写 L4D2 角色、或
- *    point_viewcontrol_survivor Enable !nick 等，而队伍里有 L4D1 生还者：
- *      1) 建立「地图角色槽位 → 队伍2生还者」映射：优先让对位角色占槽，
- *         对位槽已被占用时，把未映射的 L4D1 生还者补到空余角色槽位；
- *      2) FindEntityByName 在反向模式下把地图世代角色名解析到槽位对应的
- *         team 2 生还者，因此 point_viewcontrol_survivor Enable、
- *         Teleport/Release 输出的 !名字 目标、point_viewcontrol_multiplayer、
- *         以及实体输出的 !名字 都会作用到 L4D1 生还者；不修改全局
- *         GetPlayerByCharacter，避免影响补 Bot、复活等引擎逻辑；
- *      3) ForceSurvivorPositions 期间通过 GetCharacterDisplayName 返回
- *         槽位角色名，让 L4D1 生还者也能匹配 L4D2 命名的站位
- *         （包括 SetViewControl 开场镜头所依赖的站位）；
- *      4) 反向模式对位补传：当原生 L4D2 角色占槽、对位 L4D1 生还者未占槽
- *         （g_iClientRole=-1）时，传送会将该对位生还者也镜像到同一站位，
- *         实现与正向一致的“一代+二代”双命中；对位已占槽则不重复二传；
- *      5) 反向模式下，地图原生的 L4D1 角色选择器（!zoey/!louis/!francis）
- *         属于客串守卫者演出或三方图自带逻辑，本插件不接管、不启动批次；
- *         批次只处理由本插件反向映射的 L4D2 角色选择器传送，且落点必须
- *         实际匹配到 info_survivor_position，避免被拦截/失败的传送拖动全队。
- *      6) 对语义上不应套到非原生角色上的输入做保护：CancelCurrentScene 若
- *         命中的槽位生还者不是原生 L4D2 角色，则只对其当前视图实体补发
- *         "Cancel"、跳过原输入及其 SceneCancelled 语音/响应链；并对同一
- *         选择器的重复解析加帧熔断：连续 10 帧→静默 60 tick；同帧 16 次→
- *         仅截断本帧剩余调用（下一帧立即恢复），避免误吞触发体积重入后
- *         下一阶段正常输出。
- *         另对同一目标的 CancelCurrentScene 输入做同帧 4 次快速抑制（60 tick），
- *         既不误伤正常实体输出的多次选择器解析，也能快速打断电梯响应循环。
- *      7) CScene 场景演员名 "Coach"/"Mechanic"/"Producer"/"Gambler" 等：
- *         无原生 L4D2 角色时回退到槽位生还者；有原生时保持原生。
- *         注意反向槽位分配是原生优先：8 角色同场时 L4D1 对位不占槽，
- *         不会被单目标选择器直接命中（传送按第 4 条、镜头按第 8 条镜像）。
- *      8) 8 角色同场或超过 8 人时对单目标动作补镜像：
- *         · 镜头：不克隆实体。地图对 point_viewcontrol_survivor 发 Enable 时，
- *           下一帧用真实 CSurvivorCamera::InputEnable/Enable 把 L4D1 对位也
- *           送进同一相机（m_hViewEntity、控制状态、FOV、内部标志与原生一致），
- *           随后原输入让相机目标回到原生 L4D2；原机 Disable 时再通过真实
- *           引擎路径（SetViewEntity(NULL)/EnableControl(true)/ShowViewModel(true)）
- *           立刻恢复对位玩家，不依赖相机实体之后是否被销毁。中途被闲置接管/
- *           重设视角时，拦截 CBasePlayer::SetViewEntity 把目标改回相机。每次
- *           Enable 动态查当前队伍，中途新增生还者也能生效。相机逻辑可用
- *           l4d2_slotmirror_camera 0 单独关闭。
- *         · ForceSurvivorPositions 站位借用：引擎 CDirector::OnForceSurvivorPositions
- *           把带 SurvivorName 的站位按 GetCharacterDisplayName 匹配；未匹配的
- *           生还者会顺序落入“无 SurvivorName”的站位（即使它有 targetname）。
- *           8 角色同场时，未占槽的 L4D1 对位者返回主槽显示名；超过 8 人时，
- *           额外的同角色副本也借用自己同名角色，异代副本借用对位角色；从而
- *           全部匹配命名站位，避免落入地图的无名 fallback（saltwell_3_d 的
- *           teleport_survivor_stakes_temp* 就是无 SurvivorName 的位置，以前
- *           会把 L4D1 直接放到彩蛋区域）。默认所有地图启用
- *           （l4d2_slotmirror_borrow_positions 1）；设 0 则关闭站位借用，
- *           对位/超8人可能重新出现无名 fallback。
+ *  Reverse (L4D2 maps only, survivor_set=2):
+ *    The map uses L4D2 character selectors (!nick/!rochelle/!coach/!ellis),
+ *    L4D2 character names in info_survivor_position SurvivorName, or
+ *    point_viewcontrol_survivor Enable !nick and similar, while the team contains L4D1 survivors:
+ *      1) build a "map role slot → team 2 survivor" mapping: prefer letting the counterpart character own the slot,
+ *         and when the counterpart slot is taken, assign unmapped L4D1 survivors to free role slots;
+ *      2) in reverse mode, FindEntityByName resolves map-generation role names to the survivor
+ *         that owns the slot (team 2), so point_viewcontrol_survivor Enable,
+ *         !name targets from Teleport/Release outputs, point_viewcontrol_multiplayer,
+ *         and !name entity outputs all reach L4D1 survivors; the global
+ *         GetPlayerByCharacter is not modified, avoiding impact on bot filling, respawning, and other engine logic;
+ *      3) during ForceSurvivorPositions, GetCharacterDisplayName returns
+ *         the slot role name, letting L4D1 survivors match L4D2-named positions
+ *         (including positions the SetViewControl intro camera relies on);
+ *      4) reverse counterpart mirroring: when a native L4D2 character owns a slot and its L4D1 counterpart does not
+ *         (g_iClientRole=-1), teleporting also mirrors that counterpart to the same position,
+ *         giving the same "L4D1 + L4D2" double hit as forward mode; if the counterpart already owns a slot, it is not teleported twice;
+ *      5) in reverse mode, the map's native L4D1 character selectors (!zoey/!louis/!francis)
+ *         belong to cameo guardian scenes or custom-map logic, so this plugin neither takes them over nor starts a batch;
+ *         batches handle only L4D2 selector teleports mapped by this plugin in reverse mode, and the destination must
+ *         actually match an info_survivor_position, avoiding dragging the whole team on blocked/failed teleports.
+ *      6) protect inputs that semantically should not apply to non-native characters: if CancelCurrentScene
+ *         hits a slot survivor that is not a native L4D2 character, send "Cancel" only to its current view entity
+ *         and skip the original input and its SceneCancelled voice/response chain; also apply a per-frame
+ *         breaker to repeated resolution of the same selector: 10 consecutive frames → mute 60 ticks; 16 times in the same frame →
+ *         truncate only the rest of the current frame (recover immediately next frame), avoiding swallowing normal output from
+ *         the next stage after trigger-volume re-entry.
+ *         Also apply fast suppression (60 ticks) after 4 same-frame CancelCurrentScene inputs on the same target,
+ *         sparing normal entity-output selector resolution while quickly breaking elevator response loops.
+ *      7) CScene actor names "Coach"/"Mechanic"/"Producer"/"Gambler", etc.:
+ *         fall back to the slot survivor when no native L4D2 character exists; keep native behavior when one does.
+ *         Note that reverse slot assignment prefers native characters: with 8 characters, L4D1 counterparts do not own slots
+ *         and are not directly hit by single-target selectors (teleports mirror per item 4, cameras per item 8).
+ *      8) with 8 characters or more than 8 players, mirror single-target actions:
+ *         · Camera: no entity cloning. When the map sends Enable to point_viewcontrol_survivor,
+ *           the next frame uses the real CSurvivorCamera::InputEnable/Enable to put the L4D1 counterpart
+ *           into the same camera (m_hViewEntity, control state, FOV, and internal flags match native),
+ *           then the original input returns the camera target to native L4D2; when the original camera receives Disable,
+ *           the counterpart is restored immediately through real engine paths
+ *           (SetViewEntity(NULL)/EnableControl(true)/ShowViewModel(true)), without depending on whether the camera entity is destroyed later.
+ *           If idle takeover/view reset happens mid-scene, CBasePlayer::SetViewEntity is intercepted to point back to the camera. Each
+ *           Enable dynamically checks the current team, so survivors added mid-scene also work. Camera logic can be disabled separately
+ *           with l4d2_slotmirror_camera 0.
+ *         · ForceSurvivorPositions position borrowing: the engine's CDirector::OnForceSurvivorPositions
+ *           matches positions with a SurvivorName by GetCharacterDisplayName; unmatched
+ *           survivors fall in order into positions with no SurvivorName (even if they have a targetname).
+ *           With 8 characters, unassigned L4D1 counterparts return the primary slot's display name; with more than 8 players,
+ *           extra copies of the same character borrow their own character name, and opposite-generation copies borrow the counterpart; thus
+ *           all match named positions and avoid unnamed fallback positions (saltwell_3_d's
+ *           teleport_survivor_stakes_temp* are positions without a SurvivorName, which previously
+ *           put L4D1 directly into the Easter egg area). Enabled by default on all maps
+ *           (l4d2_slotmirror_borrow_positions 1); setting it to 0 disables position borrowing,
+ *           and counterparts/players beyond 8 may fall into unnamed fallback positions again.
  *
- *  ★ 所有镜像逻辑只处理生还者阵营（team 2）。
- *    L4D2 地图的守卫者/客串 Bot 属于 team 4，插件不修改其角色解析、
- *    GetCharacterDisplayName、站位或镜头；请求 L4D1 角色时也不会拦截，
- *    避免影响客串演出与 l4d2_cameo_isolation。
+ *  ★ All mirroring logic handles only the survivor team (team 2).
+ *    L4D2 map guardians/cameo bots belong to team 4; the plugin does not modify their character resolution,
+ *    GetCharacterDisplayName, positions, or cameras; it does not intercept requests for L4D1 characters either,
+ *    avoiding impact on cameo scenes or l4d2_cameo_isolation.
  *
- *  ★ 收敛原则：没有跨代对位伙伴（纯 L4D2 队 / 纯 L4D1 队）时，反向选择器、
- *    传送批次、解除站位、AddOutput 镜像和镜头全部不介入，完全交给地图原生；
- *    只有确实存在 L4D2↔L4D1 对位时才补第二目标。全队补位默认关闭，避免
- *    像 saltwell_3_d 这种只移动指定角色的演出被插件拖动整队。
+ *  ★ Convergence principle: without a cross-generation counterpart (pure L4D2 or pure L4D1 team), reverse selectors,
+ *    teleport batches, position release, AddOutput mirroring, and cameras do not intervene at all and are left to the map;
+ *    a second target is added only when an L4D2↔L4D1 counterpart actually exists. Full-team filling is off by default to avoid
+ *    the plugin dragging the whole team in scenes like saltwell_3_d that only move specific characters.
  *
- *  ★ 直接调用 GetPlayerByCharacter 的其它引擎功能（VScript
- *    GetPlayerFromCharacter、GetPlayerSpawnPosition、Cinematic/对白系统等）
- *    不在反向拦截范围内；CScene 演员名已做别名回退，如有其它功能需要另行兼容。
+ *  ★ Other engine features that call GetPlayerByCharacter directly (VScript
+ *    GetPlayerFromCharacter, GetPlayerSpawnPosition, Cinematic/dialogue systems, etc.)
+ *    are outside reverse interception; CScene actor names already have alias fallback, and other features need separate compatibility work.
  *
  * ----------------------------------------------------------------------------
  *  CVar
  * ----------------------------------------------------------------------------
- *  l4d2_slotmirror_enable   0/1  总开关（默认 1）
- *  l4d2_slotmirror_debug    0/1  调试日志（默认 0）
- *  l4d2_slotmirror_dual_targets 0/1 反向多角色时镜像镜头/站位对位总开关（默认 1）
- *  l4d2_slotmirror_camera 0/1 反向多角色时镜头对位观看/闲置接管保持/结束恢复（默认 1；0 关闭全部相机逻辑）
- *  l4d2_slotmirror_borrow_positions 0/1 对位/超8人借用主槽 SurvivorName 站位（0：关闭 | 1：开启，默认 1）
- *  l4d2_slotmirror_batch_fill 0/1 批次结束把未被地图命中且未被镜像覆盖的生还者补传到批次最后一个站位（默认 0；1 为非必要不建议开启）
+ *  l4d2_slotmirror_enable   0/1  master switch (default 1)
+ *  l4d2_slotmirror_debug    0/1  debug logging (default 0)
+ *  l4d2_slotmirror_dual_targets 0/1 master switch for camera/position counterpart mirroring in reverse multi-character mode (default 1)
+ *  l4d2_slotmirror_camera 0/1 counterpart camera viewing/idle-takeover hold/end restore in reverse multi-character mode (default 1; 0 disables all camera logic)
+ *  l4d2_slotmirror_borrow_positions 0/1 counterparts/players beyond 8 borrow the primary slot's SurvivorName position (0: off | 1: on, default 1)
+ *  l4d2_slotmirror_batch_fill 0/1 at batch end, fill survivors not hit by the map and not covered by mirroring to the batch's last position (default 0; 1 is not recommended unless necessary)
  *
  * ----------------------------------------------------------------------------
- *  兼容性
+ *  Compatibility
  * ----------------------------------------------------------------------------
- *  gamedata 使用 15 个符号：
- *    CTerrorPlayer::InputTeleportToSurvivorPosition（站位输入，Post 监听）
- *    CTerrorPlayer::InputReleaseFromSurvivorPosition（解除站位，Post 镜像释放）
- *    CTerrorPlayer::InputCancelCurrentScene（非原生槽位保护）
- *    CTerrorPlayer::GetPlayerByCharacter（正向 L4D1 地图）
+ *  gamedata uses 15 symbols:
+ *    CTerrorPlayer::InputTeleportToSurvivorPosition (position input, Post hook)
+ *    CTerrorPlayer::InputReleaseFromSurvivorPosition (position release, Post mirror release)
+ *    CTerrorPlayer::InputCancelCurrentScene (non-native slot protection)
+ *    CTerrorPlayer::GetPlayerByCharacter (forward L4D1 maps)
  *    CTerrorPlayer::GetCharacterDisplayName
- *    CGlobalEntityList::FindEntityByName（反向 L4D2 地图）
- *    CSceneEntity::FindNamedEntity（CScene 演员别名回退）
- *    CSurvivorCamera::InputEnable（镜头对位观看）
- *    CSurvivorCamera::Disable（镜头对位视角清理）
- *    CBasePlayer::SetViewEntity（闲置接管时保持对位视角）
- *    CBasePlayer::EnableControl（相机结束恢复控制）
- *    CBasePlayer::ShowViewModel（相机结束恢复视图模型；Linux 符号，Windows 已内联）
- *    CBaseEntity::InputAddOutput（镜像 origin 归位）
- *    CTerrorGameRules::GetMissionInfo（直接读取地图 mission，替代 L4D2_GetSurvivorSetMap）
- *    KeyValues::GetInt（读取 mission 的 survivor_set）
- *  Windows 签名基于 2243 server.dll；Linux 使用 mangled symbol。
- *  除 ShowViewModel 外，其余 14 个符号均提供 Windows 签名；Windows 的
- *  ShowViewModel 由源码通过视图模型对象虚函数回退恢复（2243 已内联）。
- *  地图世代优先由本插件自己的 SDKCall 读取，不调用 Left4DHooks 的
- *  L4D2_GetSurvivorSetMap；Left4DHooks 仍用于 L4D_OnForceSurvivorPositions forward。
+ *    CGlobalEntityList::FindEntityByName (reverse L4D2 maps)
+ *    CSceneEntity::FindNamedEntity (CScene actor alias fallback)
+ *    CSurvivorCamera::InputEnable (counterpart camera viewing)
+ *    CSurvivorCamera::Disable (counterpart camera view cleanup)
+ *    CBasePlayer::SetViewEntity (keep counterpart view on idle takeover)
+ *    CBasePlayer::EnableControl (restore control when the camera ends)
+ *    CBasePlayer::ShowViewModel (restore viewmodel when the camera ends; Linux symbol, inlined on Windows)
+ *    CBaseEntity::InputAddOutput (mirror origin reset)
+ *    CTerrorGameRules::GetMissionInfo (read the map mission directly, replacing L4D2_GetSurvivorSetMap)
+ *    KeyValues::GetInt (read the mission's survivor_set)
+ *  Windows signatures are based on 2243 server.dll; Linux uses mangled symbols.
+ *  All symbols except ShowViewModel (14 in total) provide Windows signatures; on Windows,
+ *  ShowViewModel is restored by a source-level viewmodel-object virtual-function fallback (inlined in 2243).
+ *  Map generation is read through this plugin's own SDKCall, not Left4DHooks'
+ *  L4D2_GetSurvivorSetMap; Left4DHooks is still used for the L4D_OnForceSurvivorPositions forward.
  * ============================================================================
  */
 
@@ -170,17 +170,17 @@
 #define TEAM_GUARDIAN   4
 #define MAX_SURV_CHAR   8
 
-#define BATCH_IDLE_TIME 0.75     // 一批传送的判定窗口
-#define DETECT_SET_RETRIES 20    // 地图世代返回 0 时最多重试次数（0.25s/次）
-#define PENDING_MAX     16       // 待执行镜像的最大数量
-#define STATION_RADIUS  128.0    // 落点 → 站位 的匹配半径
-#define ROLE_SELECTOR_WINDOW 0.2 // FindEntityByName 映射到传送输入的关联窗口
-#define SELECTOR_BURST_FRAMES     10  // 同一选择器连续多少个帧被解析即视为异常循环
-#define SELECTOR_BURST_SAME_TICK  16  // 选择器解析保护阈值：正常地图一次输出可能多次解析选择器，不能设太低
-#define SELECTOR_BURST_MUTE_TICKS 60  // 触发后临时截断为空多少帧（30 tick 服务器约 2 秒）
-#define CANCEL_BURST_SAME_TICK    4   // 同一目标同帧 CancelCurrentScene 重复多少次即快速抑制
-#define CANCEL_BURST_MUTE_TICKS   60  // 快速抑制持续时间（tick）
-#define CAMERA_MIRROR_MAX 4096        // 摄像机对位记录数组上限（L4D2 实体数 < 2048）
+#define BATCH_IDLE_TIME 0.75     // window for judging one teleport batch
+#define DETECT_SET_RETRIES 20    // max retries when map generation returns 0 (every 0.25s)
+#define PENDING_MAX     16       // max number of pending mirror actions
+#define STATION_RADIUS  128.0    // match radius from teleport destination → position
+#define ROLE_SELECTOR_WINDOW 0.2 // association window from FindEntityByName mapping to the teleport input
+#define SELECTOR_BURST_FRAMES     10  // consecutive frames a selector is resolved before treating it as an abnormal loop
+#define SELECTOR_BURST_SAME_TICK  16  // selector resolution protection threshold: normal map output may resolve selectors several times, so do not set it too low
+#define SELECTOR_BURST_MUTE_TICKS 60  // how long to truncate to empty after triggering (60 ticks ≈ 2 s on a 30-tick server)
+#define CANCEL_BURST_SAME_TICK    4   // same-frame CancelCurrentScene repeats on one target before fast suppression
+#define CANCEL_BURST_MUTE_TICKS   60  // fast-suppression duration (ticks)
+#define CAMERA_MIRROR_MAX 4096        // max entries for counterpart camera arrays (L4D2 entity count < 2048)
 
 ConVar g_cEnable;
 ConVar g_cDebug;
@@ -204,25 +204,25 @@ Handle g_hDH_InputAddOutput;
 Handle g_hSDK_SetViewEntity;
 Handle g_hSDK_EnableControl;
 Handle g_hSDK_ShowViewModel;
-Handle g_hSDK_GetMissionInfo;   // CTerrorGameRules::GetMissionInfo（地图世代）
-Handle g_hSDK_KeyValuesGetInt;  // KeyValues::GetInt（survivor_set）
-Address g_addrSetViewEntity;   // SetViewEntity 地址（Windows 判定与回退范围参照）
-bool    g_bWindowsBuild;       // 通过 SetViewEntity prologue 判断 MSVC 构建
+Handle g_hSDK_GetMissionInfo;   // CTerrorGameRules::GetMissionInfo (map generation)
+Handle g_hSDK_KeyValuesGetInt;  // KeyValues::GetInt (survivor_set)
+Address g_addrSetViewEntity;   // SetViewEntity address (reference for Windows detection and fallback range)
+bool    g_bWindowsBuild;       // MSVC build detected from the SetViewEntity prologue
 
-bool   g_bActiveMap;    // 本地图是否启用本插件
-int    g_iMapSet;       // 地图原始世代：1=L4D1，2=L4D2，0=未知
-bool   g_bFiring;       // 正在由本插件触发输入（防递归）
-int    g_iForcePositionsDepth; // 正在 ForceSurvivorPositions 内（GetCharacterDisplayName 钩子用）
-float  g_fForcePositionsDeadline; // 防 Post 未触发时显示名映射长期残留
+bool   g_bActiveMap;    // whether this plugin is active on the current map
+int    g_iMapSet;       // original map generation: 1=L4D1, 2=L4D2, 0=unknown
+bool   g_bFiring;       // input currently fired by this plugin (anti-recursion)
+int    g_iForcePositionsDepth; // inside ForceSurvivorPositions (used by the GetCharacterDisplayName hook)
+float  g_fForcePositionsDeadline; // prevents display-name mapping from lingering if the Post hook never fires
 
-// 反向 FindEntityByName 最近把 !L4D2角色名 映射到该 team 2 生还者的时间。
-// 用于区分：
-//   · 本插件映射的 L4D2 角色选择器（可能是 L4D1 槽位生还者）；
-//   · 地图原生的 L4D1 角色选择器（客串/守卫者或三方图的生还者传送）。
+// Last time reverse FindEntityByName mapped an !L4D2 role name to this team 2 survivor.
+// Used to distinguish:
+//   · L4D2 character selectors mapped by this plugin (possibly an L4D1 slot survivor);
+//   · the map's native L4D1 character selectors (cameo/guardian or custom-map survivor teleports).
 float  g_fRoleSelectorTime[MAXPLAYERS + 1];
 
-// 高频选择器解析熔断：按帧/同帧次数检测（不依赖时间窗或 tick 频率），
-// 只用于防止异常循环拖垮服务器，正常地图输出远达不到阈值。
+// High-frequency selector-resolution breaker: detected by consecutive frames/same-frame count (independent of time windows or tick rate);
+// only meant to keep abnormal loops from overwhelming the server; normal map output is far below the threshold.
 int    g_iBurstChar;
 int    g_iBurstFrames;
 int    g_iBurstSameTick;
@@ -234,25 +234,25 @@ int    g_iCancelBurstCount;
 int    g_iCancelMuteTarget;
 int    g_iCancelMuteUntilTick;
 
-// 【反向角色槽位映射】只保存 team 2 生还者。
-// g_iRoleOwner[地图世代角色（L4D2:0..3 / L4D1:4..7）] = 生还者客户端；
-// g_iClientRole[生还者客户端] = 地图角色。
+// [Reverse role slot mapping] only team 2 survivors are stored.
+// g_iRoleOwner[map-generation role (L4D2:0..3 / L4D1:4..7)] = survivor client;
+// g_iClientRole[survivor client] = map role.
 int    g_iRoleOwner[MAX_SURV_CHAR];
 int    g_iClientRole[MAXPLAYERS + 1];
-int    g_iMirrorRole[MAXPLAYERS + 1]; // 未占槽的一代/二代对位生还者 → 其对位地图角色
+int    g_iMirrorRole[MAXPLAYERS + 1]; // unassigned L4D1/L4D2 counterpart survivor → its counterpart map role
 
-// 幸存者摄像机对位观看：camera 实体 → 额外观看该镜头的 L4D1 对位玩家。
-// 通过真实 CSurvivorCamera::Enable 让对位玩家进入相机状态（m_hViewEntity 等），
-// 原机仍按地图逻辑跟随原生目标；Disable 时立刻用引擎 CBasePlayer 路径清理
-// 对位玩家（视角、控制、视图模型），不依赖相机实体之后是否仍存在。
+// Survivor camera counterpart viewing: camera entity → L4D1 counterpart player additionally viewing that camera.
+// The real CSurvivorCamera::Enable puts the counterpart player into camera state (m_hViewEntity, etc.);
+// the original camera still follows the native target per map logic; on Disable, engine CBasePlayer paths immediately clean up
+// the counterpart player (view, control, viewmodel), without depending on whether the camera entity still exists.
 int    g_iCameraExtraPlayer[CAMERA_MIRROR_MAX];
-int    g_iCameraForExtra[MAXPLAYERS + 1]; // 对位玩家 → 其正在观看的相机实体
-int    g_iCameraPendingRole[CAMERA_MIRROR_MAX];  // 待下一帧补真实相机状态的对位角色，-1 无
+int    g_iCameraForExtra[MAXPLAYERS + 1]; // counterpart player → camera entity it is viewing
+int    g_iCameraPendingRole[CAMERA_MIRROR_MAX];  // counterpart role to receive real camera state next frame, -1 = none
 int    g_iCameraPendingExtra[CAMERA_MIRROR_MAX];
-int    g_iCameraOverrideRole = -1;        // 一次性 FindEntityByName 覆盖，用于内部 Enable
+int    g_iCameraOverrideRole = -1;        // one-shot FindEntityByName override used for internal Enable
 int    g_iCameraOverrideOwner;
-bool   g_bCameraEnableGuard;              // 本插件正在内部发 Enable/Disable（避免重入配对）
-bool   g_bCameraCleanup;                  // 清理期间允许 SetViewEntity 重新绑定
+bool   g_bCameraEnableGuard;              // this plugin is internally sending Enable/Disable (avoid re-pairing)
+bool   g_bCameraCleanup;                  // allow SetViewEntity to rebind during cleanup
 bool   g_bCameraPendingScheduled;
 
 static const char g_sCharacterNames[MAX_SURV_CHAR][] = {
@@ -265,28 +265,28 @@ static const char g_sRoleSelectors[4][16] = {
 };
 
 bool   g_bBatchActive;
-int    g_iSetRetries;    // 地图世代返回 0 时的重试计数
+int    g_iSetRetries;    // retry count when map generation returns 0
 float  g_fBatchEnd;
 char   g_sBatchStation[64];
 bool   g_bHasBatchStation;
 float  g_vBatchOrigin[3];
 bool   g_bMoved[MAXPLAYERS + 1];
-bool   g_bMirrorPositioned[MAXPLAYERS + 1]; // 由镜像/补位送入站位的玩家，解除时同步释放
+bool   g_bMirrorPositioned[MAXPLAYERS + 1]; // players placed in a position by mirroring/fill; released together on release
 
-// 待执行的镜像传送：必须延后到下一帧，
-// 否则会在被挂钩函数的 Post 回调里再次进入同一函数（嵌套 detour → DHooks 崩溃）
+// Pending mirror teleports: must be deferred to the next frame,
+// otherwise the hooked function is re-entered inside its Post callback (nested detour → DHooks crash)
 int    g_iPendingClient[PENDING_MAX];
 char   g_sPendingStation[PENDING_MAX][64];
 int    g_iPendingCount;
 bool   g_bPendingScheduled;
 
-// 待执行的镜像解除站位：同样必须延后一帧，避免嵌套 detour。
+// Pending mirror position releases: also deferred one frame to avoid nested detours.
 int    g_iPendingRelease[PENDING_MAX];
 int    g_iPendingReleaseCount;
 bool   g_bPendingReleaseScheduled;
 bool   g_bReleasingMirror;
 
-// 待执行的镜像 AddOutput（主要为 origin 位置设置），同样下一帧执行。
+// Pending mirror AddOutput (mostly origin position sets), also executed next frame.
 int    g_iPendingAddOutClient[PENDING_MAX];
 char   g_sPendingAddOutValue[PENDING_MAX][128];
 int    g_iPendingAddOutCount;
@@ -295,20 +295,20 @@ bool   g_bMirroringAddOutput;
 
 public Plugin myinfo =
 {
-    name        = "一代与二代的角色槽位镜像处理",
+    name        = "[L4D2] Survivor Slot Mirror",
     author      = "DeepSeek | Easy",
-    description = "按正确对位镜像 L4D1/L4D2 角色选择器：一代图传送二代生还者，二代图使镜头/站位/传送覆盖一代生还者",
+    description = "Mirrors L4D1/L4D2 character selectors by the correct counterpart pairing: L4D1 maps carry L4D2 survivors along, L4D2 maps make cameras/positions/teleports cover L4D1 survivors",
     version     = PLUGIN_VERSION,
     url         = ""
 };
 
 /**
- * 地图原始世代：1=L4D1，2=L4D2，0=无法读取。
- * 不使用 L4D2_SurvivorSet_GetEffective()，因为服务器可能强制把 L4D1 图的
- * 索引池改成二代；这里只判断地图本身属于哪一代。
- * 通过本插件 gamedata 的 GetMissionInfo + KeyValues::GetInt 读取 mission 的
- * survivor_set；不再调用 Left4DHooks 的 L4D2_GetSurvivorSetMap（其内部
- * GetMissionInfo 地址异常时会抛错打断检测）。
+ * Original map generation: 1=L4D1, 2=L4D2, 0=unreadable.
+ * L4D2_SurvivorSet_GetEffective() is not used because the server may force an L4D1 map's
+ * index pool to L4D2; here we only determine which generation the map itself belongs to.
+ * The mission's survivor_set is read through this plugin's gamedata GetMissionInfo
+ * + KeyValues::GetInt, no longer through Left4DHooks' L4D2_GetSurvivorSetMap (whose
+ * abnormal GetMissionInfo address throws and interrupts detection).
  */
 int GetMapSurvivorSet()
 {
@@ -322,7 +322,7 @@ int GetMapSurvivorSet()
         }
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 地图 mission 指针为空，稍后重试读取 survivor_set", LOG_TAG);
+            PrintToServer("%s map mission pointer is null, retrying survivor_set read later", LOG_TAG);
         return 0;
     }
 
@@ -332,25 +332,25 @@ int GetMapSurvivorSet()
 public void OnPluginStart()
 {
     g_cEnable = CreateConVar("l4d2_slotmirror_enable", "1",
-                             "=== 总开关（0：关闭 | 1：开启） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+                             "=== Master switch (0: off | 1: on) === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cDebug  = CreateConVar("l4d2_slotmirror_debug", "0",
-                             "=== 调试日志（0：关闭 | 1：开启） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+                             "=== Debug logging (0: off | 1: on) === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cDualTargets = CreateConVar("l4d2_slotmirror_dual_targets", "1",
-                                  "=== 反向多角色时镜像镜头/站位对位总开关（0：关闭 | 1：开启） === ",
+                                  "=== Master switch for camera/position mirroring in reverse multi-character mode (0: off | 1: on) === ",
                                   FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBorrowPositions = CreateConVar("l4d2_slotmirror_borrow_positions", "1",
-                                      "=== 未占槽/超出8人的对位者在 ForceSurvivorPositions 时借用主槽 SurvivorName 站位（0：关闭 | 1：开启，默认） === ",
+                                      "=== Borrow the primary slot's SurvivorName positions during ForceSurvivorPositions for unassigned/>8 counterparts (0: off | 1: on, default) === ",
                                       FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBatchFill = CreateConVar("l4d2_slotmirror_batch_fill", "0",
-                                "=== 传送批次结束后把未被地图命中且未被镜像覆盖的生还者补传到批次最后一个站位（0：关闭，避免拖动整队 | 1：开启（非必要情况，不建议开）） === ",
+                                "=== After a teleport batch, fill survivors not hit by the map and not covered by mirroring to the batch's last position (0: off, avoids dragging the whole team | 1: on (not recommended unless necessary)) === ",
                                 FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cCamera = CreateConVar("l4d2_slotmirror_camera", "1",
-                             "=== 反向多角色时相机对位观看/闲置接管保持/结束恢复（0：关闭 | 1：开启，默认） === ",
+                             "=== Counterpart camera viewing / hold on idle takeover / restore on end in reverse multi-character mode (0: off | 1: on, default) === ",
                              FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "l4d2_survivor_slot_mirror");
@@ -358,7 +358,7 @@ public void OnPluginStart()
     GameData hGd = new GameData("l4d2_survivor_slot_mirror");
     if (hGd == null)
     {
-        LogError("%s gamedata 加载失败", LOG_TAG);
+        LogError("%s failed to load gamedata", LOG_TAG);
         return;
     }
     g_addrSetViewEntity = hGd.GetMemSig("CBasePlayer::SetViewEntity");
@@ -370,8 +370,8 @@ public void OnPluginStart()
                            && LoadFromAddress(view_as<Address>(prologue + 2), NumberType_Int8) == 0xEC);
     }
 
-    // 直接读取地图 mission 的 survivor_set，不依赖 Left4DHooks 的
-    // L4D2_GetSurvivorSetMap 原生；与 All_round_survivor_identity_select 相同做法。
+    // Read the map mission's survivor_set directly, without relying on Left4DHooks'
+    // L4D2_GetSurvivorSetMap native; same approach as All_round_survivor_identity_select.
     StartPrepSDKCall(SDKCall_Static);
     if (PrepSDKCall_SetFromConf(hGd, SDKConf_Signature, "CTerrorGameRules::GetMissionInfo"))
     {
@@ -388,12 +388,12 @@ public void OnPluginStart()
     }
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValuesGetInt == null)
     {
-        LogError("%s 缺少地图世代 gamedata 签名（CTerrorGameRules::GetMissionInfo / KeyValues::GetInt），请更新 gamedata", LOG_TAG);
+        LogError("%s missing map-generation gamedata signatures (CTerrorGameRules::GetMissionInfo / KeyValues::GetInt), please update gamedata", LOG_TAG);
     }
 
-    // 准备好引擎 CBasePlayer 的恢复函数，用于相机结束时完整恢复对位玩家：
-    // 即使相机实体随后已被地图销毁，也能可靠清除视角/控制/视图模型。
-    // ShowViewModel 在 Windows 2243 被内联，不在这里准备，改用对象虚函数回退。
+    // Prepare the engine CBasePlayer restore functions to fully restore a counterpart player when a camera ends:
+    // even if the camera entity is destroyed later by the map, view/control/viewmodel are reliably cleared.
+    // ShowViewModel is inlined on Windows 2243, so it is not prepared here; an object virtual-function fallback is used instead.
     StartPrepSDKCall(SDKCall_Raw);
     if (PrepSDKCall_SetFromConf(hGd, SDKConf_Signature, "CBasePlayer::SetViewEntity"))
     {
@@ -424,29 +424,29 @@ public void OnPluginStart()
         || !DHookSetFromConf(g_hDH_InputTeleport, hGd, SDKConf_Signature,
                              "CTerrorPlayer::InputTeleportToSurvivorPosition"))
     {
-        LogError("%s 找不到签名：CTerrorPlayer::InputTeleportToSurvivorPosition", LOG_TAG);
+        LogError("%s signature not found: CTerrorPlayer::InputTeleportToSurvivorPosition", LOG_TAG);
         delete hGd;
         return;
     }
 
-    // InputTeleportToSurvivorPosition(inputdata_t&) 有 1 个指针参数。
-    // 不登记参数会让 DHooks 无法定位原函数返回地址。
+    // InputTeleportToSurvivorPosition(inputdata_t&) has 1 pointer argument.
+    // Without registering the argument, DHooks cannot locate the original function's return address.
     DHookAddParam(g_hDH_InputTeleport, HookParamType_Int);
 
     if (!DHookEnableDetour(g_hDH_InputTeleport, true, Hook_InputTeleportPost))
-        LogError("%s 启用 Post 失败", LOG_TAG);
+        LogError("%s failed to enable Post hook", LOG_TAG);
     else if (g_cDebug.BoolValue)
-        PrintToServer("%s 已挂钩 TeleportToSurvivorPosition", LOG_TAG);
+        PrintToServer("%s hooked TeleportToSurvivorPosition", LOG_TAG);
 
-    // 解除站位：地图只对 L4D1/原生角色发 Release，被镜像送入站位的对位玩家
-    // 也必须同步解除，否则会一直保持 EnableControl(false) 的锁定状态。
+    // Position release: the map sends Release only to L4D1/native characters, so a counterpart player placed in a position
+    // by mirroring must also be released, otherwise it stays locked by EnableControl(false).
     g_hDH_ReleaseFromPos = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                              ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_ReleaseFromPos == null
         || !DHookSetFromConf(g_hDH_ReleaseFromPos, hGd, SDKConf_Signature,
                              "CTerrorPlayer::InputReleaseFromSurvivorPosition"))
     {
-        LogError("%s 找不到签名：CTerrorPlayer::InputReleaseFromSurvivorPosition", LOG_TAG);
+        LogError("%s signature not found: CTerrorPlayer::InputReleaseFromSurvivorPosition", LOG_TAG);
         g_hDH_ReleaseFromPos = null;
     }
     else
@@ -454,22 +454,22 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_ReleaseFromPos, HookParamType_Int);
         if (!DHookEnableDetour(g_hDH_ReleaseFromPos, true, Hook_InputReleaseFromPosPost))
         {
-            LogError("%s 启用 ReleaseFromSurvivorPosition Post 失败", LOG_TAG);
+            LogError("%s failed to enable ReleaseFromSurvivorPosition Post hook", LOG_TAG);
             g_hDH_ReleaseFromPos = null;
         }
         else if (g_cDebug.BoolValue)
-            PrintToServer("%s 已挂钩 ReleaseFromSurvivorPosition（镜像解除站位）", LOG_TAG);
+            PrintToServer("%s hooked ReleaseFromSurvivorPosition (mirror position release)", LOG_TAG);
     }
 
-    // 地图用 !角色 AddOutput "origin x y z" 做演出结束后的归位；
-    // 镜像对位玩家也需要收到同一条 origin AddOutput。
+    // The map uses !role AddOutput "origin x y z" to reset positions after a scene;
+    // a mirrored counterpart player also needs to receive the same origin AddOutput.
     g_hDH_InputAddOutput = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                              ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_InputAddOutput == null
         || !DHookSetFromConf(g_hDH_InputAddOutput, hGd, SDKConf_Signature,
                              "CBaseEntity::InputAddOutput"))
     {
-        LogError("%s 找不到签名：CBaseEntity::InputAddOutput", LOG_TAG);
+        LogError("%s signature not found: CBaseEntity::InputAddOutput", LOG_TAG);
         g_hDH_InputAddOutput = null;
     }
     else
@@ -477,24 +477,24 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_InputAddOutput, HookParamType_ObjectPtr);
         if (!DHookEnableDetour(g_hDH_InputAddOutput, true, Hook_InputAddOutputPost))
         {
-            LogError("%s 启用 AddOutput Post 失败", LOG_TAG);
+            LogError("%s failed to enable AddOutput Post hook", LOG_TAG);
             g_hDH_InputAddOutput = null;
         }
         else if (g_cDebug.BoolValue)
-            PrintToServer("%s 已挂钩 InputAddOutput（镜像 origin 归位）", LOG_TAG);
+            PrintToServer("%s hooked InputAddOutput (mirror origin reset)", LOG_TAG);
     }
 
-    // ★ 正向（L4D1 地图）选择器映射：保留原来的 GetPlayerByCharacter
-    //   return detour（与 l4d2_cameo_isolation 相同的做法），直接返回
-    //   team 2 生还者实体地址，避免参数 remap 在客串存在时落到错误阵营。
-    //   反向（L4D2 地图）不全局改这个函数，避免影响补 Bot / 复活等逻辑。
+    // ★ Forward (L4D1 map) selector mapping: keep the original GetPlayerByCharacter
+    //   return detour (same approach as l4d2_cameo_isolation), returning the
+    //   team 2 survivor entity address directly, avoiding argument remap landing on the wrong team when a cameo exists.
+    //   Reverse (L4D2 map) does not globally modify this function, avoiding impact on bot filling/respawning.
     g_hDH_GetPlayerByChar = DHookCreateDetour(Address_Null, CallConv_CDECL,
                                               ReturnType_Int, ThisPointer_Ignore);
     if (g_hDH_GetPlayerByChar == null
         || !DHookSetFromConf(g_hDH_GetPlayerByChar, hGd, SDKConf_Signature,
                              "CTerrorPlayer::GetPlayerByCharacter"))
     {
-        LogError("%s 找不到签名：CTerrorPlayer::GetPlayerByCharacter", LOG_TAG);
+        LogError("%s signature not found: CTerrorPlayer::GetPlayerByCharacter", LOG_TAG);
         g_hDH_GetPlayerByChar = null;
     }
     else
@@ -502,70 +502,70 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_GetPlayerByChar, HookParamType_Int);
         if (!DHookEnableDetour(g_hDH_GetPlayerByChar, false, Hook_GetPlayerByCharacter_Pre))
         {
-            LogError("%s 启用 GetPlayerByCharacter Pre 失败", LOG_TAG);
+            LogError("%s failed to enable GetPlayerByCharacter Pre hook", LOG_TAG);
             g_hDH_GetPlayerByChar = null;
         }
         else if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 已挂钩 GetPlayerByCharacter（正向 L4D1 地图角色槽位映射）", LOG_TAG);
+            PrintToServer("%s hooked GetPlayerByCharacter (forward L4D1 map role slot mapping)", LOG_TAG);
         }
     }
 
-    // ★ 反向（L4D2 地图）地图实体选择器入口：
-    //   地图输出目标、point_viewcontrol_survivor Enable 参数、
-    //   point_viewcontrol_multiplayer 目标等解析 !nick/!rochelle/!coach/!ellis
-    //   时都会先进入 CGlobalEntityList::FindEntityByName。
-    //   在这里定向到 team 2 槽位生还者；L4D1 角色名/守卫者请求一律放行。
+    // ★ Reverse (L4D2 map) map entity selector entry point:
+    //   map output targets, point_viewcontrol_survivor Enable parameters,
+    //   point_viewcontrol_multiplayer targets, etc., when resolving !nick/!rochelle/!coach/!ellis
+    //   all enter CGlobalEntityList::FindEntityByName first.
+    //   Redirect to the team 2 slot survivor here; L4D1 role names/guardian requests pass through.
     g_hDH_FindEntityByName = DHookCreateFromConf(hGd, "CGlobalEntityList::FindEntityByName");
     if (g_hDH_FindEntityByName == null)
     {
-        LogError("%s 找不到函数配置：CGlobalEntityList::FindEntityByName", LOG_TAG);
+        LogError("%s function config not found: CGlobalEntityList::FindEntityByName", LOG_TAG);
     }
     else if (!DHookEnableDetour(g_hDH_FindEntityByName, false, Hook_FindEntityByName_Pre))
     {
-        LogError("%s 启用 FindEntityByName Pre 失败", LOG_TAG);
+        LogError("%s failed to enable FindEntityByName Pre hook", LOG_TAG);
         g_hDH_FindEntityByName = null;
     }
     else if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 已挂钩 FindEntityByName（反向 L4D2 地图角色选择器映射）", LOG_TAG);
+        PrintToServer("%s hooked FindEntityByName (reverse L4D2 map character selector mapping)", LOG_TAG);
     }
 
-    // ★ ForceSurvivorPositions 用 GetCharacterDisplayName() 与
-    //   info_survivor_position.SurvivorName 比对。反向模式下，在
-    //   ForceSurvivorPositions 期间把 team 2 的 L4D1 生还者显示名替换成
-    //   其占用的 L4D2 角色槽位名，引擎即可原生完成摆设、锁定与 Intro 序列。
-    //   守卫者（team 4）不替换，保持原有客串站位演出。
+    // ★ ForceSurvivorPositions compares GetCharacterDisplayName() with
+    //   info_survivor_position.SurvivorName. In reverse mode, during
+    //   ForceSurvivorPositions the display name of a team 2 L4D1 survivor is replaced with
+    //   the L4D2 role slot name it occupies, so the engine natively handles placement, locking, and Intro sequences.
+    //   Guardians (team 4) are not replaced, preserving cameo position scenes.
     g_hDH_GetCharDisplay = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                              ReturnType_CharPtr, ThisPointer_CBaseEntity);
     if (g_hDH_GetCharDisplay == null
         || !DHookSetFromConf(g_hDH_GetCharDisplay, hGd, SDKConf_Signature,
                              "CTerrorPlayer::GetCharacterDisplayName"))
     {
-        LogError("%s 找不到签名：CTerrorPlayer::GetCharacterDisplayName", LOG_TAG);
+        LogError("%s signature not found: CTerrorPlayer::GetCharacterDisplayName", LOG_TAG);
         g_hDH_GetCharDisplay = null;
     }
     else if (!DHookEnableDetour(g_hDH_GetCharDisplay, false, Hook_GetCharacterDisplayName_Pre))
     {
-        LogError("%s 启用 GetCharacterDisplayName Pre 失败", LOG_TAG);
+        LogError("%s failed to enable GetCharacterDisplayName Pre hook", LOG_TAG);
         g_hDH_GetCharDisplay = null;
     }
     else if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 已挂钩 GetCharacterDisplayName（ForceSurvivorPositions 角色名映射）", LOG_TAG);
+        PrintToServer("%s hooked GetCharacterDisplayName (ForceSurvivorPositions role name mapping)", LOG_TAG);
     }
 
-    // ★ 反向映射会把地图的 !coach 等选择器指向槽位生还者（可能是一代角色）。
-    //   CancelCurrentScene 会在目标身上触发 SceneCancelled 语音/响应链；
-    //   如果目标不是该角色的原生二代生还者，响应链可能反复解析同一选择器。
-    //   这里识别“非原生槽位”的 CancelCurrentScene 并跳过，保持原生语义。
+    // ★ Reverse mapping points map selectors such as !coach at the slot survivor (possibly an L4D1 character).
+    //   CancelCurrentScene triggers the SceneCancelled voice/response chain on the target;
+    //   if the target is not a native L4D2 survivor of that character, the response chain may repeatedly resolve the same selector.
+    //   Detect CancelCurrentScene on "non-native slots" here and skip it, preserving native semantics.
     g_hDH_InputCancelScene = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                                ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_InputCancelScene == null
         || !DHookSetFromConf(g_hDH_InputCancelScene, hGd, SDKConf_Signature,
                              "CTerrorPlayer::InputCancelCurrentScene"))
     {
-        LogError("%s 找不到签名：CTerrorPlayer::InputCancelCurrentScene", LOG_TAG);
+        LogError("%s signature not found: CTerrorPlayer::InputCancelCurrentScene", LOG_TAG);
         g_hDH_InputCancelScene = null;
     }
     else
@@ -573,45 +573,45 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_InputCancelScene, HookParamType_Int);
         if (!DHookEnableDetour(g_hDH_InputCancelScene, false, Hook_InputCancelCurrentScene_Pre))
         {
-            LogError("%s 启用 InputCancelCurrentScene Pre 失败", LOG_TAG);
+            LogError("%s failed to enable InputCancelCurrentScene Pre hook", LOG_TAG);
             g_hDH_InputCancelScene = null;
         }
         else if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 已挂钩 InputCancelCurrentScene（非原生槽位保护）", LOG_TAG);
+            PrintToServer("%s hooked InputCancelCurrentScene (non-native slot protection)", LOG_TAG);
         }
     }
 
-    // ★ CScene 演员名解析：CSceneEntity 遇到 "Coach"/"Mechanic"/"Producer"/
-    //   "Gambler" 等别名会直接调用 GetPlayerByCharacter。反向地图若只有
-    //   L4D1 生还者，原生查不到 L4D2 角色，场景会报 unable to find actor。
-    //   Pre 钩子在无原生 L4D2 角色时回退到槽位生还者，有原生时保持原生。
+    // ★ CScene actor name resolution: when CSceneEntity sees aliases like "Coach"/"Mechanic"/"Producer"/
+    //   "Gambler", it calls GetPlayerByCharacter directly. If a reverse map has only
+    //   L4D1 survivors, the native lookup finds no L4D2 character and the scene reports "unable to find actor".
+    //   The Pre hook falls back to the slot survivor when no native L4D2 character exists; otherwise native behavior is kept.
     g_hDH_CSceneFindEntity = DHookCreateFromConf(hGd, "CSceneEntity::FindNamedEntity");
     if (g_hDH_CSceneFindEntity == null)
     {
-        LogError("%s 找不到函数配置：CSceneEntity::FindNamedEntity", LOG_TAG);
+        LogError("%s function config not found: CSceneEntity::FindNamedEntity", LOG_TAG);
     }
     else if (!DHookEnableDetour(g_hDH_CSceneFindEntity, false, Hook_CSceneFindNamedEntity_Pre))
     {
-        LogError("%s 启用 CSceneEntity::FindNamedEntity Pre 失败", LOG_TAG);
+        LogError("%s failed to enable CSceneEntity::FindNamedEntity Pre hook", LOG_TAG);
         g_hDH_CSceneFindEntity = null;
     }
     else if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 已挂钩 CSceneEntity::FindNamedEntity（场景演员回退槽位生还者）", LOG_TAG);
+        PrintToServer("%s hooked CSceneEntity::FindNamedEntity (scene actor fallback to slot survivor)", LOG_TAG);
     }
 
-    // ★ 反向 8 角色时，地图的 point_viewcontrol_survivor Enable 只能命中
-    //   原生 L4D2 目标。这里不克隆实体：下一帧让对位玩家也走真实的
-    //   CSurvivorCamera::Enable（设置 m_hViewEntity/控制状态），原机最后
-    //   仍指向原生目标；Disable 时下一帧再走真实 Disable 清理对位玩家。
+    // ★ With 8 characters in reverse mode, the map's point_viewcontrol_survivor Enable can only hit
+    //   the native L4D2 target. No entity is cloned here: next frame, the counterpart player goes through the real
+    //   CSurvivorCamera::Enable (setting m_hViewEntity/control state), while the original camera still ends up
+    //   pointing at the native target; on Disable, the next frame runs the real Disable to clean up the counterpart player.
     g_hDH_CameraInputEnable = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                                 ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_CameraInputEnable == null
         || !DHookSetFromConf(g_hDH_CameraInputEnable, hGd, SDKConf_Signature,
                              "CSurvivorCamera::InputEnable"))
     {
-        LogError("%s 找不到签名：CSurvivorCamera::InputEnable", LOG_TAG);
+        LogError("%s signature not found: CSurvivorCamera::InputEnable", LOG_TAG);
         g_hDH_CameraInputEnable = null;
     }
     else
@@ -619,12 +619,12 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_CameraInputEnable, HookParamType_ObjectPtr);
         if (!DHookEnableDetour(g_hDH_CameraInputEnable, false, Hook_CameraInputEnable_Pre))
         {
-            LogError("%s 启用 CSurvivorCamera::InputEnable Pre 失败", LOG_TAG);
+            LogError("%s failed to enable CSurvivorCamera::InputEnable Pre hook", LOG_TAG);
             g_hDH_CameraInputEnable = null;
         }
         else if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 已挂钩 CSurvivorCamera::InputEnable（镜头对位观看）", LOG_TAG);
+            PrintToServer("%s hooked CSurvivorCamera::InputEnable (counterpart camera viewing)", LOG_TAG);
         }
     }
 
@@ -634,28 +634,28 @@ public void OnPluginStart()
         || !DHookSetFromConf(g_hDH_CameraDisable, hGd, SDKConf_Signature,
                              "CSurvivorCamera::Disable"))
     {
-        LogError("%s 找不到签名：CSurvivorCamera::Disable", LOG_TAG);
+        LogError("%s signature not found: CSurvivorCamera::Disable", LOG_TAG);
         g_hDH_CameraDisable = null;
     }
     else if (!DHookEnableDetour(g_hDH_CameraDisable, true, Hook_CameraDisable_Post))
     {
-        LogError("%s 启用 CSurvivorCamera::Disable Post 失败", LOG_TAG);
+        LogError("%s failed to enable CSurvivorCamera::Disable Post hook", LOG_TAG);
         g_hDH_CameraDisable = null;
     }
     else if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 已挂钩 CSurvivorCamera::Disable（镜头对位清理）", LOG_TAG);
+        PrintToServer("%s hooked CSurvivorCamera::Disable (counterpart camera cleanup)", LOG_TAG);
     }
 
-    // 闲置接管/换人时引擎会把玩家视角重置为自身或空；只要该玩家仍是
-    // 当前相机演出的对位观看者，就把 SetViewEntity 的目标改回相机。
+    // On idle takeover/character switch, the engine resets a player's view to itself or null; as long as that player is still
+    // a counterpart viewer of the current camera scene, the SetViewEntity target is changed back to the camera.
     g_hDH_SetViewEntity = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                             ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_SetViewEntity == null
         || !DHookSetFromConf(g_hDH_SetViewEntity, hGd, SDKConf_Signature,
                              "CBasePlayer::SetViewEntity"))
     {
-        LogError("%s 找不到签名：CBasePlayer::SetViewEntity", LOG_TAG);
+        LogError("%s signature not found: CBasePlayer::SetViewEntity", LOG_TAG);
         g_hDH_SetViewEntity = null;
     }
     else
@@ -663,12 +663,12 @@ public void OnPluginStart()
         DHookAddParam(g_hDH_SetViewEntity, HookParamType_CBaseEntity);
         if (!DHookEnableDetour(g_hDH_SetViewEntity, false, Hook_SetViewEntity_Pre))
         {
-            LogError("%s 启用 CBasePlayer::SetViewEntity Pre 失败", LOG_TAG);
+            LogError("%s failed to enable CBasePlayer::SetViewEntity Pre hook", LOG_TAG);
             g_hDH_SetViewEntity = null;
         }
         else if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 已挂钩 CBasePlayer::SetViewEntity（镜头对位保持）", LOG_TAG);
+            PrintToServer("%s hooked CBasePlayer::SetViewEntity (counterpart camera hold)", LOG_TAG);
         }
     }
 
@@ -715,8 +715,8 @@ public void OnPluginEnd()
 }
 
 /**
- * 地图结束/切换时先把运行态清空，避免旧地图的定时器、排队帧或相机钩子
- * 在地图卸载/新图加载过程中继续操作旧实体。
+ * Clear runtime state first when a map ends/changes, so old-map timers, queued frames, or camera hooks do not
+ * keep operating on old entities while the old map unloads or the new one loads.
  */
 public void OnMapEnd()
 {
@@ -780,18 +780,18 @@ public void OnMapStart()
 }
 
 /**
- * 判定本地图是否适合本插件
+ * Determine whether the current map is suitable for this plugin
  *
- * L4D1 地图只启用正向镜像（L4D1 选择器 → L4D2 生还者）；
- * L4D2 地图只启用反向镜像（L4D2 选择器 → L4D1 生还者）。
- * 两侧逻辑都只处理生还者阵营（team 2），不触碰守卫者（team 4）。
+ * L4D1 maps enable only forward mirroring (L4D1 selectors → L4D2 survivors);
+ * L4D2 maps enable only reverse mirroring (L4D2 selectors → L4D1 survivors).
+ * Both sides handle only the survivor team (team 2) and never touch guardians (team 4).
  */
 public void Frame_DetectMap()
 {
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValuesGetInt == null)
     {
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 缺少地图世代 gamedata 签名，跳过本地图（请更新 gamedata）", LOG_TAG);
+            PrintToServer("%s missing map-generation gamedata signatures, skipping this map (please update gamedata)", LOG_TAG);
         return;
     }
 
@@ -809,11 +809,11 @@ public void Frame_DetectMap()
     g_bActiveMap = (mapSet == 1 || mapSet == 2);
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 地图世代=%s：%s", LOG_TAG,
-                      mapSet == 1 ? "L4D1" : (mapSet == 2 ? "L4D2" : "未知"),
-                      mapSet == 1 ? "启用正向槽位镜像（L4D1→L4D2）"
-                                  : (mapSet == 2 ? "启用反向槽位镜像（L4D2→L4D1，仅 team 2）"
-                                                 : "未知世代，不介入"));
+        PrintToServer("%s map generation=%s: %s", LOG_TAG,
+                      mapSet == 1 ? "L4D1" : (mapSet == 2 ? "L4D2" : "unknown"),
+                      mapSet == 1 ? "enabling forward slot mirroring (L4D1→L4D2)"
+                                  : (mapSet == 2 ? "enabling reverse slot mirroring (L4D2→L4D1, team 2 only)"
+                                                 : "unknown generation, not intervening"));
 
 }
 
@@ -859,14 +859,14 @@ void ClearCameraPair(int camera)
 }
 
 /**
- * 8 角色同场时，地图的 point_viewcontrol_survivor Enable 只会把原生 L4D2
- * 设为观看目标。这里不克隆实体，而是把对位玩家也通过真实的
- * CSurvivorCamera::InputEnable/Enable 送进相机：
- *   · 下一帧先带 override Enable 对位玩家（设置其 m_hViewEntity、控制状态、
- *     FOV、相机内部标志），此时相机目标字段暂时指向对位玩家；
- *   · 再放行地图原本的 Enable，让相机目标最终回到原生 L4D2，StartMovement/
- *     FollowTarget/Disable 都继续按原生目标工作。
- * 两代玩家都处于真实相机状态，监听 m_hViewEntity 的插件能识别两者。
+ * With 8 characters, the map's point_viewcontrol_survivor Enable only sets the native L4D2
+ * character as the view target. No entity is cloned; instead, the counterpart player is also put into the camera
+ * through the real CSurvivorCamera::InputEnable/Enable:
+ *   · next frame, first Enable the counterpart with an override (setting its m_hViewEntity, control state,
+ *     FOV, and internal camera flags); the camera target field then points at the counterpart temporarily;
+ *   · then let the map's original Enable through so the camera target returns to native L4D2, with StartMovement/
+ *     FollowTarget/Disable all continuing to work on the native target.
+ * Both generations of players are in real camera state, so plugins watching m_hViewEntity can recognize both.
  */
 public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 {
@@ -876,14 +876,14 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     if (pThis < 1 || pThis >= CAMERA_MIRROR_MAX)
         return MRES_Ignored;
 
-    // 本插件内部发送的 Enable（补对位/清理对位）：直接放行原函数。
+    // Enable sent internally by this plugin (add/clean up counterpart): pass straight to the original function.
     if (g_bCameraEnableGuard)
         return MRES_Ignored;
 
     char target[64];
     bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
 
-    // 地图再次 Enable 同一相机：撤销尚未执行的旧补位，重新配对。
+    // The map enables the same camera again: cancel any pending old pairing and re-pair.
     g_iCameraPendingRole[pThis] = -1;
     if (g_iCameraExtraPlayer[pThis] > 0)
         ClearCameraPair(pThis);
@@ -899,22 +899,22 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     int mirrorChar = GetCounterpartCharacter(role);
     int mirrorOwner = (mirrorChar >= 0) ? FindTeam2ByCharacter(mirrorChar, true) : 0;
 
-    // 只有原生 L4D2 与 L4D1 对位同时存活时才补对位观看；单代场景原机照常工作。
+    // Only add counterpart viewing when the native L4D2 character and L4D1 counterpart are both alive; single-generation scenes work as usual.
     if (nativeOwner <= 0 || mirrorOwner <= 0 || mirrorOwner == nativeOwner)
         return MRES_Ignored;
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 摄像机 InputEnable：ent=%d target=%s",
+        PrintToServer("%s camera InputEnable: ent=%d target=%s",
                       LOG_TAG, pThis, target);
     }
 
     g_iCameraExtraPlayer[pThis] = mirrorOwner;
     g_iCameraForExtra[mirrorOwner] = pThis;
 
-    // ★ 不能在当前 detour 内递归调用同一条 Enable 输入（DHooks 嵌套崩溃）。
-    //   先让地图原 Enable 正常启用到原生目标；下一帧再依次用真实 Enable
-    //   补启用对位玩家、并重新启用到原生目标（保证相机目标字段最终仍是原生）。
+    // ★ The same Enable input must not be called recursively inside this detour (DHooks nested-call crash).
+    //   First let the map's original Enable activate on the native target; next frame, use the real Enable
+    //   to enable the counterpart and then re-enable the native target (ensuring the camera target field stays native).
     g_iCameraPendingRole[pThis] = role;
     g_iCameraPendingExtra[pThis] = mirrorOwner;
     if (!g_bCameraPendingScheduled)
@@ -925,19 +925,19 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜头对位观看排队：%s (role=%d) 原生 %s=%d，对位 %s=%d",
+        PrintToServer("%s camera counterpart viewing queued: %s (role=%d) native %s=%d, counterpart %s=%d",
                       LOG_TAG, target, role,
-                      IsFakeClient(nativeOwner) ? "bot" : "玩家", nativeOwner,
-                      IsFakeClient(mirrorOwner) ? "bot" : "玩家", mirrorOwner);
+                      IsFakeClient(nativeOwner) ? "bot" : "player", nativeOwner,
+                      IsFakeClient(mirrorOwner) ? "bot" : "player", mirrorOwner);
     }
 
     return MRES_Ignored;
 }
 
 /**
- * 对位玩家在演出中途被闲置接管/重设视角时，引擎会调用
- * CBasePlayer::SetViewEntity(player, NULL/自身)。只要配对仍有效，
- * 就把参数改回当前相机，保持与真正相机目标一致。
+ * When a counterpart player is idle-taken-over/view-reset during a scene, the engine calls
+ * CBasePlayer::SetViewEntity(player, NULL/itself). As long as the pairing is still valid,
+ * change the argument back to the current camera to stay consistent with the real camera target.
  */
 public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
 {
@@ -967,8 +967,8 @@ public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜头对位保持：%s=%d 的视角重置被改回 camera=%d",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis, camera);
+        PrintToServer("%s camera counterpart hold: view reset of %s=%d was redirected to camera=%d",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis, camera);
     }
 
     return MRES_ChangedHandled;
@@ -990,29 +990,29 @@ public MRESReturn Hook_CameraDisable_Post(int pThis)
     if (!isCurrent || !IsClientInGame(extra))
         return MRES_Ignored;
 
-    // 原机 Disable 只清理相机当前目标（原生 L4D2）。对位玩家立刻走引擎
-    // CBasePlayer 的 SetViewEntity(NULL) / EnableControl(true) / ShowViewModel(true)，
-    // 与 CSurvivorCamera::Disable 对目标玩家做的清理一致；不依赖相机实体
-    // 之后是否被地图销毁，也不需要下一帧再进入相机。
+    // The original Disable cleans up only the camera's current target (native L4D2). The counterpart player immediately goes through engine
+    // CBasePlayer paths SetViewEntity(NULL) / EnableControl(true) / ShowViewModel(true),
+    // matching the cleanup CSurvivorCamera::Disable performs on the target player; it does not depend on
+    // whether the camera entity is destroyed later, and does not require entering the camera again next frame.
     g_bCameraCleanup = true;
     ForceResetPlayerCameraView(extra);
     g_bCameraCleanup = false;
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜头对位结束：camera=%d 已恢复 %s=%d 的视角/控制/视图模型",
+        PrintToServer("%s camera counterpart ended: camera=%d restored view/control/viewmodel of %s=%d",
                       LOG_TAG, pThis,
-                      IsFakeClient(extra) ? "bot" : "玩家", extra);
+                      IsFakeClient(extra) ? "bot" : "player", extra);
     }
 
     return MRES_Ignored;
 }
 
 /**
- * 下一帧补真实相机状态：
- *   1) 用 override Enable 对位玩家 → m_hViewEntity/控制状态/内部标志与原生一致；
- *   2) 清除 override 再 Enable 原生目标 → 相机目标字段最终回到原生 L4D2。
- * 调用发生在所有 detour 返回之后，避免 DHooks 嵌套 detour。
+ * Apply real camera state next frame:
+ *   1) Enable the counterpart with an override → m_hViewEntity/control state/internal flags match native;
+ *   2) clear the override and Enable the native target → the camera target field ends up back at native L4D2.
+ * The call happens after all detours return, avoiding nested DHooks detours.
  */
 public void Frame_ApplyCameraMirror()
 {
@@ -1056,9 +1056,9 @@ public void Frame_ApplyCameraMirror()
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 镜头对位观看生效（真实相机状态）：camera=%d %s 对位 %s=%d",
+            PrintToServer("%s camera counterpart viewing active (real camera state): camera=%d %s counterpart %s=%d",
                           LOG_TAG, camera, g_sRoleSelectors[role],
-                          IsFakeClient(extra) ? "bot" : "玩家", extra);
+                          IsFakeClient(extra) ? "bot" : "player", extra);
         }
     }
 
@@ -1066,11 +1066,11 @@ public void Frame_ApplyCameraMirror()
 }
 
 /**
- * Windows 2243 的 CBasePlayer::ShowViewModel 被 MSVC 内联，没有独立函数。
- * 按 CSurvivorCamera::Disable 内联的同一套逻辑恢复：
- *   viewmodel 对象位于 player+0x1a44，可见标志为 player+0x1acc；
- *   若标志 != 1，调用对象 vtable[0]（thiscall，this=对象，参数=&标志），再置 1。
- * 仅在 ShowViewModel 签名不可用时使用（Windows）；Linux 走 SDKCall。
+ * CBasePlayer::ShowViewModel is inlined by MSVC on Windows 2243 and has no standalone function.
+ * Restore using the same logic inlined into CSurvivorCamera::Disable:
+ *   the viewmodel object is at player+0x1a44 and its visibility flag is at player+0x1acc;
+ *   if the flag != 1, call object vtable[0] (thiscall, this=object, arg=&flag), then set it to 1.
+ * Only used when the ShowViewModel signature is unavailable (Windows); Linux uses SDKCall.
  */
 void RestoreViewModelByObject(int client)
 {
@@ -1094,8 +1094,8 @@ void RestoreViewModelByObject(int client)
     if (fn == Address_Null)
         return;
 
-    // 仅当虚函数地址落在 server 模块内（与 SetViewEntity 相距 16MB 内）才调用；
-    // 避免签名缺失时在非 Windows 布局上误调用无效地址。
+    // Call only when the virtual function address lies within the server module (within 16 MB of SetViewEntity);
+    // avoids calling an invalid address on a non-Windows layout when the signature is missing.
     if (g_addrSetViewEntity == Address_Null)
         return;
     int fnAddr = view_as<int>(fn);
@@ -1116,16 +1116,16 @@ void RestoreViewModelByObject(int client)
     CloseHandle(call);
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 镜头恢复使用视图模型对象回退（Windows ShowViewModel 内联）", LOG_TAG);
+        PrintToServer("%s camera restore using the viewmodel-object fallback (Windows ShowViewModel is inlined)", LOG_TAG);
 }
 
 /**
- * 走引擎 CBasePlayer 路径把玩家从相机状态完整恢复：
- *   SetViewEntity(NULL)   → m_hViewEntity / 引擎视图
- *   EnableControl(true)   → 解除相机/站位控制锁定
- *   ShowViewModel(true)   → 恢复第一人称视图模型
- * CSurvivorCamera::Disable 对目标玩家就是这三步；SDKCall 调用的是原函数，
- * 即使相机实体已被地图销毁也能生效。
+ * Fully restore a player from camera state through engine CBasePlayer paths:
+ *   SetViewEntity(NULL)   → m_hViewEntity / engine view
+ *   EnableControl(true)   → release camera/position control lock
+ *   ShowViewModel(true)   → restore first-person viewmodel
+ * CSurvivorCamera::Disable performs these three steps on the target player; SDKCall invokes the original function,
+ * so it works even if the camera entity has already been destroyed by the map.
  */
 void ForceResetPlayerCameraView(int client)
 {
@@ -1155,16 +1155,16 @@ void ForceResetPlayerCameraView(int client)
 }
 
 // ============================================================================
-//  角色槽位与镜像对位
+//  Role slots and counterpart pairing
 // ============================================================================
 
 /**
- * 正确的跨世代镜像对位：
+ * Correct cross-generation counterpart pairing:
  *   Nick(0) ↔ Bill(4)
  *   Rochelle(1) ↔ Zoey(5)
  *   Coach(2) ↔ Louis(7)
  *   Ellis(3) ↔ Francis(6)
- * 与 Windows 2243 GetCharacterDisplayName 内部映射一致。
+ * Matches the internal mapping of Windows 2243 GetCharacterDisplayName.
  */
 int GetCounterpartCharacter(int character)
 {
@@ -1183,8 +1183,8 @@ int GetCounterpartCharacter(int character)
 }
 
 /**
- * 把地图选择器字符串（如 "nick"、"Bill"、"Gambler"）转成角色枚举。
- * 支持 GetCharacterFromName 认可的标准名与模型别名；不是角色名返回 -1。
+ * Convert a map selector string (such as "nick", "Bill", "Gambler") to a character enum.
+ * Supports standard names and model aliases accepted by GetCharacterFromName; returns -1 for non-character names.
  */
 int GetCharacterFromSelectorName(const char[] name)
 {
@@ -1208,7 +1208,7 @@ int GetCharacterFromSelectorName(const char[] name)
     return -1;
 }
 
-/** 请求的角色是否属于地图原始世代的地图角色槽位。 */
+/** Whether the requested character belongs to the map's original-generation role slots. */
 bool IsMapGenerationCharacter(int character)
 {
     if (!g_bActiveMap)
@@ -1246,7 +1246,7 @@ int FindTeam2ByCharacter(int character, bool aliveOnly)
     return 0;
 }
 
-/** 守卫者/客串 Bot（team 4）是否占用了该角色；用于避免反向映射误伤客串。 */
+/** Whether a guardian/cameo bot (team 4) occupies that character; used to keep reverse mapping from affecting cameos. */
 int FindGuardianByCharacter(int character)
 {
     for (int i = 1; i <= MaxClients; i++)
@@ -1280,23 +1280,23 @@ void AssignRole(int client, int role, bool logIt)
 
     if (logIt && g_cDebug.BoolValue)
     {
-        PrintToServer("%s 槽位分配：%s=%d (char=%d) → 地图角色 %s(%d)",
-                      LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client,
+        PrintToServer("%s slot assignment: %s=%d (char=%d) → map role %s(%d)",
+                      LOG_TAG, IsFakeClient(client) ? "bot" : "player", client,
                       GetEntProp(client, Prop_Send, "m_survivorCharacter"),
                       g_sCharacterNames[role], role);
     }
 }
 
 /**
- * 角色槽位分配（ForceSurvivorPositions 用）：
- *   L4D2 地图：地图角色槽位 0..3（Nick/Rochelle/Coach/Ellis）；
- *   L4D1 地图：地图角色槽位 4..7（Bill/Zoey/Francis/Louis）。
+ * Role slot assignment (for ForceSurvivorPositions):
+ *   L4D2 map: map role slots 0..3 (Nick/Rochelle/Coach/Ellis);
+ *   L4D1 map: map role slots 4..7 (Bill/Zoey/Francis/Louis).
  *
- *   pass 1：队伍里原生属于地图世代的角色优先占自己的槽位；
- *   pass 2：异代生还者优先占对位槽位（对位空闲时）；
- *   pass 3：剩余生还者（对位被占、或自定义角色）依次补到空余槽位。
+ *   pass 1: characters native to the map generation take their own slots first;
+ *   pass 2: opposite-generation survivors take counterpart slots first (when free);
+ *   pass 3: remaining survivors (counterpart slot taken or custom character) fill free slots in order.
  *
- * 只遍历队伍 2 存活生还者；team 4 守卫者不参与、不被改写。
+ * Iterates only alive team 2 survivors; team 4 guardians do not participate and are not rewritten.
  */
 void RebuildRoleAssignments(bool logIt)
 {
@@ -1308,7 +1308,7 @@ void RebuildRoleAssignments(bool logIt)
     int roleStart = (g_iMapSet == 1) ? 4 : 0;
     int roleEnd   = roleStart + 3;
 
-    // pass 1：原生地图世代角色
+    // pass 1: native map-generation characters
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsEligibleSurvivorForRole(i) || g_iClientRole[i] != -1)
@@ -1319,7 +1319,7 @@ void RebuildRoleAssignments(bool logIt)
             AssignRole(i, ch, logIt);
     }
 
-    // pass 2：异代对位
+    // pass 2: opposite-generation counterparts
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsEligibleSurvivorForRole(i) || g_iClientRole[i] != -1)
@@ -1331,7 +1331,7 @@ void RebuildRoleAssignments(bool logIt)
             AssignRole(i, cp, logIt);
     }
 
-    // pass 3：补空余槽位（L4D1 对位被占、或自定义角色）
+    // pass 3: fill free slots (L4D1 counterpart taken or custom character)
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsEligibleSurvivorForRole(i) || g_iClientRole[i] != -1)
@@ -1347,14 +1347,14 @@ void RebuildRoleAssignments(bool logIt)
         }
     }
 
-    // 站位借用角色：所有未占主槽的生还者（8角色对位者、以及超过8人时的
-    // 额外同角色副本）都记录一个地图世代角色名，供 ForceSurvivorPositions
-    // 匹配命名站位，避免落入无 SurvivorName 的备用位置。
+    // Position-borrowing role: every survivor without a primary slot (8-character counterparts, and
+    // extra copies of the same character beyond 8) is assigned a map-generation role name so ForceSurvivorPositions
+    // can match named positions and avoid fallback positions without a SurvivorName.
     //
-    // 规则：
-    //   · 本身是地图世代角色（如 L4D2 图的 Nick/Rochelle/Coach/Ellis 副本）
-    //     → 直接借用自己同名角色；
-    //   · 异代角色（如 L4D2 图里的 Bill/Zoey/Francis/Louis）→ 借用对位角色。
+    // Rules:
+    //   · a survivor already of the map generation (e.g. a Nick/Rochelle/Coach/Ellis copy on an L4D2 map)
+    //     → borrows its own character name;
+    //   · an opposite-generation character (e.g. Bill/Zoey/Francis/Louis on an L4D2 map) → borrows the counterpart character.
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsEligibleSurvivorForRole(i) || g_iClientRole[i] != -1)
@@ -1379,33 +1379,33 @@ void RebuildRoleAssignments(bool logIt)
         g_iMirrorRole[i] = role;
         if (logIt && g_cDebug.BoolValue)
         {
-            PrintToServer("%s 站位借用角色：%s=%d (char=%d) → %s(%d)",
-                          LOG_TAG, IsFakeClient(i) ? "bot" : "玩家", i, ch,
+            PrintToServer("%s position-borrowing role: %s=%d (char=%d) → %s(%d)",
+                          LOG_TAG, IsFakeClient(i) ? "bot" : "player", i, ch,
                           g_sCharacterNames[role], role);
         }
     }
 }
 
 // ============================================================================
-// 输入 Post：反查站位 → 记录批次 → 镜像对位生还者
+// Input Post: resolve position → record batch → mirror counterpart survivor
 // ============================================================================
 public MRESReturn Hook_InputTeleportPost(int pThis, DHookParam hParams)
 {
     if (!IsActive() || g_bFiring || !IsSurvivorClient(pThis))
         return MRES_Ignored;
 
-    // ★ 没有跨代对位伙伴（纯二代队 / 纯一代队 / 单代图）时完全交给地图原生：
-    //   不记录批次、不补位、不镜像、不改控制状态。saltwell_3_d 这类纯二代
-    //   地图的彩蛋演出因此不会再被本插件拖动整队或破坏。
+    // ★ Without a cross-generation counterpart (pure L4D2 team / pure L4D1 team / single-generation map), leave everything to the map:
+    //   do not record a batch, fill, mirror, or change control state. Pure L4D2 maps like saltwell_3_d
+    //   therefore no longer have their Easter egg scenes dragged or broken by this plugin.
     int mate = FindSlotMate(pThis);
     if (mate <= 0)
         return MRES_Ignored;
 
-    // 反向（L4D2 地图）下，地图原生的 L4D1 角色选择器（!zoey / !louis / !francis）
-    // 属于客串守卫者演出或三方图自带逻辑，不是本插件的 L4D2 角色槽位映射。
-    // 尤其客串隔离会在 Pre 拦下对 team 2 的输入——DHooks 的 Post 仍会进入这里，
-    // 若把这种“未实际执行/被拦截”的输入当成批次起点，就会把整队拖到目标当前所在位置。
-    // 只有本次传送确实由本插件反向 FindEntityByName 映射后才接管；否则交回地图/客串隔离。
+    // In reverse mode (L4D2 map), the map's native L4D1 character selectors (!zoey / !louis / !francis)
+    // belong to cameo guardian scenes or custom-map logic and are not this plugin's L4D2 role slot mapping.
+    // In particular, cameo isolation blocks team 2 inputs in Pre — DHooks' Post still enters here, and
+    // treating such a "not actually executed/blocked" input as the batch start would drag the whole team to the target's current location.
+    // Take over only when this teleport was actually mapped by this plugin's reverse FindEntityByName; otherwise leave it to the map/cameo isolation.
     if (g_iMapSet == 2)
     {
         int targetChar = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
@@ -1418,8 +1418,8 @@ public MRESReturn Hook_InputTeleportPost(int pThis, DHookParam hParams)
             {
                 if (g_cDebug.BoolValue)
                 {
-                    PrintToServer("%s 忽略地图原生 L4D1 角色传送：%s=%d char=%d（交回地图/客串隔离，不启动批次）",
-                                  LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis, targetChar);
+                    PrintToServer("%s ignoring map-native L4D1 character teleport: %s=%d char=%d (leaving to map/cameo isolation, no batch started)",
+                                  LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis, targetChar);
                 }
                 return MRES_Ignored;
             }
@@ -1432,33 +1432,33 @@ public MRESReturn Hook_InputTeleportPost(int pThis, DHookParam hParams)
     char station[64];
     bool hasStation = FindStationNear(origin, STATION_RADIUS, station, sizeof(station));
 
-    // 反向模式下，落点匹配不到任何 info_survivor_position 时，通常说明：
-    //   · 输入被客串隔离/其它插件拦截，目标并未移动；
-    //   · 地图的站位实体已被移除或输入失败。
-    // 此时绝不能把“同位置”作为整队补位落点，否则会把二代生还者拖到一代生还者/守卫者附近。
+    // In reverse mode, when the destination matches no info_survivor_position, it usually means:
+    //   · the input was blocked by cameo isolation/another plugin and the target did not move;
+    //   · the map's position entity was removed or the input failed.
+    // Never use "same position" as the full-team fill destination here, or L4D2 survivors would be dragged near L4D1 survivors/guardians.
     if (g_iMapSet == 2 && !hasStation)
     {
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 反向落点未匹配到站位，跳过批次：%s=%d",
-                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis);
+            PrintToServer("%s reverse destination matched no position, skipping batch: %s=%d",
+                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis);
         }
         return MRES_Ignored;
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 传送：%s=%d 落点站位=%s",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis,
-                      hasStation ? station : "(未匹配到站位)");
+        PrintToServer("%s teleport: %s=%d destination position=%s",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis,
+                      hasStation ? station : "(no matching position)");
 
     TrackBatch(pThis, origin, hasStation, station);
 
-    // 正向（L4D1 地图）：L4D1 选择器命中原生 L4D1 后，对位补传 L4D2 伙伴。
-    // 反向（L4D2 地图）：场上同时有原生 L4D2 与 L4D1 对位时，原生角色
-    //   占槽并被地图直接命中；对位 L4D1 未占槽（g_iClientRole=-1），这里
-    //   将其镜像到同一站位，实现与正向一致的“一代+二代”双命中。
-    //   若对位生还者本身已占另一个槽位，则不再二传，避免重复传送。
-    // 未覆盖到的生还者仅在开启 l4d2_slotmirror_batch_fill 时才由批次结束补位。
+    // Forward (L4D1 map): after an L4D1 selector hits a native L4D1 character, mirror the L4D2 counterpart too.
+    // Reverse (L4D2 map): when both native L4D2 and L4D1 counterparts are present, the native character
+    //   owns a slot and is hit directly by the map; the L4D1 counterpart has no slot (g_iClientRole=-1), so
+    //   it is mirrored to the same position here, giving the same "L4D1 + L4D2" double hit as forward mode.
+    //   If the counterpart already owns another slot, it is not teleported again to avoid duplicate teleports.
+    // Uncovered survivors are filled at batch end only when l4d2_slotmirror_batch_fill is enabled.
     if (g_iMapSet == 1)
     {
         FireTeleport(mate, hasStation, station, origin);
@@ -1495,11 +1495,11 @@ void TrackBatch(int client, const float origin[3], bool hasStation, const char[]
 }
 
 /**
- * 找出与指定玩家"对位"的另一名生还者
+ * Find the other survivor that is the "counterpart" of the given player
  *
- * 角色枚举：Nick=0 Rochelle=1 Coach=2 Ellis=3 / Bill=4 Zoey=5 Francis=6 Louis=7
- * 对位关系：0↔4（Nick↔Bill）、1↔5（Rochelle↔Zoey）、
- *           2↔7（Coach↔Louis）、3↔6（Ellis↔Francis）
+ * Character enum: Nick=0 Rochelle=1 Coach=2 Ellis=3 / Bill=4 Zoey=5 Francis=6 Louis=7
+ * Counterpart pairs: 0↔4 (Nick↔Bill), 1↔5 (Rochelle↔Zoey),
+ *           2↔7 (Coach↔Louis), 3↔6 (Ellis↔Francis)
  */
 int FindSlotMate(int client)
 {
@@ -1522,33 +1522,33 @@ int FindSlotMate(int client)
 }
 
 /**
- * 用地图的同一条输入传送目标玩家（姿势/锁定与原生一致）
+ * Teleport the target player with the same map input (pose/lock matches native)
  */
 void FireTeleport(int client, bool hasStation, const char[] station, const float origin[3], bool fromBatch = false)
 {
-    // ★ 不在这里无条件标记"已处理"：只有在**确实传送/确实入队**之后才标记，
-    //   否则队列满时会被误标成已处理，导致批次兜底不再补传该玩家。
+    // ★ Do not mark "handled" unconditionally here: mark only after **actually teleported/actually queued**,
+    //   otherwise a full queue would wrongly mark the player as handled and batch fill would not retry them.
 
     if (!hasStation || station[0] == '\0')
     {
-        // 没有站位名时直接传送落点（TeleportEntity 不会重入被挂钩的函数）
+        // Without a position name, teleport directly to the destination (TeleportEntity does not re-enter the hooked function)
         TeleportEntity(client, origin, NULL_VECTOR, NULL_VECTOR);
         g_bMoved[client] = true;
         g_bMirrorPositioned[client] = true;
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s %s：%s=%d → (同位置)",
-                          LOG_TAG, fromBatch ? "批次补位" : "镜像传送",
-                          IsFakeClient(client) ? "bot" : "玩家", client);
+            PrintToServer("%s %s: %s=%d → (same position)",
+                          LOG_TAG, fromBatch ? "batch fill" : "mirror teleport",
+                          IsFakeClient(client) ? "bot" : "player", client);
         return;
     }
 
     if (g_iPendingCount >= PENDING_MAX)
     {
-        // 队列已满：本次不入队、也不标记已处理，交由批次兜底再补一次
+        // Queue full: do not enqueue or mark handled; let batch fill retry later
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 镜像队列已满，跳过本次：%s=%d",
-                          LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client);
+            PrintToServer("%s mirror queue full, skipping this time: %s=%d",
+                          LOG_TAG, IsFakeClient(client) ? "bot" : "player", client);
         return;
     }
 
@@ -1559,9 +1559,9 @@ void FireTeleport(int client, bool hasStation, const char[] station, const float
     g_bMirrorPositioned[client] = true;
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s %s：%s=%d → %s",
-                      LOG_TAG, fromBatch ? "批次补位排队" : "镜像排队",
-                      IsFakeClient(client) ? "bot" : "玩家", client, station);
+        PrintToServer("%s %s: %s=%d → %s",
+                      LOG_TAG, fromBatch ? "batch fill queued" : "mirror queued",
+                      IsFakeClient(client) ? "bot" : "player", client, station);
 
     if (!g_bPendingScheduled)
     {
@@ -1571,11 +1571,11 @@ void FireTeleport(int client, bool hasStation, const char[] station, const float
 }
 
 /**
- * 下一帧统一执行镜像传送
+ * Execute all mirror teleports next frame
  *
- * ★ 关键：必须在被挂钩函数**返回之后**再调用同一条输入，
- *   否则会形成嵌套 detour（实测 DHooks 报
- *   "Failed to find return address of original function" 并崩溃）。
+ * ★ Key point: the same input must be called **after** the hooked function returns,
+ *   otherwise a nested detour forms (observed DHooks error:
+ *   "Failed to find return address of original function", followed by a crash).
  */
 public void Frame_FlushMirror()
 {
@@ -1595,8 +1595,8 @@ public void Frame_FlushMirror()
         AcceptEntityInput(client, "TeleportToSurvivorPosition", 0, 0);
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 镜像执行：%s=%d → %s",
-                          LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client, g_sPendingStation[i]);
+            PrintToServer("%s mirror executing: %s=%d → %s",
+                          LOG_TAG, IsFakeClient(client) ? "bot" : "player", client, g_sPendingStation[i]);
     }
 
     g_bFiring       = false;
@@ -1604,12 +1604,12 @@ public void Frame_FlushMirror()
 }
 
 /**
- * 地图的 ReleaseFromSurvivorPosition 只发给一个角色选择器命中的人。
- * 镜像/批次补位送进站位的对位玩家若不同步解除，会一直保持
- * SetPlayerPositionEntity 设置的 EnableControl(false) 锁定状态。
+ * The map's ReleaseFromSurvivorPosition goes only to the one person hit by a character selector.
+ * A counterpart player placed in a position by mirroring/batch fill would stay
+ * in the EnableControl(false) lock set by SetPlayerPositionEntity unless released in sync.
  *
- * 这里在 Post 中找出同角色对位伙伴；若其确实被镜像送过站位，则排队到
- * 下一帧再发 Release，避免在 detour 内再次进入同一函数造成嵌套崩溃。
+ * The Post hook finds the counterpart partner; if it was indeed placed in a position by mirroring, queue a
+ * Release for the next frame, avoiding re-entering the same function inside the detour and crashing.
  */
 public MRESReturn Hook_InputReleaseFromPosPost(int pThis, DHookParam hParams)
 {
@@ -1650,8 +1650,8 @@ void QueueMirrorRelease(int client)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜像解除站位排队：%s=%d（对位伙伴）",
-                      LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client);
+        PrintToServer("%s mirror position release queued: %s=%d (counterpart partner)",
+                      LOG_TAG, IsFakeClient(client) ? "bot" : "player", client);
     }
 }
 
@@ -1673,8 +1673,8 @@ public void Frame_FlushRelease()
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 镜像解除站位执行：%s=%d",
-                          LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client);
+            PrintToServer("%s mirror position release executing: %s=%d",
+                          LOG_TAG, IsFakeClient(client) ? "bot" : "player", client);
         }
     }
 
@@ -1728,8 +1728,8 @@ void QueueAddOutputMirror(int client, const char[] value)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜像 AddOutput 排队：%s=%d → %s",
-                      LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client, value);
+        PrintToServer("%s mirror AddOutput queued: %s=%d → %s",
+                      LOG_TAG, IsFakeClient(client) ? "bot" : "player", client, value);
     }
 }
 
@@ -1751,8 +1751,8 @@ public void Frame_FlushAddOutputMirror()
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 镜像 AddOutput 执行：%s=%d → %s",
-                          LOG_TAG, IsFakeClient(client) ? "bot" : "玩家", client,
+            PrintToServer("%s mirror AddOutput executing: %s=%d → %s",
+                          LOG_TAG, IsFakeClient(client) ? "bot" : "player", client,
                           g_sPendingAddOutValue[i]);
         }
     }
@@ -1762,19 +1762,19 @@ public void Frame_FlushAddOutputMirror()
 }
 
 // ============================================================================
-// 批次结束：补位本批没被传送到的生还者
+// End of batch: fill survivors not teleported by this batch
 // ============================================================================
 public Action Timer_BatchCheck(Handle timer)
 {
-    // 安全兜底：若 ForceSurvivorPositions 的结束 forward 未触发，
-    // 不能让 GetCharacterDisplayName 的槽位名映射长期残留到整局。
+    // Safety fallback: if the ForceSurvivorPositions end forward never fires,
+    // the GetCharacterDisplayName slot-name mapping must not linger for the whole round.
     if (g_iForcePositionsDepth > 0 && GetGameTime() > g_fForcePositionsDeadline)
     {
         g_iForcePositionsDepth = 0;
         g_fForcePositionsDeadline = 0.0;
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s ForceSurvivorPositions 结束信号超时，已复位显示名映射", LOG_TAG);
+            PrintToServer("%s ForceSurvivorPositions end signal timed out, display-name mapping reset", LOG_TAG);
     }
 
     if (!g_bBatchActive || !IsActive())
@@ -1783,8 +1783,8 @@ public Action Timer_BatchCheck(Handle timer)
     if (GetGameTime() < g_fBatchEnd)
         return Plugin_Continue;
 
-    // 全队补位默认关闭：很多地图的演出只应移动指定角色，把未覆盖玩家
-    // 拖到最后一个站位会破坏演出（saltwell_3_d 等）。需要时用 cvar 开启。
+    // Full-team filling is off by default: many map scenes should move only specific characters, and dragging uncovered players
+    // to the last position breaks the scene (saltwell_3_d, etc.). Enable it with the cvar when needed.
     if (g_cBatchFill.BoolValue)
     {
         for (int i = 1; i <= MaxClients; i++)
@@ -1797,8 +1797,8 @@ public Action Timer_BatchCheck(Handle timer)
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 批次结束（%s，全队补位=%d）", LOG_TAG,
-                      g_bHasBatchStation ? g_sBatchStation : "同位置",
+        PrintToServer("%s batch ended (%s, full-team fill=%d)", LOG_TAG,
+                      g_bHasBatchStation ? g_sBatchStation : "same position",
                       g_cBatchFill.BoolValue ? 1 : 0);
 
     ResetBatch();
@@ -1817,7 +1817,7 @@ void ResetBatch()
 }
 
 // ============================================================================
-// 工具
+// Utilities
 // ============================================================================
 
 bool IsActive()
@@ -1832,9 +1832,9 @@ bool IsSurvivorClient(int ent)
 }
 
 /**
- * 查找距离指定坐标最近的 info_survivor_position，并取出它的 targetname
+ * Find the info_survivor_position closest to the given coordinates and get its targetname
  *
- * 用于从"落点"反推地图原本使用的站位名（替代不可用的 inputdata 解析）。
+ * Used to infer the position name the map originally used from the "destination" (instead of unavailable inputdata parsing).
  */
 bool FindStationNear(const float origin[3], float radius, char[] name, int maxlen)
 {
@@ -1865,26 +1865,26 @@ bool FindStationNear(const float origin[3], float radius, char[] name, int maxle
 }
 
 // ============================================================================
-//  CGlobalEntityList::FindEntityByName：反向（L4D2 地图）地图选择器映射
+//  CGlobalEntityList::FindEntityByName: reverse (L4D2 map) map selector mapping
 // ============================================================================
 /**
- * 地图输出目标、point_viewcontrol_survivor Enable 参数、
- * point_viewcontrol_multiplayer 目标等解析 `!nick` 时，最终都会进入
- * CGlobalEntityList::FindEntityByName（内部对 ! 前缀走 FindEntityProcedural
- * → GetCharacterFromName → GetPlayerByCharacter）。
+ * Map output targets, point_viewcontrol_survivor Enable parameters,
+ * point_viewcontrol_multiplayer targets, etc., when resolving `!nick`, all end up entering
+ * CGlobalEntityList::FindEntityByName (internally, the ! prefix goes through FindEntityProcedural
+ * → GetCharacterFromName → GetPlayerByCharacter).
  *
- * 反向模式只在 L4D2 地图、请求 L4D2 角色 0..3、且该槽位 owner 不是
- * 原生 L4D2 角色（异代/自定义角色占槽）时介入，返回 owner 实体索引。
- * 纯原生 L4D2 槽位直接放行：引擎原生解析会返回同一个 owner。
- * 请求 L4D1 角色（4..7）或特殊选择器（!self/!activator/...）一律放行，
- * 因此守卫者/客串演出与普通引擎逻辑都不受影响。
+ * Reverse mode intervenes only on L4D2 maps, when an L4D2 character 0..3 is requested and the slot owner is not
+ * a native L4D2 character (opposite-generation/custom character owns the slot), returning the owner entity index.
+ * Pure native L4D2 slots pass through: native resolution returns the same owner.
+ * Requests for L4D1 characters (4..7) or special selectors (!self/!activator/...) always pass through,
+ * so guardian/cameo scenes and normal engine logic are unaffected.
  *
- * 为什么不在 GetPlayerByCharacter 做反向全局替换：
- * 引擎的补 Bot（AddSurvivorBot(8) 等）、复活、导演等功能会直接调用
- * GetPlayerByCharacter 判断某个 L4D2 角色是否已被占用；若返回 L4D1 生还者，
- * 会让引擎误以为四个 L4D2 角色都已被占，导致不补 Bot 等副作用。
- * 只拦截 FindEntityByName 中真正发生跨代映射的情况，可以覆盖地图/镜头需要，
- * 同时避免影响纯原生地图和引擎补 Bot 等逻辑。
+ * Why not do a global reverse replacement in GetPlayerByCharacter:
+ * Engine features such as bot filling (AddSurvivorBot(8), etc.), respawning, and the director call
+ * GetPlayerByCharacter directly to decide whether an L4D2 character is occupied; returning an L4D1 survivor
+ * would make the engine think all four L4D2 characters are occupied, causing side effects such as no bot filling.
+ * Intercepting only real cross-generation mappings in FindEntityByName covers map/camera needs
+ * while avoiding impact on pure native maps and engine bot filling.
  */
 public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hParams)
 {
@@ -1901,9 +1901,9 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
 
     int requested = GetCharacterFromSelectorName(selector[1]);
     if (requested < 0 || requested > 3)
-        return MRES_Ignored;    // L4D1 角色/守卫者/特殊选择器放行
+        return MRES_Ignored;    // pass through L4D1 characters/guardians/special selectors
 
-    // 摄像机对位：内部 Enable / Disable 清理时，一次性把目标指向对位生还者。
+    // Camera counterpart: on internal Enable / Disable cleanup, point the target at the counterpart survivor once.
     if (requested == g_iCameraOverrideRole && g_iCameraOverrideOwner > 0)
     {
         int overrideOwner = g_iCameraOverrideOwner;
@@ -1911,15 +1911,15 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 镜头对位选择器覆盖：%s → %s=%d",
+            PrintToServer("%s camera counterpart selector override: %s → %s=%d",
                           LOG_TAG, selector,
-                          IsFakeClient(overrideOwner) ? "bot" : "玩家", overrideOwner);
+                          IsFakeClient(overrideOwner) ? "bot" : "player", overrideOwner);
         }
 
         return MRES_Supercede;
     }
 
-    // 守卫者占用了该 L4D2 角色时不介入（保护 team 4）
+    // Do not intervene when a guardian occupies that L4D2 character (protect team 4)
     if (FindGuardianByCharacter(requested) > 0)
         return MRES_Ignored;
 
@@ -1930,15 +1930,15 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
 
     int ownerChar = GetEntProp(owner, Prop_Send, "m_survivorCharacter");
 
-    // ★ 纯原生 L4D2 槽位（8角色同场时原生角色优先占槽、或纯二代队）：
-    //   引擎原生 FindEntityByName 返回的就是同一个 owner，插件完全不需要介入。
-    //   直接放行，既不打印日志，也不做任何熔断/记录；避免 saltwell_3_d 这类
-    //   纯二代地图正常输出被插件重复解析或误熔断。
+    // ★ Pure native L4D2 slots (native characters own slots first with 8 characters, or pure L4D2 team):
+    //   native FindEntityByName returns the same owner, so the plugin does not need to intervene at all.
+    //   Pass through without logging, tripping the breaker, or recording; this avoids pure L4D2 maps like saltwell_3_d
+    //   having normal output re-resolved or wrongly cut off by the plugin.
     if (ownerChar == requested)
         return MRES_Ignored;
 
-    // 只有槽位由异代/自定义角色占用时，才真正需要把选择器映射过去。
-    // 高频保护仍按帧/同帧16次检测（正常地图一次输出可能多次解析选择器）。
+    // The selector truly needs mapping only when an opposite-generation/custom character owns the slot.
+    // High-frequency protection still checks consecutive frames/16 same-frame hits (normal map output may resolve selectors multiple times).
     int tick = GetGameTickCount();
 
     if (tick < g_iBurstMuteUntilTick)
@@ -1979,17 +1979,17 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
         if (frameLoop)
         {
             g_iBurstMuteUntilTick = tick + SELECTOR_BURST_MUTE_TICKS;
-            PrintToServer("%s 检测到选择器 %s 连续 %d 帧重复解析（同帧 %d 次，tick=%d），已临时截断为空 %d tick 以防死循环",
+            PrintToServer("%s selector %s resolved repeatedly for %d consecutive frames (%d times in the same frame, tick=%d); truncating to empty for %d ticks to prevent an infinite loop",
                           LOG_TAG, selector, g_iBurstFrames, g_iBurstSameTick,
                           tick, SELECTOR_BURST_MUTE_TICKS);
         }
         else
         {
-            // 只截断当前帧剩余调用，下一帧立刻恢复。避免像 saltwell_3_d 那样：
-            // 触发体积重入导致同帧重复解析，若静默60 tick 会把稍后正常的
-            // 31.5s/下一阶段传送也一并吞掉，造成彩蛋演出无法推进。
+            // Truncate only the rest of the current frame; recover immediately next frame. This avoids cases like saltwell_3_d where
+            // trigger-volume re-entry causes same-frame repeats, and a 60-tick mute would swallow later normal
+            // 31.5s/next-stage teleports, preventing the Easter egg scene from advancing.
             g_iBurstMuteUntilTick = tick + 1;
-            PrintToServer("%s 检测到选择器 %s 同帧重复解析 %d 次（tick=%d），仅在本帧内临时截断（下一帧恢复）",
+            PrintToServer("%s selector %s resolved %d times in the same frame (tick=%d); truncating only for this frame (recovers next frame)",
                           LOG_TAG, selector, g_iBurstSameTick, tick);
         }
 
@@ -2002,15 +2002,15 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
         return MRES_Supercede;
     }
 
-    // Functions 配置的 return 类型是 cbaseentity：返回实体索引。
+    // The Functions config return type is cbaseentity: return the entity index.
     DHookSetReturn(hReturn, owner);
     g_fRoleSelectorTime[owner] = GetGameTime();
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 反向 FindEntityByName：%s → %s=%d (char=%d, role=%d)",
+        PrintToServer("%s reverse FindEntityByName: %s → %s=%d (char=%d, role=%d)",
                       LOG_TAG, selector,
-                      IsFakeClient(owner) ? "bot" : "玩家", owner,
+                      IsFakeClient(owner) ? "bot" : "player", owner,
                       ownerChar, requested);
     }
 
@@ -2018,18 +2018,18 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
 }
 
 // ============================================================================
-//  CSceneEntity::FindNamedEntity：场景演员别名回退槽位生还者
+//  CSceneEntity::FindNamedEntity: scene actor alias fallback to slot survivor
 // ============================================================================
 /**
- * CSceneEntity 解析场景演员时，遇到 "Coach"/"Mechanic"/"Producer"/"Gambler"
- * 等别名会直接调用 GetPlayerByCharacter；反向地图若场上只有 L4D1 生还者，
- * 原生找不到 L4D2 角色，场景会报 unable to find actor named。
+ * When CSceneEntity resolves scene actors, aliases like "Coach"/"Mechanic"/"Producer"/"Gambler"
+ * call GetPlayerByCharacter directly; if a reverse map has only L4D1 survivors,
+ * native lookup finds no L4D2 character and the scene reports "unable to find actor named".
  *
- * 这里仅在以下条件同时满足时回退：
- *   · 当前是 L4D2 地图且插件启用；
- *   · 场上不存在该角色的原生存活者（任意阵营，与原生 GetPlayerByCharacter 一致）；
- *   · 槽位角色映射到存活的 team 2 生还者。
- * 有原生 L4D2 角色时完全交给原生，保持 8 角色同场时的原生行为。
+ * Fall back here only when all of the following hold:
+ *   · the current map is L4D2 and the plugin is active;
+ *   · no native alive survivor of that character exists (any team, matching native GetPlayerByCharacter);
+ *   · the slot role maps to an alive team 2 survivor.
+ * When a native L4D2 character exists, leave it entirely to native behavior, preserving 8-character behavior.
  */
 int GetL4D2RoleFromSceneActorName(const char[] name)
 {
@@ -2060,7 +2060,7 @@ public MRESReturn Hook_CSceneFindNamedEntity_Pre(DHookReturn hReturn, DHookParam
     if (role < 0)
         return MRES_Ignored;
 
-    // 场上有原生 L4D2 角色时，让原生 GetPlayerByCharacter 处理。
+    // When a native L4D2 character is present, let native GetPlayerByCharacter handle it.
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || !IsPlayerAlive(i))
@@ -2082,9 +2082,9 @@ public MRESReturn Hook_CSceneFindNamedEntity_Pre(DHookReturn hReturn, DHookParam
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s CScene 演员 %s 无原生 L4D2 角色，回退槽位角色 → %s=%d (char=%d, role=%d)",
+            PrintToServer("%s CScene actor %s has no native L4D2 character, falling back to slot role → %s=%d (char=%d, role=%d)",
                           LOG_TAG, name,
-                          IsFakeClient(owner) ? "bot" : "玩家", owner,
+                          IsFakeClient(owner) ? "bot" : "player", owner,
                           GetEntProp(owner, Prop_Send, "m_survivorCharacter"), role);
         }
 
@@ -2095,26 +2095,26 @@ public MRESReturn Hook_CSceneFindNamedEntity_Pre(DHookReturn hReturn, DHookParam
 }
 
 // ============================================================================
-//  InputCancelCurrentScene：非原生角色槽位保护
+//  InputCancelCurrentScene: non-native role slot protection
 // ============================================================================
 /**
- * 地图可能用 !coach 之类选择器发 CancelCurrentScene 清理 L4D2 角色场景。
- * 反向槽位映射可能把 !coach 指到 L4D1/自定义生还者；该输入内部会触发
- * "SceneCancelled" 语音/响应链，目标角色不匹配时可能引发响应反复解析
- * 同一个 !coach 选择器（表现为服务器 CPU 卡死）。
+ * The map may send CancelCurrentScene through a selector like !coach to clean up an L4D2 character scene.
+ * Reverse slot mapping may point !coach at an L4D1/custom survivor; this input internally triggers
+ * the "SceneCancelled" voice/response chain, and a mismatched target character may make the response repeatedly resolve
+ * the same !coach selector (seen as the server CPU locking up).
  *
- * 原生 L4D2 角色槽位（char == role）放行，保持地图原意；
- * 非原生槽位（L4D1/自定义角色占槽）直接跳过，等价于原生条件下找不到该角色。
+ * Native L4D2 role slots (char == role) pass through, preserving map intent;
+ * non-native slots (owned by L4D1/custom characters) are skipped, equivalent to the character not being found natively.
  */
 public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams)
 {
     if (!IsActive() || g_iMapSet != 2 || !IsSurvivorClient(pThis))
         return MRES_Ignored;
 
-    // 电梯 !coach 循环等场景：地图/响应链会在同一帧对同一目标反复发
-    // CancelCurrentScene。原来靠 FindEntityByName 同帧16次熔断，但正常实体
-    // 输出本身也可能多次解析选择器（saltwell 等图会误伤），所以把快速抑制
-    // 放到 CancelCurrentScene 输入层：同帧第4次起直接跳过原输入并静默60 tick。
+    // Elevator !coach loops and similar: the map/response chain sends repeated
+    // CancelCurrentScene to the same target in the same frame. This used to rely on the FindEntityByName 16-per-frame breaker, but normal entity
+    // output may itself resolve selectors multiple times (false hits on maps like saltwell), so fast suppression was moved
+    // to the CancelCurrentScene input layer: from the 4th same-frame call, skip the original input and mute 60 ticks.
     int tick = GetGameTickCount();
     if (g_iCancelMuteTarget == pThis && tick < g_iCancelMuteUntilTick)
         return MRES_Supercede;
@@ -2134,8 +2134,8 @@ public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams
     {
         g_iCancelMuteTarget = pThis;
         g_iCancelMuteUntilTick = tick + CANCEL_BURST_MUTE_TICKS;
-        PrintToServer("%s 检测到 %s=%d 同帧 CancelCurrentScene 重复 %d 次（tick=%d），已快速抑制 %d tick",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis,
+        PrintToServer("%s detected %s=%d with %d CancelCurrentScene repeats in the same frame (tick=%d), fast-suppressed for %d ticks",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis,
                       g_iCancelBurstCount, tick, CANCEL_BURST_MUTE_TICKS);
         return MRES_Supercede;
     }
@@ -2145,10 +2145,10 @@ public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams
 
     if (role >= 0 && role <= 3 && charType != role)
     {
-        // 原始 InputCancelCurrentScene 会先对玩家的 m_hViewEntity 发 "Cancel"，
-        // 再播放 SceneCancelled 语音/响应。这里只补做前者、跳过后者：
-        // 既不触发响应自循环，也让地图/脚本的“取消当前视图/场景”条件得到满足，
-        // 避免它们因为目标仍在场而反复重发 !coach CancelCurrentScene。
+        // The original InputCancelCurrentScene first sends "Cancel" to the player's m_hViewEntity,
+        // then plays the SceneCancelled voice/response. Here we only do the former and skip the latter:
+        // this avoids the response self-loop while still satisfying the map/script "cancel current view/scene" condition,
+        // so they do not keep resending !coach CancelCurrentScene because the target is still present.
         int viewEnt = -1;
         if (HasEntProp(pThis, Prop_Send, "m_hViewEntity"))
             viewEnt = GetEntPropEnt(pThis, Prop_Send, "m_hViewEntity");
@@ -2163,8 +2163,8 @@ public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams
             if (viewEnt > 0 && IsValidEntity(viewEnt))
                 GetEntityClassname(viewEnt, viewClass, sizeof(viewClass));
 
-            PrintToServer("%s 跳过非原生槽位的 CancelCurrentScene：%s=%d (char=%d, role=%d, 已取消视图=%d/%s)",
-                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis,
+            PrintToServer("%s skipping CancelCurrentScene on non-native slot: %s=%d (char=%d, role=%d, view cancelled=%d/%s)",
+                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis,
                           charType, role, viewEnt, viewClass);
         }
         return MRES_Supercede;
@@ -2172,8 +2172,8 @@ public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s CancelCurrentScene：%s=%d (char=%d, role=%d) 原生槽位放行",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis,
+        PrintToServer("%s CancelCurrentScene: %s=%d (char=%d, role=%d) native slot passed through",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis,
                       charType, role);
     }
 
@@ -2181,18 +2181,18 @@ public MRESReturn Hook_InputCancelCurrentScene_Pre(int pThis, DHookParam hParams
 }
 
 // ============================================================================
-//  GetPlayerByCharacter：正向（L4D1 地图）角色选择器 → L4D2 生还者
+//  GetPlayerByCharacter: forward (L4D1 map) character selector → L4D2 survivor
 // ============================================================================
 /**
- * 正向（仅在 L4D1 地图）：请求 L4D1 角色 4..7 时，优先返回队伍里真正扮演
- * 该 L4D1 角色的生还者；若不存在，则返回对位 L4D2 角色（正确对位：
- * Bill4→Nick0、Zoey5→Rochelle1、Francis6→Ellis3、Louis7→Coach2）。
+ * Forward (L4D1 maps only): when an L4D1 character 4..7 is requested, return the survivor actually playing
+ * that L4D1 character; if none exists, return the L4D2 counterpart (correct pairing:
+ * Bill4→Nick0, Zoey5→Rochelle1, Francis6→Ellis3, Louis7→Coach2).
  *
- * 反向（L4D2 地图）不在此处改动 GetPlayerByCharacter，改由
- * FindEntityByName 与 GetCharacterDisplayName 处理。
+ * Reverse (L4D2 map) does not modify GetPlayerByCharacter here; it is handled by
+ * FindEntityByName and GetCharacterDisplayName instead.
  *
- * 始终用 DHookSetReturn 返回精确实体地址，而不是只改参数，防止同一个
- * 角色在队伍与守卫者中各有一个时被原生搜索返回错误阵营。
+ * Always return the exact entity address with DHookSetReturn instead of only changing arguments, so that when the same
+ * character exists on both the survivor team and guardians, native search cannot return the wrong team.
  */
 public MRESReturn Hook_GetPlayerByCharacter_Pre(DHookReturn hReturn, DHookParam hParams)
 {
@@ -2203,7 +2203,7 @@ public MRESReturn Hook_GetPlayerByCharacter_Pre(DHookReturn hReturn, DHookParam 
     if (!IsMapGenerationCharacter(requested))
         return MRES_Ignored;
 
-    // 守卫者占用该角色时不介入，保持客串/守卫者行为
+    // Do not intervene when a guardian occupies that character; keep cameo/guardian behavior
     if (FindGuardianByCharacter(requested) > 0)
         return MRES_Ignored;
 
@@ -2211,7 +2211,7 @@ public MRESReturn Hook_GetPlayerByCharacter_Pre(DHookReturn hReturn, DHookParam 
     int target = FindTeam2ByCharacter(requested, true);
     if (target == 0)
     {
-        // 队伍里只有该角色的死者时，交回引擎（原生会跳过死亡角色）
+        // If only a dead survivor of that character is on the team, hand back to the engine (native skips dead characters)
         if (FindTeam2ByCharacter(requested, false) > 0)
             return MRES_Ignored;
 
@@ -2227,13 +2227,13 @@ public MRESReturn Hook_GetPlayerByCharacter_Pre(DHookReturn hReturn, DHookParam 
     {
         DHookSetReturn(hReturn, GetEntityAddress(target));
 
-        // 只有真正发生“一代角色缺失 → 映射到二代对位”时才打印；
-        // 原生一代角色存在时的周期性查询不再刷日志（仍会正常返回）。
+        // Log only when an "L4D1 character missing → mapped to L4D2 counterpart" actually happens;
+        // periodic lookups while a native L4D1 character exists no longer flood the log (still returned normally).
         if (g_cDebug.BoolValue && mappedCounterpart)
         {
-            PrintToServer("%s 正向 GetPlayerByCharacter（对位回退）：%s(%d) → %s=%d",
+            PrintToServer("%s forward GetPlayerByCharacter (counterpart fallback): %s(%d) → %s=%d",
                           LOG_TAG, g_sCharacterNames[requested], requested,
-                          IsFakeClient(target) ? "bot" : "玩家", target);
+                          IsFakeClient(target) ? "bot" : "player", target);
         }
 
         return MRES_Supercede;
@@ -2243,16 +2243,16 @@ public MRESReturn Hook_GetPlayerByCharacter_Pre(DHookReturn hReturn, DHookParam 
 }
 
 // ============================================================================
-//  GetCharacterDisplayName：ForceSurvivorPositions 期间映射站位角色名
+//  GetCharacterDisplayName: map position role names during ForceSurvivorPositions
 // ============================================================================
 public void L4D_OnForceSurvivorPositions_Pre()
 {
     if (!IsActive())
         return;
 
-    // 必须在本轮匹配开始前确定所有 team 2 生还者的地图角色槽位；
-    // L4D1 图用于让 L4D2 生还者匹配 L4D1 命名站位，L4D2 图用于反向匹配。
-    // team 4 守卫者不进入该表，其 GetCharacterDisplayName 走原生值。
+    // All team 2 survivors' map role slots must be determined before this matching pass;
+    // on L4D1 maps this lets L4D2 survivors match L4D1 named positions; on L4D2 maps it enables reverse matching.
+    // Team 4 guardians are not in this table and use their native GetCharacterDisplayName.
     RebuildRoleAssignments(true);
     g_iForcePositionsDepth++;
     g_fForcePositionsDeadline = GetGameTime() + 1.0;
@@ -2266,13 +2266,13 @@ public void L4D_OnForceSurvivorPositions()
 }
 
 /**
- * 仅在地图调用 ForceSurvivorPositions 期间、且对象是 team 2 存活生还者时，
- * 把其显示名改成所占用槽位的地图角色名（两个方向都可用）。
+ * Only during the map's ForceSurvivorPositions call and only for an alive team 2 survivor,
+ * replace its display name with the map role name of its slot (works in both directions).
  *
- * 引擎 CDirector::OnForceSurvivorPositions 会用 GetCharacterDisplayName()
- * 与 info_survivor_position 的 SurvivorName 做 _V_stricmp；因此异代生还者
- * 也能匹配地图命名的站位，并完整获得引擎的摆设/锁定/Intro 序列处理。
- * 采用 Pre + MRES_Supercede 直接返回槽位角色名，无需先执行原生取名。
+ * The engine's CDirector::OnForceSurvivorPositions uses GetCharacterDisplayName()
+ * with _V_stricmp against info_survivor_position's SurvivorName; therefore opposite-generation survivors
+ * also match map-named positions and fully receive engine placement/locking/Intro sequence handling.
+ * Uses Pre + MRES_Supercede to return the slot role name directly, without running the native name lookup first.
  */
 public MRESReturn Hook_GetCharacterDisplayName_Pre(int pThis, DHookReturn hReturn)
 {
@@ -2282,7 +2282,7 @@ public MRESReturn Hook_GetCharacterDisplayName_Pre(int pThis, DHookReturn hRetur
     if (pThis < 1 || pThis > MaxClients
         || !IsSurvivorClient(pThis) || !IsPlayerAlive(pThis))
     {
-        return MRES_Ignored;    // 守卫者（team 4）与其他阵营完全不改
+        return MRES_Ignored;    // guardians (team 4) and other teams are never changed
     }
 
     int role = g_iClientRole[pThis];
@@ -2290,9 +2290,9 @@ public MRESReturn Hook_GetCharacterDisplayName_Pre(int pThis, DHookReturn hRetur
 
     if (role < 0 || role >= MAX_SURV_CHAR)
     {
-        // 未占槽/超出8人的对位者借用主槽的 SurvivorName 站位，避免引擎把
-        // 未匹配者按顺序塞进“无 SurvivorName”的备用站位（saltwell_3_d 的
-        // 彩蛋传送位置就是这类备用站位）。
+        // Unassigned/>8 counterparts borrow the primary slot's SurvivorName position, avoiding the engine
+        // pushing unmatched survivors in order into fallback positions with no SurvivorName (saltwell_3_d's
+        // Easter egg teleport positions are exactly such fallback positions).
         if (!g_cBorrowPositions.BoolValue || !g_cDualTargets.BoolValue)
             return MRES_Ignored;
 
@@ -2309,9 +2309,9 @@ public MRESReturn Hook_GetCharacterDisplayName_Pre(int pThis, DHookReturn hRetur
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s ForceSurvivorPositions 显示名映射%s：%s=%d → %s（地图世代=%s）",
-                      LOG_TAG, isMirror ? "（对位）" : "",
-                      IsFakeClient(pThis) ? "bot" : "玩家", pThis, name,
+        PrintToServer("%s ForceSurvivorPositions display-name mapping%s: %s=%d → %s (map generation=%s)",
+                      LOG_TAG, isMirror ? " (counterpart)" : "",
+                      IsFakeClient(pThis) ? "bot" : "player", pThis, name,
                       g_iMapSet == 1 ? "L4D1" : "L4D2");
     }
 

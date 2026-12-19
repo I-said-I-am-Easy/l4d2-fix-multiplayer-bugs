@@ -388,10 +388,10 @@ int ConvertToInternalCharacter(int SurvivorCharacterType)
 {
     switch (SurvivorCharacterType)
     {
-        case 4: return 0;    // Bill -> Nick slot
-        case 5: return 1;    // Zoey -> Rochelle slot
-        case 6: return 3;    // Francis -> Ellis slot
-        case 7: return 2;    // Louis -> Coach slot
+        case 4: return 0;    // Bill → Nick 槽位
+        case 5: return 1;    // Zoey → Rochelle 槽位
+        case 6: return 3;    // Francis → Ellis 槽位
+        case 7: return 2;    // Louis → Coach 槽位
         case 9: return 8;    // 扩展
     }
     return SurvivorCharacterType;

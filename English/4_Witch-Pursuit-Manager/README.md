@@ -9,7 +9,7 @@
 
 > Fixes the Witch's abnormal target behavior when multiple characters are present
 
-Plugin file: `l4d2_witch_pursuit_manager.smx`　Source: `l4d2_witch_pursuit_manager.sp`　gamedata: `l4d2_witch_pursuit_manager.txt`
+Plugin file: `l4d2_witch_pursuit_manager.smx` Source: `l4d2_witch_pursuit_manager.sp` gamedata: `l4d2_witch_pursuit_manager.txt`
 
 ## Supported Environment
 

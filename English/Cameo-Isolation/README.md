@@ -32,8 +32,8 @@ that survivor as the performance target:
 
 This plugin separates **performance entities** from the **survivor team**:
 
-- **Survivors (team 2, including bots)** → unaffected by cameo performances
-- **Guardians / cameo bots (team 4)** → performance preserved
+- **Survivors (team 2, including bots)** -> unaffected by cameo performances
+- **Guardians / cameo bots (team 4)** -> performance preserved
 
 ---
 
@@ -43,14 +43,14 @@ This plugin separates **performance entities** from the **survivor team**:
 
 | # | Engine function | Purpose |
 |---|---|---|
-| ① | `CL4D1SurvivorSpawn::InputSpawnSurvivor` | Cameo spawn: creates the guardian and may teleport the survivor playing that character |
-| ② | `CBaseEntity::Teleport` | Coordinate write point (only intercepted during ①) |
-| ③ | `CGlobalEntityList::FindEntityProcedural` | Final resolver for map `!zoey/!louis/!francis`: targets the guardian inside cameo context; without context passes through to team 2 |
-| ④ | `CTerrorPlayer::SetPlayerPositionEntity` | Position choke point: blocked inside cameo context when using a cameo position |
-| ⑤ | `CTerrorPlayer::InputTeleportToSurvivorPosition` | Position input: team 2 inputs inside cameo context are blocked and forwarded to the guardian |
-| ⑥ | `CTerrorPlayer::InputReleaseFromSurvivorPosition` | Release input: team 2 inputs inside cameo context are blocked and forwarded to the guardian |
-| ⑦ | `CBaseEntity::InputKill` | Kill input: protects team 2 and kills the same-character guardian inside cameo context; passes through without context |
-| ⑧ | `info_survivor_position` | Dynamically cleans positions without `targetname` / `SurvivorName`; 2243 correctly reads `m_iszSurvivorName` |
+| 1 | `CL4D1SurvivorSpawn::InputSpawnSurvivor` | Cameo spawn: creates the guardian and may teleport the survivor playing that character |
+| 2 | `CBaseEntity::Teleport` | Coordinate write point (only intercepted during step 1) |
+| 3 | `CGlobalEntityList::FindEntityProcedural` | Final resolver for map `!zoey/!louis/!francis`: targets the guardian inside cameo context; without context passes through to team 2 |
+| 4 | `CTerrorPlayer::SetPlayerPositionEntity` | Position choke point: blocked inside cameo context when using a cameo position |
+| 5 | `CTerrorPlayer::InputTeleportToSurvivorPosition` | Position input: team 2 inputs inside cameo context are blocked and forwarded to the guardian |
+| 6 | `CTerrorPlayer::InputReleaseFromSurvivorPosition` | Release input: team 2 inputs inside cameo context are blocked and forwarded to the guardian |
+| 7 | `CBaseEntity::InputKill` | Kill input: protects team 2 and kills the same-character guardian inside cameo context; passes through without context |
+| 8 | `info_survivor_position` | Dynamically cleans positions without `targetname` / `SurvivorName`; 2243 correctly reads `m_iszSurvivorName` |
 
 ### Criteria (1.1.x: dynamic, per character)
 
@@ -68,7 +68,7 @@ This plugin separates **performance entities** from the **survivor team**:
      keeping cameo context protects team 2 L4D1 survivors of the same character.
 
    With context, map `!zoey/!louis/!francis/!bill` selectors target only/prefer
-   guardians, and return NULL if no guardian is present—never falling back to team 2.
+   guardians, and return NULL if no guardian is present, never falling back to team 2.
    Without any of the three, L4D1 names are treated as ordinary custom-map survivor
    selectors and passed through.
 
@@ -107,7 +107,7 @@ This plugin separates **performance entities** from the **survivor team**:
 
 The plugin has been updated to use a more reliable method for deciding whether a map's named teleport targets the guardian team.
 
-Why did the earliest version read the map generation? The `SpawnSurvivor` entity responsible for creating an L4D1 survivor (in an L4D2 map, doing so is normally for creating the guardian team; the only map I currently know that uses this entity directly to create survivor-team characters is 冷锋) is not guaranteed to exist at map start—it may be created mid-map by another entity.
+Why did the earliest version read the map generation? The `SpawnSurvivor` entity responsible for creating an L4D1 survivor (in an L4D2 map, doing so is normally for creating the guardian team; the only map I currently know that uses this entity directly to create survivor-team characters is Lengfeng) is not guaranteed to exist at map start; it may be created mid-map by another entity.
 
 At the time, it seemed safe to assume that if a map author names an L4D1 character in an L4D2 map, it must be for the guardians. Unexpectedly, some "multiplayer-support" map authors really do use named entities in L4D2 maps to teleport L4D1 characters on the **survivor team**. The plugin therefore can no longer infer the target from map generation and L4D1 character names alone; it now uses actual cameo evidence (see Criteria above).
 
@@ -120,18 +120,18 @@ At the time, it seemed safe to assume that if a map author names an L4D1 charact
 - Level 3's L4D1 survivor escort skill.
 - On some servers, clients may crash on potu3. This is **not a plugin issue**: it is very likely that the server compressed the map and removed client-only assets (textures, audio, etc.). Once the potu series is compressed this way, clients simply cannot enter the map; the exact engine-level reason is currently unknown, and so far this behavior has only been observed with the potu series.
 
-#### 冷锋
+#### Lengfeng
 
 - This map's `SpawnSurvivor` creates survivor index 4 (effectively Bill).
-- The engine's default `SpawnSurvivor` checks whether that character already exists and only creates it if absent (including on the survivor team—the check is existence-only, not team-aware). That is why the L4D1 survivor is normally not created in c6 when the survivor is pulled up.
+- The engine's default `SpawnSurvivor` checks whether that character already exists and only creates it if absent (including on the survivor team; the check is existence-only, not team-aware). That is why the L4D1 survivor is normally not created in c6 when the survivor is pulled up.
 - Cameo Isolation modifies `SpawnSurvivor` so the engine functions cannot see team-2 characters; even if team 2 already has that character, the same-character guardian is still created.
 - Some guardian performances (e.g., action lock (effectively the camera), teleport, kick; coop round-end execution is the default):
   - `l4d2_prevent_inputkill` can prevent team-2 players from being kicked;
   - however, the entity executes only once and hits the higher-index target of the same character first;
   - if team 2 is hit first, `l4d2_prevent_inputkill` protects that survivor, but the guardian that should have been kicked is not kicked;
   - `l4d2_cameo_isolation` supplies the corresponding handling for the guardian blocked by team 2; in the video demo the guardian still performs normally, and the plugin participates in every step.
-- 冷锋's "Bill" can therefore still be created even when team 2 has Bill.
-- If you like 冷锋's Bill, be aware that bots and related plugins may treat it as an extra survivor and kick it; 冷锋 has also added compatibility updates so the map no longer gets stuck even without this "Bill".
+- Lengfeng's "Bill" can therefore still be created even when team 2 has Bill.
+- If you like Lengfeng's Bill, be aware that bots and related plugins may treat it as an extra survivor and kick it; Lengfeng has also added compatibility updates so the map no longer gets stuck even without this "Bill".
 
 ### Lesson from Early Unnamed-Position Cleanup (1.1.2 fix)
 
@@ -141,8 +141,8 @@ When cleaning "unnamed" `info_survivor_position` entities early on, we made two 
 2. we tried to read `SurvivorName` through `m_survivorName` / `m_SurvivorName`, while the
    actual 2243 `DT_SurvivorPosition` datamap field is **`m_iszSurvivorName`**.
 
-As a result, saltwell_3_d's starting positions—which only set `SurvivorName` and no
-`targetname`—were misclassified as unnamed and deleted. After wipe/restart, survivors
+As a result, saltwell_3_d's starting positions (which only set `SurvivorName` and no
+`targetname`) were misclassified as unnamed and deleted. After wipe/restart, survivors
 could not return to their starting positions and even fell straight into the Easter egg
 or fallback positions.
 
@@ -192,10 +192,10 @@ Set `l4d2_cameo_debug 1`, then trigger a cameo:
 
 | Scenario | Expected log | Expected result |
 |---|---|---|
-| Cameo spawn | `客串出生开始（ent=…）` + `拦截客串出生传送：玩家=N` | Survivor is not teleported to the cameo spawn point |
-| Cameo positioning | `拦截客串摆位：… 站位=zoey_start` | No teleport, no control lock, no invulnerability |
-| Position input | `拦截站位输入：玩家=N` / `bot=N` | No frozen pose applied |
-| Map without cameo system | `放行 L4D1 选择器：…（无客串上下文）` or no interception logs | Native scripted teleports work normally |
+| Cameo spawn | `cameo spawn started (ent=...)` + `blocked cameo spawn teleport: player=N` | Survivor is not teleported to the cameo spawn point |
+| Cameo positioning | `blocked cameo positioning: ... station=zoey_start` | No teleport, no control lock, no invulnerability |
+| Position input | `blocked cameo station input: player=N` / `bot=N` | No frozen pose applied |
+| Map without cameo system | `passing through L4D1 selector: ... (no cameo context)` or no interception logs | Native scripted teleports work normally |
 | Guardian character | No interception logs | Positions and poses fully preserved |
 
 ---
@@ -213,7 +213,7 @@ Set `l4d2_cameo_debug 1`, then trigger a cameo:
 
 | # | Pitfall | Explanation |
 |---|---|---|
-| 1 | `!zoey` / `!louis` / `!francis` / `!bill` are **not targetnames** | They go through `GetCharacterFromName → GetPlayerByCharacter`. Clearing targetname does not help |
+| 1 | `!zoey` / `!louis` / `!francis` / `!bill` are **not targetnames** | They go through `GetCharacterFromName -> GetPlayerByCharacter`. Clearing targetname does not help |
 | 2 | `CBaseEntity::Teleport`'s origin parameter **may not be a valid pointer** | Dereferencing with `DHookParam.GetVector` crashes the server; this callback reads no parameters |
 | 3 | `CDirector` **is not an entity** (global singleton) | Use `ThisPointer_Address` if hooking its functions; this plugin does not hook CDirector |
 | 4 | `DHookAddParam` must come **before** `DHookEnableDetour` | Wrong order gives `Invalid param number 1 max params is 0` |
@@ -226,11 +226,11 @@ Set `l4d2_cameo_debug 1`, then trigger a cameo:
 
 ```text
 scripting/
-├── l4d2_cameo_isolation.sp                  Plugin source
-├── gamedata/
-│   └── l4d2_cameo_isolation.txt            gamedata (8 signatures)
-└── compiled/
-    └── l4d2_cameo_isolation.smx            Compiled binary
+|-- l4d2_cameo_isolation.sp                  Plugin source
+|-- gamedata/
+|   `-- l4d2_cameo_isolation.txt            gamedata (8 signatures)
+`-- compiled/
+    `-- l4d2_cameo_isolation.smx            Compiled binary
 ```
 
 ---

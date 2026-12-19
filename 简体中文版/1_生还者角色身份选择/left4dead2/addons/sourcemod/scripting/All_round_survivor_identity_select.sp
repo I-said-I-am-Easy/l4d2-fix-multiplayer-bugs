@@ -136,7 +136,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
     if (GetEngineVersion() != Engine_Left4Dead2)
     {
-        strcopy(error, err_max, "Plugin only supports Left 4 Dead 2");
+        strcopy(error, err_max, "本插件仅支持 Left 4 Dead 2");
         return APLRes_SilentFailure;
     }
     return APLRes_Success;
@@ -1128,10 +1128,10 @@ int ConvertToInternalCharacter(int SurvivorCharacterType)
 {
     switch (SurvivorCharacterType)
     {
-        case 4: return 0;    // Bill -> Nick slot
-        case 5: return 1;    // Zoey -> Rochelle slot
-        case 6: return 3;    // Francis -> Ellis slot
-        case 7: return 2;    // Louis -> Coach slot
+        case 4: return 0;    // Bill → Nick 槽位
+        case 5: return 1;    // Zoey → Rochelle 槽位
+        case 6: return 3;    // Francis → Ellis 槽位
+        case 7: return 2;    // Louis → Coach 槽位
         case 9: return 8;    // 扩展
     }
     return SurvivorCharacterType;
@@ -1296,27 +1296,27 @@ void InitGameDataSCS()
     char buffer[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, buffer, sizeof buffer, "gamedata/%s.txt", GAMEDATA_IDENTITY);
     if (!FileExists(buffer))
-        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", buffer);
+        SetFailState("\n==========\n缺少必需的文件：\"%s\"\n==========", buffer);
 
     GameData hGameData = new GameData(GAMEDATA_IDENTITY);
     if (!hGameData)
-        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA_IDENTITY);
+        SetFailState("加载 \"%s.txt\" gamedata 失败。", GAMEDATA_IDENTITY);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "CTerrorGameRules::GetMissionInfo"))
-        SetFailState("Failed to find signature: \"CTerrorGameRules::GetMissionInfo\"");
+        SetFailState("找不到签名：\"CTerrorGameRules::GetMissionInfo\"");
     PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
     if (!(g_hSDK_CTerrorGameRules_GetMissionInfo = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"CTerrorGameRules::GetMissionInfo\"");
+        SetFailState("创建 SDKCall 失败：\"CTerrorGameRules::GetMissionInfo\"");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::GetInt"))
-        SetFailState("Failed to find signature: \"KeyValues::GetInt\"");
+        SetFailState("找不到签名：\"KeyValues::GetInt\"");
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
     PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
     if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
+        SetFailState("创建 SDKCall 失败：\"KeyValues::GetInt\"");
 
     delete hGameData;
 }

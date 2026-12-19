@@ -5,11 +5,11 @@
 		"MemPatches"
 		{
 			/**
-			 * This patch prevents marking survivors.
+			 * 此补丁用于阻止标记生还者。
 			 * --
-			 * Example:
-			 * Reversed code of default behavior: pCharge->CCharge.m_hitSurvivors[pPlayer->CTerrorPlayer.m_survivorCharacter] = 1;
-			 * New behavior when patch is enabled: pCharge->CCharge.m_hitSurvivors[pPlayer->CTerrorPlayer.m_survivorCharacter] = 0;
+			 * 示例：
+			 * 默认行为的逆向代码：pCharge->CCharge.m_hitSurvivors[pPlayer->CTerrorPlayer.m_survivorCharacter] = 1;
+			 * 启用补丁后的新行为：pCharge->CCharge.m_hitSurvivors[pPlayer->CTerrorPlayer.m_survivorCharacter] = 0;
 			 **/
 			"CCharge::HandleCustomCollision()::MarkSurvivor"
 			{
@@ -61,7 +61,7 @@
 		"Signatures"
 		{
 			/*
-			*	credit from here for sigs/remarks for finding or outdate sigs
+			*	以下为签名与备注的来源（用于查找签名或判断签名是否过期）：
 			*	https://github.com/SilvDev/Left4DHooks/blob/main/sourcemod/gamedata/left4dhooks.l4d2.txt
 			*	https://github.com/Psykotikism/L4D1-2_Signatures/blob/main/l4d2/gamedata/l4d2_signatures.txt
 			*/
@@ -69,9 +69,9 @@
 			/*
 			 * CTerrorPlayer::Fling(Vector const&,PlayerAnimEvent_t,CBaseCombatCharacter *,float)
 			 *
-			 *	Vector: how target is supposed to fly, Animevent is "76" for chargerbounce, CBasePlayer is attacker, float is Incap Animation time
+			 *	Vector：目标被击飞的方向；Animevent 为 "76" 表示 chargerbounce；CBasePlayer 为攻击者；float 为倒地动画时间
 			 *
-			 *	Find via CCharge::HandleCustomCollision (strings) -> ThrowImpactedSurvivor (strings, structure) -> Fling (feel it out)
+			 *	查找方法：CCharge::HandleCustomCollision（字符串）-> ThrowImpactedSurvivor（字符串、结构）-> Fling（凭经验判断）
 			 *
 			 */
 			"CCharge::HandleCustomCollision"
@@ -83,7 +83,7 @@
 			}
 			/*
 			*	ThrowImpactedSurvivor(CTerrorPlayer *, CTerrorPlayer *, float, bool)
-			*	Search: "charger_impact"
+			*	搜索："charger_impact"
 			*/
 			"ThrowImpactedSurvivor"
 			{

@@ -8,7 +8,7 @@
 - Source: `xiaolinRM_idlefix.sp`
 - gamedata: `xiaolinRM_idlefix.txt`
 - Version: `3.0`
-- Author: 小燐RM
+- Author: XiaolinRM
 
 ## Supported Environment
 

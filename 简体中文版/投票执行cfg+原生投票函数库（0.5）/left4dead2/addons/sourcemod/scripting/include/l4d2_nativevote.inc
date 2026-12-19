@@ -5,9 +5,9 @@
 
 enum VoteAction
 {
-	VoteAction_Start,		// param1 = initiator
-	VoteAction_PlayerVoted,	// param1 = client, param2 = VOTE_YES Or VOTE_NO
-	VoteAction_End,			// param1 = reason
+	VoteAction_Start,		// param1 = 发起者
+	VoteAction_PlayerVoted,	// param1 = 玩家，param2 = VOTE_YES 或 VOTE_NO
+	VoteAction_End,			// param1 = 结束原因
 };
 
 enum 
@@ -16,123 +16,123 @@ enum
 	VOTE_NO = 2,
 };
 
-// VoteAction_End reason
+// VoteAction_End 的结束原因
 enum 
 {
-	VOTEEND_FULLVOTED = 1,	// All players have voted
-	VOTEEND_TIMEEND = 2,	// Time to vote ends
+	VOTEEND_FULLVOTED = 1,	// 所有玩家均已投票
+	VOTEEND_TIMEEND = 2,	// 投票时间结束
 };
 
 /**
- * Return Whether to allow new vote.
+ * 返回是否允许发起新投票。
  *
- * @return					True is allow, false otherwise.
+ * @return					允许返回 true，否则返回 false。
  */
 native bool L4D2NativeVote_IsAllowNewVote();
 
 /**
- * Called when a VoteAction is completed.
+ * 当 VoteAction 完成时调用。
  *
- * @param vote              The vote being acted upon.
- * @param action            The action of the vote.
- * @param param1            First action parameter.
- * @param param2            Second action parameter.
+ * @param vote              当前操作的投票对象。
+ * @param action            投票动作。
+ * @param param1            第一个动作参数。
+ * @param param2            第二个动作参数。
  */
 typedef L4D2VoteHandler = function void (L4D2NativeVote vote, VoteAction action, int param1, int param2);
 
 
 methodmap L4D2NativeVote 
 {
-	// Creates a new NativeVote.
-	// You should check L4D2NativeVote_IsAllowNewVote() first.
+	// 创建一个新的 NativeVote。
+	// 应先检查 L4D2NativeVote_IsAllowNewVote()。
 	//
-	// @param handler       Function which will receive VoteAction.
-	// @error				There are other vote in progress.
+	// @param handler       接收 VoteAction 的回调函数。
+	// @error				已有其他投票正在进行。
 	public native L4D2NativeVote(L4D2VoteHandler handler);
 
-	// Set text displayed on the vote screen.
+	// 设置投票界面显示的文本。
 	//
-	// @param fmt           text string format.
-	// @param ...           text string arguments.
+	// @param fmt           文本格式字符串。
+	// @param ...           文本格式参数。
 	public native void SetDisplayText(const char[] fmt, any ...);
 	public native void SetTitle(const char[] fmt, any ...);
 
-	// Returns text displayed on the vote screen.
+	// 获取投票界面显示的文本。
 	//
-	// @param buffer        Buffer to store text.
-	// @param maxlength     Maximum length of the buffer.
+	// @param buffer        用于存放文本的缓冲区。
+	// @param maxlength     缓冲区的最大长度。
 	public native void GetDisplayText(char[] buffer, int maxlength);
 	public native void GetTitle(char[] buffer, int maxlength);
 
-	// Arbitrary value storage or get.
+	// 存取任意值。
 	property any Value
 	{
 		public native set(any val);
 		public native get();
 	}
 
-	// Arbitrary String storage.
+	// 存取任意字符串。
 	//
-	// @param fmt           Info string format.
-	// @param ...           Info string arguments.
+	// @param fmt           信息字符串格式。
+	// @param ...           信息字符串参数。
 	public native void SetInfoString(const char[] fmt, any ...);
 	public native void SetInfo(const char[] fmt, any ...);
 
-	// Get the stored info string.
+	// 获取存储的信息字符串。
 	//
-	// @param buffer        Buffer to store Info.
-	// @param maxlength     Maximum length of the buffer.
+	// @param buffer        用于存放信息字符串的缓冲区。
+	// @param maxlength     缓冲区的最大长度。
 	public native void GetInfoString(char[] buffer, int maxlength);
 	public native void GetInfo(char[] buffer, int maxlength);
 
-	// Get or set the client index of the player who initiated the vote.
+	// 获取或设置发起投票的玩家索引。
 	//
-	// Default value 0.
+	// 默认值为 0。
 	property int Initiator
 	{
 		public native set(int client);
 		public native get();
 	}
 
-	// Broadcasts a vote to a list of clients.  
+	// 向指定的玩家列表广播投票。  
 	//
-	// @param clients		Array of clients to broadcast to.
-	// @param numClients	Number of clients in the array.
-	// @param time			Maximum time to leave vote on the screen.
-	// @return				True on success, False if in game numClients < 1 
-	//						Or vote is invalid, Or there are other vote in progress.
+	// @param clients		要广播的玩家索引数组。
+	// @param numClients	数组中的玩家数量。
+	// @param time			投票在界面上保留的最长时间。
+	// @return				成功返回 true；若游戏中 numClients < 1、
+	//						投票无效或已有其他投票正在进行，则返回 false。
 	public native bool DisplayVote(int[] clients, int numClients, int time);
 
-	// Get or set the current affirmative vote.
+	// 获取或设置当前赞成票数。
 	property int YesCount
 	{
 		public native set(int value);
 		public native get();
 	}
 
-	// Get or set the current negative vote.
+	// 获取或设置当前反对票数。
 	property int NoCount
 	{
 		public native set(int value);
 		public native get();
 	}
 
-	// Get the number of players eligible to vote.
-	// Like numClients. but exclude clients that are not in the game.
+	// 获取有资格参与投票的玩家数量。
+	// 与 numClients 类似，但不包含未进入游戏的玩家。
 	property int PlayerCount
 	{
 		public native get();
 	}
 	
-	// Set vote passed.
-	// You must manually call SetPass or SetFail in L4D2VoteHandler.
+	// 将投票设为通过。
+	// 必须在 L4D2VoteHandler 中手动调用 SetPass 或 SetFail。
 	//
-	// @param fmt           text displayed on the vote screen after passed.
-	// @param ...           text string arguments.
+	// @param fmt           投票通过后在投票界面显示的文本。
+	// @param ...           文本格式参数。
 	public native void SetPass(const char[] fmt, any ...);
 
-	// Set vote Failed.
-	// You must manually call SetPass or SetFail in L4D2VoteHandler.
+	// 将投票设为失败。
+	// 必须在 L4D2VoteHandler 中手动调用 SetPass 或 SetFail。
 	public native void SetFail();
 }
 

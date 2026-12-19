@@ -1,4 +1,4 @@
-// Many thanks to Psykotikism for sharing the Windows signature (https://github.com/Psykotikism/L4D1-2_Signatures)
+// 感谢 Psykotikism 分享 Windows 签名（https://github.com/Psykotikism/L4D1-2_Signatures）
 "Games"
 {
 	"#default"
@@ -174,9 +174,9 @@
 				}
 			}
 
-			/* 2155 Linux: mov eax, [abs32] at +63 (2243 Linux uses +57).
-			 * The plugin selects this entry from stable mid-function instruction bytes,
-			 * since RestoreTransitionedSurvivorBots may be detoured at its entry. */
+			/* 2155 Linux：+63 处为 mov eax, [abs32]（2243 Linux 为 +57）。
+			 * 由于 RestoreTransitionedSurvivorBots 的入口可能被 detour，
+			 * 插件改用函数中段稳定的指令字节来选择此条目。 */
 			"SavedSurvivorBotsCount_2155"
 			{
 				"linux"
@@ -272,10 +272,10 @@
 				/* 55 8B EC 83 EC 18 A1 ?? ?? ?? ?? 53 33 DB 89 5D F8 89 5D FC 57 8B F9 39 58 08 74 */
 			}
 			/**
-			* C++ Function:		CBaseEntity* __cdecl NextBotCreatePlayerBotSurvivorBot(const char *src)
-			* Search string:	CreatePlayerBot: Could not Instance() from the bot edict
+			* C++ 函数：		CBaseEntity* __cdecl NextBotCreatePlayerBotSurvivorBot(const char *src)
+			* 搜索字符串：	CreatePlayerBot: Could not Instance() from the bot edict
 			*
-			* Where call this function: 
+			* 调用位置：
 			* RestoreTransitionedSurvivorBots(void);	CDirector::AddSurvivorBot(SurvivorCharacterType)
 			**/
 			"NextBotCreatePlayerBot<SurvivorBot>"
@@ -284,8 +284,8 @@
 				"linux"		"@_Z22NextBotCreatePlayerBotI11SurvivorBotEPT_PKc"
 				"windows"	"\xE8\x2A\x2A\x2A\x2A\x83\x2A\x2A\x85\x2A\x74\x2A\x8B\x2A\x8B\x92"
 				/* E8 ? ? ? ? 83 ? ? 85 ? 74 ? 8B ? 8B 92 */
-				/* (addr+5) + *(addr+1) = call function addr -> this  signature into <CDirector::AddSurvivorBot> */
-				/* Sig. should point to "call" opcode E8, not to the func. start */
+				/* (addr+5) + *(addr+1) = 调用函数地址 -> 该签名指向 <CDirector::AddSurvivorBot> */
+				/* 签名应指向 "call" 操作码 E8，而不是函数开头 */
 			}
 
 			/* CTerrorPlayer::RoundRespawn(void) */

@@ -211,22 +211,22 @@ public void OnPluginStart()
     HookEvent("player_disconnect", Event_PlayerDisconnect, EventHookMode_Pre);
     RegAdminCmd("sm_rygive", cmdRygive, ADMFLAG_ROOT, "rygive");
 
-    g_smMeleeTrans.SetString("fireaxe", "斧头");
-    g_smMeleeTrans.SetString("frying_pan", "平底锅");
-    g_smMeleeTrans.SetString("machete", "砍刀");
-    g_smMeleeTrans.SetString("baseball_bat", "棒球棒");
-    g_smMeleeTrans.SetString("crowbar", "撬棍");
-    g_smMeleeTrans.SetString("cricket_bat", "球拍");
-    g_smMeleeTrans.SetString("tonfa", "警棍");
-    g_smMeleeTrans.SetString("katana", "武士刀");
-    g_smMeleeTrans.SetString("electric_guitar", "电吉他");
-    g_smMeleeTrans.SetString("knife", "小刀");
-    g_smMeleeTrans.SetString("golfclub", "高尔夫球棍");
-    g_smMeleeTrans.SetString("shovel", "铁铲");
-    g_smMeleeTrans.SetString("pitchfork", "草叉");
-    g_smMeleeTrans.SetString("riotshield", "盾牌");
-    g_smMeleeTrans.SetString("riot_shield", "盾牌");
-    g_smMeleeTrans.SetString("chainsaw", "电锯");
+    g_smMeleeTrans.SetString("fireaxe", "MeleeAxe");
+    g_smMeleeTrans.SetString("frying_pan", "MeleeFryingPan");
+    g_smMeleeTrans.SetString("machete", "MeleeMachete");
+    g_smMeleeTrans.SetString("baseball_bat", "MeleeBaseballBat");
+    g_smMeleeTrans.SetString("crowbar", "MeleeCrowbar");
+    g_smMeleeTrans.SetString("cricket_bat", "MeleeCricketBat");
+    g_smMeleeTrans.SetString("tonfa", "MeleeTonfa");
+    g_smMeleeTrans.SetString("katana", "MeleeKatana");
+    g_smMeleeTrans.SetString("electric_guitar", "MeleeElectricGuitar");
+    g_smMeleeTrans.SetString("knife", "MeleeKnife");
+    g_smMeleeTrans.SetString("golfclub", "MeleeGolfClub");
+    g_smMeleeTrans.SetString("shovel", "MeleeShovel");
+    g_smMeleeTrans.SetString("pitchfork", "MeleePitchfork");
+    g_smMeleeTrans.SetString("riotshield", "MeleeShield");
+    g_smMeleeTrans.SetString("riot_shield", "MeleeShield");
+    g_smMeleeTrans.SetString("chainsaw", "MeleeChainsaw");
 
     if (g_bLateLoad)
     {
@@ -448,9 +448,9 @@ int Rygive_MenuHandler(Menu menu, MenuAction action, int client, int param2)
 void Weapon(int client)
 {
     Menu menu = new Menu(Weapons_MenuHandler);
-    TMenuTitle(menu, client, "武器");
-    TMenuAddItem(menu, client, "", "枪械");
-    TMenuAddItem(menu, client, "", "近战");
+    TMenuTitle(menu, client, "MenuWeapons");
+    TMenuAddItem(menu, client, "", "Guns");
+    TMenuAddItem(menu, client, "", "Melee");
     menu.ExitBackButton = true;
     menu.Display(client, MENU_TIME_FOREVER);
 }
@@ -488,26 +488,26 @@ int Weapons_MenuHandler(Menu menu, MenuAction action, int client, int param2)
 void Gun(int client, int item)
 {
     Menu menu = new Menu(Gun_MenuHandler);
-    TMenuTitle(menu, client, "枪械");
-    TMenuAddItem(menu, client, "pistol", "手枪");
-    TMenuAddItem(menu, client, "pistol_magnum", "马格南");
-    TMenuAddItem(menu, client, "smg", "UZI微冲");
+    TMenuTitle(menu, client, "Guns");
+    TMenuAddItem(menu, client, "pistol", "Pistol");
+    TMenuAddItem(menu, client, "pistol_magnum", "Magnum");
+    TMenuAddItem(menu, client, "smg", "UziSmg");
     menu.AddItem("smg_mp5", "MP5");
-    TMenuAddItem(menu, client, "smg_silenced", "MAC微冲");
-    TMenuAddItem(menu, client, "pumpshotgun", "木喷");
-    TMenuAddItem(menu, client, "shotgun_chrome", "铁喷");
-    TMenuAddItem(menu, client, "rifle", "M16步枪");
+    TMenuAddItem(menu, client, "smg_silenced", "MacSmg");
+    TMenuAddItem(menu, client, "pumpshotgun", "PumpShotgun");
+    TMenuAddItem(menu, client, "shotgun_chrome", "ChromeShotgun");
+    TMenuAddItem(menu, client, "rifle", "M16Rifle");
     menu.AddItem("rifle_ak47", "AK47");
     menu.AddItem("rifle_sg552", "SG552");
-    TMenuAddItem(menu, client, "rifle_desert", "三连步枪");
-    TMenuAddItem(menu, client, "autoshotgun", "一代连喷");
-    TMenuAddItem(menu, client, "shotgun_spas", "二代连喷");
-    TMenuAddItem(menu, client, "hunting_rifle", "木狙");
-    TMenuAddItem(menu, client, "sniper_military", "军狙");
-    TMenuAddItem(menu, client, "sniper_scout", "鸟狙");
+    TMenuAddItem(menu, client, "rifle_desert", "DesertRifle");
+    TMenuAddItem(menu, client, "autoshotgun", "AutoShotgunL4D1");
+    TMenuAddItem(menu, client, "shotgun_spas", "CombatShotgunL4D2");
+    TMenuAddItem(menu, client, "hunting_rifle", "HuntingRifle");
+    TMenuAddItem(menu, client, "sniper_military", "MilitarySniper");
+    TMenuAddItem(menu, client, "sniper_scout", "Scout");
     menu.AddItem("sniper_awp", "AWP");
     menu.AddItem("rifle_m60", "M60");
-    TMenuAddItem(menu, client, "grenade_launcher", "榴弹发射器");
+    TMenuAddItem(menu, client, "grenade_launcher", "GrenadeLauncher");
     menu.ExitBackButton = true;
     menu.DisplayAt(client, item, MENU_TIME_FOREVER);
 }
@@ -542,7 +542,7 @@ int Gun_MenuHandler(Menu menu, MenuAction action, int client, int param2)
 void Melee(int client, int item)
 {
     Menu menu = new Menu(Melee_MenuHandler);
-    TMenuTitle(menu, client, "近战");
+    TMenuTitle(menu, client, "Melee");
 
     char melee[64];
     char trans[64];
@@ -594,27 +594,27 @@ int Melee_MenuHandler(Menu menu, MenuAction action, int client, int param2)
 void Item(int client, int item)
 {
     Menu menu = new Menu(Item_MenuHandler);
-    TMenuTitle(menu, client, "物品");
-    TMenuAddItem(menu, client, "health", "生命值");
-    TMenuAddItem(menu, client, "molotov", "燃烧瓶");
-    TMenuAddItem(menu, client, "pipe_bomb", "管状炸弹");
-    TMenuAddItem(menu, client, "vomitjar", "胆汁瓶");
-    TMenuAddItem(menu, client, "first_aid_kit", "医疗包");
-    TMenuAddItem(menu, client, "defibrillator", "电击器");
-    TMenuAddItem(menu, client, "upgradepack_incendiary", "燃烧弹药包");
-    TMenuAddItem(menu, client, "upgradepack_explosive", "高爆弹药包");
-    TMenuAddItem(menu, client, "adrenaline", "肾上腺素");
-    TMenuAddItem(menu, client, "pain_pills", "止痛药");
-    TMenuAddItem(menu, client, "gascan", "汽油桶");
-    TMenuAddItem(menu, client, "propanetank", "煤气罐");
-    TMenuAddItem(menu, client, "oxygentank", "氧气瓶");
-    TMenuAddItem(menu, client, "fireworkcrate", "烟花箱");
-    TMenuAddItem(menu, client, "cola_bottles", "可乐瓶");
-    TMenuAddItem(menu, client, "gnome", "圣诞老人");
-    TMenuAddItem(menu, client, "ammo", "普通弹药");
-    TMenuAddItem(menu, client, "incendiary_ammo", "燃烧弹药");
-    TMenuAddItem(menu, client, "explosive_ammo", "高爆弹药");
-    TMenuAddItem(menu, client, "laser_sight", "激光瞄准器");
+    TMenuTitle(menu, client, "MenuItems");
+    TMenuAddItem(menu, client, "health", "Health");
+    TMenuAddItem(menu, client, "molotov", "Molotov");
+    TMenuAddItem(menu, client, "pipe_bomb", "PipeBomb");
+    TMenuAddItem(menu, client, "vomitjar", "BileJar");
+    TMenuAddItem(menu, client, "first_aid_kit", "FirstAidKit");
+    TMenuAddItem(menu, client, "defibrillator", "Defibrillator");
+    TMenuAddItem(menu, client, "upgradepack_incendiary", "IncendiaryAmmoPack");
+    TMenuAddItem(menu, client, "upgradepack_explosive", "ExplosiveAmmoPack");
+    TMenuAddItem(menu, client, "adrenaline", "Adrenaline");
+    TMenuAddItem(menu, client, "pain_pills", "PainPills");
+    TMenuAddItem(menu, client, "gascan", "GasCan");
+    TMenuAddItem(menu, client, "propanetank", "PropaneTank");
+    TMenuAddItem(menu, client, "oxygentank", "OxygenTank");
+    TMenuAddItem(menu, client, "fireworkcrate", "FireworksCrate");
+    TMenuAddItem(menu, client, "cola_bottles", "ColaBottles");
+    TMenuAddItem(menu, client, "gnome", "Gnome");
+    TMenuAddItem(menu, client, "ammo", "Ammo");
+    TMenuAddItem(menu, client, "incendiary_ammo", "IncendiaryAmmo");
+    TMenuAddItem(menu, client, "explosive_ammo", "ExplosiveAmmo");
+    TMenuAddItem(menu, client, "laser_sight", "LaserSight");
     menu.ExitBackButton = true;
     menu.DisplayAt(client, item, MENU_TIME_FOREVER);
 }
@@ -654,7 +654,7 @@ int Item_MenuHandler(Menu menu, MenuAction action, int client, int param2)
 void Infected(int client, int item)
 {
     Menu menu = new Menu(Infected_MenuHandler);
-    TMenuTitle(menu, client, "感染");
+    TMenuTitle(menu, client, "MenuInfect");
     menu.AddItem("Smoker", "Smoker");
     menu.AddItem("Boomer", "Boomer");
     menu.AddItem("Hunter", "Hunter");
@@ -663,8 +663,8 @@ void Infected(int client, int item)
     menu.AddItem("Charger", "Charger");
     menu.AddItem("Tank", "Tank");
     menu.AddItem("Witch", "Witch");
-    TMenuAddItem(menu, client, "Witch_Bride", "婚纱Witch");
-    TMenuAddItem(menu, client, "7", "普通僵尸");
+    TMenuAddItem(menu, client, "Witch_Bride", "BrideWitch");
+    TMenuAddItem(menu, client, "7", "CommonInfected");
     menu.AddItem("0", "Riot");
     menu.AddItem("1", "Ceda");
     menu.AddItem("2", "Clown");
@@ -868,20 +868,20 @@ void InitializeSpecial(int ent, const float vPos[3], const float vAng[3])
 void Miscell(int client, int item)
 {
     Menu menu = new Menu(Miscell_MenuHandler);
-    TMenuTitle(menu, client, "杂项");
-    TMenuAddItem(menu, client, "a", "倒地");
-    TMenuAddItem(menu, client, "b", "剥夺");
-    TMenuAddItem(menu, client, "c", "复活");
-    TMenuAddItem(menu, client, "d", "传送");
-    TMenuAddItem(menu, client, "e", "友伤");
-    TMenuAddItem(menu, client, "f", "伤害免疫");
-    TMenuAddItem(menu, client, "g", "召唤尸潮");
-    TMenuAddItem(menu, client, "h", "剔除所有Bot");
-    TMenuAddItem(menu, client, "i", "处死所有特感");
-    TMenuAddItem(menu, client, "j", "特感控制免疫");
-    TMenuAddItem(menu, client, "k", "处死所有生还");
-    TMenuAddItem(menu, client, "l", "传送所有生还到起点");
-    TMenuAddItem(menu, client, "m", "传送所有生还到终点");
+    TMenuTitle(menu, client, "MenuMisc");
+    TMenuAddItem(menu, client, "a", "Incapacitate");
+    TMenuAddItem(menu, client, "b", "StripItems");
+    TMenuAddItem(menu, client, "c", "Revive");
+    TMenuAddItem(menu, client, "d", "Teleport");
+    TMenuAddItem(menu, client, "e", "FriendlyFire");
+    TMenuAddItem(menu, client, "f", "DamageImmunity");
+    TMenuAddItem(menu, client, "g", "PanicEvent");
+    TMenuAddItem(menu, client, "h", "KickAllBots");
+    TMenuAddItem(menu, client, "i", "KillAllSI");
+    TMenuAddItem(menu, client, "j", "SIControlImmunity");
+    TMenuAddItem(menu, client, "k", "KillAllSurvivors");
+    TMenuAddItem(menu, client, "l", "TeleportSurvivorsToStart");
+    TMenuAddItem(menu, client, "m", "TeleportSurvivorsToEnd");
     menu.ExitBackButton = true;
     menu.DisplayAt(client, item, MENU_TIME_FOREVER);
 }
@@ -945,8 +945,8 @@ void IncapSur(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(IncapSur_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
-    TMenuAddItem(menu, client, "a", "所有");
+    TMenuTitle(menu, client, "TargetPlayer");
+    TMenuAddItem(menu, client, "a", "All");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsPlayerAlive(i))
@@ -1043,8 +1043,8 @@ void StripSlot(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(StripSlot_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
-    TMenuAddItem(menu, client, "a", "所有");
+    TMenuTitle(menu, client, "TargetPlayer");
+    TMenuAddItem(menu, client, "a", "All");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsPlayerAlive(i))
@@ -1104,11 +1104,11 @@ void SlotSelect(int client, int target)
     char info[32];
     char str[2][16];
     Menu menu = new Menu(SlotSelect_MenuHandler);
-    TMenuTitle(menu, client, "目标装备");
+    TMenuTitle(menu, client, "TargetEquipment");
     FormatEx(str[0], sizeof str[], "%d", GetClientUserId(target));
     strcopy(str[1], sizeof str[], "a");
     ImplodeStrings(str, sizeof str, "|", info, sizeof info);
-    TMenuAddItem(menu, client, info, "所有装备");
+    TMenuAddItem(menu, client, info, "AllEquipment");
 
     int ent;
     for (int i; i < 5; i++)
@@ -1182,8 +1182,8 @@ void RespawnPlayer(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(RespawnPlayer_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
-    TMenuAddItem(menu, client, "s", "所有生还者");
+    TMenuTitle(menu, client, "TargetPlayer");
+    TMenuAddItem(menu, client, "s", "AllSurvivors");
 
     int team;
     for (int i = 1; i <= MaxClients; i++)
@@ -1263,7 +1263,7 @@ void SelectClassMenu(int client, int target, int item)
     char info[32];
     char str[2][16];
     Menu menu = new Menu(SelectClass_MenuHandler);
-    TMenuTitle(menu, client, "目标特感类型");
+    TMenuTitle(menu, client, "TargetSIClass");
     FormatEx(str[0], sizeof str[], "%d", GetClientUserId(target));
     for (int i; i < 7; i++)
     {
@@ -1379,14 +1379,14 @@ void NextFrame_RemoveWeapons(int userid)
 void SetFriendlyFire(int client)
 {
     Menu menu = new Menu(SetFriendlyFire_MenuHandler);
-    TMenuTitle(menu, client, "友伤");
-    TMenuAddItem(menu, client, "999", "恢复默认");
-    TMenuAddItem(menu, client, "0.0", "0.0(简单)");
-    TMenuAddItem(menu, client, "0.1", "0.1(普通)");
+    TMenuTitle(menu, client, "FriendlyFire");
+    TMenuAddItem(menu, client, "999", "RestoreDefault");
+    TMenuAddItem(menu, client, "0.0", "FFEasy");
+    TMenuAddItem(menu, client, "0.1", "FFNormal");
     menu.AddItem("0.2", "0.2");
-    TMenuAddItem(menu, client, "0.3", "0.3(困难)");
+    TMenuAddItem(menu, client, "0.3", "FFHard");
     menu.AddItem("0.4", "0.4");
-    TMenuAddItem(menu, client, "0.5", "0.5(专家)");
+    TMenuAddItem(menu, client, "0.5", "FFExpert");
     menu.AddItem("0.6", "0.6");
     menu.AddItem("0.7", "0.7");
     menu.AddItem("0.8", "0.8");
@@ -1446,9 +1446,9 @@ void TeleportPlayer(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(TeleportPlayer_MenuHandler);
-    TMenuTitle(menu, client, "传送谁");
-    TMenuAddItem(menu, client, "s", "所有生还者");
-    TMenuAddItem(menu, client, "i", "所有感染者");
+    TMenuTitle(menu, client, "TeleportWho");
+    TMenuAddItem(menu, client, "s", "AllSurvivors");
+    TMenuAddItem(menu, client, "i", "AllInfected");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && IsPlayerAlive(i))
@@ -1493,11 +1493,11 @@ void TeleportTarget(int client, const char[] sTarget)
     char str[2][16];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(iTeleportTarget_MenuHandler);
-    TMenuTitle(menu, client, "传送到哪里");
+    TMenuTitle(menu, client, "TeleportWhere");
     strcopy(str[0], sizeof str[], sTarget);
     strcopy(str[1], sizeof str[], "c");
     ImplodeStrings(str, sizeof str, "|", info, sizeof info);
-    TMenuAddItem(menu, client, info, "鼠标指针处");
+    TMenuAddItem(menu, client, info, "AtCrosshair");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && IsPlayerAlive(i))
@@ -1710,7 +1710,7 @@ void GodMode(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(GodMode_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
+    TMenuTitle(menu, client, "TargetPlayer");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && GetClientTeam(i) == 2)
@@ -1792,7 +1792,7 @@ void IgnoreAbility(int client, int item)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(IgnoreAbility_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
+    TMenuTitle(menu, client, "TargetPlayer");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && GetClientTeam(i) == 2)
@@ -1944,7 +1944,7 @@ void SwitchTeam(int client, int item)
     char info[12];
     char disp[PLATFORM_MAX_PATH];
     Menu menu = new Menu(SwitchTeam_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
+    TMenuTitle(menu, client, "TargetPlayer");
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2006,7 +2006,7 @@ void SwitchPlayerTeam(int client, int target)
     char info[32];
     char str[2][16];
     Menu menu = new Menu(SwitchPlayerTeam_MenuHandler);
-    TMenuTitle(menu, client, "目标队伍");
+    TMenuTitle(menu, client, "TargetTeam");
     FormatEx(str[0], sizeof str[], "%d", GetClientUserId(target));
 
     int team;
@@ -2259,8 +2259,8 @@ int GetIdlePlayerOfBot(int client)
 void SpeedUp(int client, int item)
 {
     Menu menu = new Menu(SpeedUp_MenuHandler);
-    TMenuTitle(menu, client, "倍率");
-    TMenuAddItem(menu, client, "1.0", "1.0(恢复默认)");
+    TMenuTitle(menu, client, "Multiplier");
+    TMenuAddItem(menu, client, "1.0", "FFRestoreDefault");
     menu.AddItem("1.1", "1.1x");
     menu.AddItem("1.2", "1.2x");
     menu.AddItem("1.3", "1.3x");
@@ -2321,11 +2321,11 @@ void WeaponSpeedUp(int client, const char[] speedUp)
     char str[2][16];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(WeaponSpeedUp_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
+    TMenuTitle(menu, client, "TargetPlayer");
     strcopy(str[0], sizeof str[], speedUp);
     strcopy(str[1], sizeof str[], "a");
     ImplodeStrings(str, sizeof str, "|", info, sizeof info);
-    TMenuAddItem(menu, client, info, "所有");
+    TMenuAddItem(menu, client, info, "All");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i))
@@ -2419,8 +2419,8 @@ void ShowAliveSur(int client)
     char info[12];
     char disp[MAX_NAME_LENGTH];
     Menu menu = new Menu(ShowAliveSur_MenuHandler);
-    TMenuTitle(menu, client, "目标玩家");
-    TMenuAddItem(menu, client, "a", "所有");
+    TMenuTitle(menu, client, "TargetPlayer");
+    TMenuAddItem(menu, client, "a", "All");
     for (int i = 1; i <= MaxClients; i++)
     {
         if (IsClientInGame(i) && GetClientTeam(i) == 2 && IsPlayerAlive(i))

@@ -39,7 +39,7 @@ sm plugins list
 
 | 命令 | 权限 | 说明 |
 |---|---|---|
-| `sm_rygive` | `ADMFLAG_ROOT` | 打开 Give Item Menu |
+| `sm_rygive` | `ADMFLAG_ROOT` | 打开物品发放菜单 |
 
 ## 控制台变量
 

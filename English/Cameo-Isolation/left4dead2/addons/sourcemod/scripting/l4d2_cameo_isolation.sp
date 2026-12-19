@@ -1,186 +1,233 @@
 /**
  * ============================================================================
- *  [L4D2] 客串隔离（Cameo Isolation）
+ *  [L4D2] Cameo Isolation
  * ============================================================================
  *
- * 作者      ：DeepSeek | Easy
- * 版本      ：1.1.3
- * 依赖      ：dhooks
+ * Author      : DeepSeek | Easy
+ * Version     : 1.1.3
+ * Dependencies: dhooks
  *
  * ----------------------------------------------------------------------------
- *  为什么需要这个插件
+ *  Why this plugin is needed
  * ----------------------------------------------------------------------------
- *  L4D2 的 The Passing 客串系统会生成 Bill / Zoey / Louis / Francis，
- *  并把这些"守卫者"角色摆到剧情站位上做定格演出。
+ *  L4D2's The Passing cameo system spawns Bill / Zoey / Louis / Francis
+ *  and places these "guardian" characters at scripted positions for frozen
+ *  performances.
  *
- *  当服务器把这些角色开放给生还者玩家扮演时，客串系统会用
- *  "GetPlayerByCharacter()" 找到正在扮演该角色的**生还者**，把他当成
- *  演出对象：传送、禁止操作、甚至定格成剧情姿势。
+ *  When the server lets survivor players play these characters, the cameo
+ *  system uses "GetPlayerByCharacter()" to find the **survivor** playing that
+ *  character and treats that survivor as the performance target: teleport,
+ *  disable control, and even freeze them into a scripted pose.
  *
- *  本插件把"演出用实体"与"生还者阵营"隔离开：
- *    · 生还者（队伍 2，含 Bot）→ 不受客串演出影响
- *    · 守卫者 / 客串 Bot（队伍 4）→ 演出完整保留
- *
- * ----------------------------------------------------------------------------
- *  工作机制（按拦截点）
- * ----------------------------------------------------------------------------
- *  ⓪ 动态客串上下文（1.1.x 核心）
- *       引擎 CTerrorPlayer::GetPlayerByCharacter 只按 m_survivorCharacter
- *       顺序找第一个匹配玩家，不区分 team 2 / team 4。地图一旦同时存在
- *       同角色的生还者和守卫者，!zoey 往往会选中生还者。
- *
- *       本插件不再用“地图世代 → 所有 L4D1 选择器都拦”的一刀切逻辑，而是
- *       维护按角色的动态上下文，满足以下任一即视为客串演出：
- *         · CL4D1SurvivorSpawn::InputSpawnSurvivor 执行过（读 m_character）
- *         · 当前存在同角色 team 4 守卫者
- *         · 地图中存在该角色 info_l4d1_survivor_spawn（静态或中途创建）
- *       三者都没有时，视为三方图把 L4D1 角色名当普通生还者选择器 → 放行。
- *       SpawnSurvivor 实体可在中途由模板/脚本创建（用 OnEntityCreated 跟踪），
- *       不能只在开局扫描；而“实体存在但尚未触发/已触发后守卫者不在场”时，
- *       保留客串上下文可以避免地图清理输出（如 c6m3_port 开局的 !zoey Kill）
- *       误伤 team 2 的 L4D1 生还者。
- *
- *  ① 客串出生   CL4D1SurvivorSpawn::InputSpawnSurvivor
- *       AddSurvivorBot(ch)                     生成守卫者角色（队伍 4）
- *       GetPlayerByCharacter(ch) → Teleport    若角色被生还者占用，会把人传走
- *       → 执行期间让 GetPlayerByCharacter 只返回队伍 4 守卫者，并拦截对
- *         生还者的 Teleport（不阻止 Bot 生成）；同时记录该角色进入客串上下文
- *
- *  ② 选择器入口 CGlobalEntityList::FindEntityProcedural
- *       （FindEntityByName 对 ! 名字最终转到此；直接调用 Procedural 也会经过）
- *       地图实体输出、point_viewcontrol_survivor Enable 参数等解析
- *       !zoey/!louis/!francis 时：
- *         · 客串上下文 + 有守卫者 → 返回守卫者
- *         · 客串上下文 + 守卫者已不在场 → 返回 NULL（绝不回落 team 2）
- *         · 无客串上下文 → 放行，由原生找到 team 2 生还者
- *       只拦截地图选择器入口，不改全局 GetPlayerByCharacter，避免影响
- *       CItemDefibrillator、导演、死亡模型等直接按角色查玩家的引擎逻辑。
- *
- *  ③ 摆位咽喉   CTerrorPlayer::SetPlayerPositionEntity
- *       Teleport(站位坐标) / EnableControl(false) / flags |= 0x77B
- *       → 客串上下文 + 客串站位 + 生还者阵营时跳过整个函数
- *
- *  ④ 站位输入   CTerrorPlayer::InputTeleportToSurvivorPosition
- *       SetPlayerPositionEntity(站位)          见 ③
- *       SetCustomSequence(站位动画)             定格 pose
- *       → 客串上下文内的 team 2 输入：客串站位名则跳过并补发同角色守卫者；
- *         非客串站位名放行（可能是槽位插件/三方图对 team 2 的传送）；
- *         无客串上下文直接放行
- *
- *  ⑤ 解除站位   CTerrorPlayer::InputReleaseFromSurvivorPosition
- *       → 客串上下文内的 team 2 输入跳过并补发守卫者；无上下文放行
- *
- *  ⑥ 清理输入   CBaseEntity::InputKill
- *       → 客串上下文内的 team 2 被命中时拦下，并同帧踢掉同角色守卫者；
- *         无上下文放行（允许地图正常清理 team 2 的 L4D1 角色）
- *
- *  ⑦ 无名站位   info_survivor_position
- *       → 清理没有 targetname / SurvivorName 的站位，保留有名字的站位
- *         2243 的 SurvivorName 实际 datamap 字段名是 m_iszSurvivorName；
- *         1.1.2 修正读取（之前误读 m_survivorName，会删掉只有 SurvivorName
- *         的开局站位，导致 saltwell_3_d 团灭重启后站位异常）。
- *
- *  客串上下文按角色记录、整张地图持续有效，因此出生很久后的电梯/结局
- *  传送同样能被识别；守卫者被移除后也不会回落误伤 team 2。
+ *  This plugin separates "performance entities" from the "survivor team":
+ *    - Survivors (team 2, including bots) -> unaffected by cameo performances
+ *    - Guardians / cameo bots (team 4) -> performance fully preserved
  *
  * ----------------------------------------------------------------------------
- *  判定条件
+ *  How it works (by interception point)
  * ----------------------------------------------------------------------------
- *  1. 不读取地图原始世代，也不依赖 Left4DHooks；实际拦截只按角色级动态证据，
- *       因此不受地图世代接口时序限制，地图初始清理输出也能立即生效。
+ *  (0) Dynamic cameo context (1.1.x core)
+ *       The engine's CTerrorPlayer::GetPlayerByCharacter scans only by
+ *       m_survivorCharacter in slot order and returns the first matching
+ *       player; it does not distinguish team 2 from team 4. Once a map has
+ *       both a survivor and a guardian of the same character, !zoey will
+ *       often select the survivor.
  *
- *  2. 角色级（实际判据）：该 L4D1 角色是否进入客串上下文
- *       回退顺序：SpawnSurvivor 已触发 → team 4 守卫者在场 → 地图存在
- *       info_l4d1_survivor_spawn 实体。
- *       是 → 选择器与输入优先/只作用于 team 4 守卫者
- *       否 → L4D1 角色名视为普通生还者选择器，放行 team 2
+ *       This plugin no longer uses the blanket "map generation -> intercept
+ *       all L4D1 selectors" logic. Instead it maintains per-character dynamic
+ *       context; any one of the following means a cameo performance:
+ *         - CL4D1SurvivorSpawn::InputSpawnSurvivor has executed (read m_character)
+ *         - a team 4 guardian of the same character currently exists
+ *         - the map contains an info_l4d1_survivor_spawn for that character
+ *           (static or created mid-map)
+ *       When none of the three is present, L4D1 character names are treated as
+ *       ordinary survivor selectors from custom maps -> pass through.
+ *       SpawnSurvivor entities can be created mid-map by templates/scripts
+ *       (tracked via OnEntityCreated), so scanning only at map start is not
+ *       enough. When the entity exists but has not fired yet, or the guardian
+ *       is no longer present after firing, keeping cameo context prevents map
+ *       cleanup outputs (e.g. the !zoey Kill at the start of c6m3_port) from
+ *       hitting team 2 L4D1 survivors by mistake.
+ *
+ *  (1) Cameo spawn   CL4D1SurvivorSpawn::InputSpawnSurvivor
+ *       AddSurvivorBot(ch)                     creates the guardian (team 4)
+ *       GetPlayerByCharacter(ch) -> Teleport   teleports the player away if a
+ *                                              survivor occupies that character
+ *       -> while this runs, make GetPlayerByCharacter return only team 4
+ *          guardians, and block Teleport to survivors (without stopping bot
+ *          creation); at the same time record that character as entering
+ *          cameo context
+ *
+ *  (2) Selector entry   CGlobalEntityList::FindEntityProcedural
+ *       (FindEntityByName eventually routes ! names here; direct calls to
+ *        Procedural also pass through)
+ *       When map entity outputs, point_viewcontrol_survivor Enable parameters,
+ *       etc. resolve !zoey/!louis/!francis:
+ *         - cameo context + guardian present -> return the guardian
+ *         - cameo context + guardian gone -> return NULL (never fall back to
+ *           team 2)
+ *         - no cameo context -> pass through; the native code finds the team 2
+ *           survivor
+ *       Only the map selector entry is intercepted; global GetPlayerByCharacter
+ *       is not replaced, so engine logic that looks up players directly by
+ *       character (CItemDefibrillator, the director, death models, etc.) is
+ *       unaffected.
+ *
+ *  (3) Positioning choke point   CTerrorPlayer::SetPlayerPositionEntity
+ *       Teleport(station position) / EnableControl(false) / flags |= 0x77B
+ *       -> skip the whole function when cameo context + cameo station +
+ *          survivor team
+ *
+ *  (4) Station input   CTerrorPlayer::InputTeleportToSurvivorPosition
+ *       SetPlayerPositionEntity(station)         see (3)
+ *       SetCustomSequence(station animation)     frozen pose
+ *       -> team 2 input inside cameo context: skip for a cameo station name
+ *          and replay to the same-character guardian; pass through for a
+ *          non-cameo station name (may be a slot plugin/custom-map teleport of
+ *          team 2); pass through outright without cameo context
+ *
+ *  (5) Release-from-station input   CTerrorPlayer::InputReleaseFromSurvivorPosition
+ *       -> skip team 2 input inside cameo context and replay to the guardian;
+ *          pass through without context
+ *
+ *  (6) Cleanup input   CBaseEntity::InputKill
+ *       -> block the hit on team 2 inside cameo context and kick the
+ *          same-character guardian in the same frame; pass through without
+ *          context (allowing the map to clean up team 2 L4D1 characters)
+ *
+ *  (7) Unnamed positions   info_survivor_position
+ *       -> clean positions without targetname / SurvivorName and keep named
+ *          positions
+ *          In 2243 the actual datamap field name for SurvivorName is
+ *          m_iszSurvivorName; 1.1.2 fixed the read (previously m_survivorName
+ *          was read by mistake, which deleted starting positions that only set
+ *          SurvivorName and caused wrong positions after a wipe/restart on
+ *          saltwell_3_d).
+ *
+ *  Cameo context is recorded per character and stays valid for the whole map,
+ *  so elevator/ending teleports long after spawn are still recognized; and
+ *  once the guardian is removed, it does not fall back and hit team 2.
+ *
+ * ----------------------------------------------------------------------------
+ *  Criteria
+ * ----------------------------------------------------------------------------
+ *  1. Map generation is not read and Left4DHooks is not required; actual
+ *     interception relies only on per-character dynamic evidence, so it is not
+ *     limited by map-generation API timing, and initial map cleanup outputs
+ *     also take effect immediately.
+ *
+ *  2. Per character (the actual criterion): whether that L4D1 character has
+ *     entered cameo context
+ *       Fallback order: SpawnSurvivor executed -> team 4 guardian present ->
+ *       map contains an info_l4d1_survivor_spawn entity.
+ *       Yes -> selectors and inputs target only/prefer team 4 guardians
+ *       No  -> L4D1 character names are treated as ordinary survivor selectors
+ *              and team 2 is passed through
  *
  * ----------------------------------------------------------------------------
  *  CVar
  * ----------------------------------------------------------------------------
- *  l4d2_cameo_enable                  0/1   总开关（默认 1）
- *  l4d2_cameo_debug                   0/1   调试日志开关（默认 0）
- *  l4d2_cameo_clean_unnamed_positions 0/1   清理无名 info_survivor_position（默认 1）
- *  l4d2_cameo_spawn_entity_hint       0/1   把 info_l4d1_survivor_spawn 当客串上下文提示（默认 1）
- *  l4d2_cameo_selector_mapping        0/1   地图 !L4D1 选择器定向到守卫者（默认 1；排查可关）
+ *  l4d2_cameo_enable                  0/1   Master switch (default 1)
+ *  l4d2_cameo_debug                   0/1   Debug logging (default 0)
+ *  l4d2_cameo_clean_unnamed_positions 0/1   Clean unnamed info_survivor_position (default 1)
+ *  l4d2_cameo_spawn_entity_hint       0/1   Treat info_l4d1_survivor_spawn as cameo context hints (default 1)
+ *  l4d2_cameo_selector_mapping        0/1   Redirect map !L4D1 selectors to guardians (default 1; turn off for troubleshooting)
  *
  * ----------------------------------------------------------------------------
- *  开发笔记（实现时踩过的坑，改动前请先读）
+ *  Development notes (pitfalls hit during implementation; read before editing)
  * ----------------------------------------------------------------------------
- *  1) !zoey / !louis / !francis / !bill 不是 targetname
- *       CGlobalEntityList::FindEntityProcedural 会走
- *       GetCharacterFromName → CTerrorPlayer::GetPlayerByCharacter，
- *       返回"当前扮演该角色的玩家/Bot"。清 targetname 不会有效果。
+ *  1) !zoey / !louis / !francis / !bill are not targetnames
+ *       CGlobalEntityList::FindEntityProcedural goes through
+ *       GetCharacterFromName -> CTerrorPlayer::GetPlayerByCharacter, which
+ *       returns the "player/bot currently playing that character". Clearing
+ *       targetname has no effect.
  *
- *  2) CBaseEntity::Teleport 的 origin 参数可能不是合法指针
- *       用 DHookParam.GetVector 解引用会直接崩服。
- *       → 本插件的 Teleport 回调不读取任何参数。
+ *  2) CBaseEntity::Teleport's origin parameter may not be a valid pointer
+ *       Dereferencing it with DHookParam.GetVector crashes the server.
+ *       -> This plugin's Teleport callback reads no parameters.
  *
- *  3) CDirector 不是实体（是全局单例）
- *       若要挂钩 CDirector 系列函数必须用 ThisPointer_Address；
- *       用 ThisPointer_CBaseEntity 会把它当实体取索引 → 崩溃。
- *       → 本插件不挂钩任何 CDirector 函数。
+ *  3) CDirector is not an entity (it is a global singleton)
+ *       Hooking CDirector functions requires ThisPointer_Address; using
+ *       ThisPointer_CBaseEntity treats it as an entity and resolves an index,
+ *       which crashes.
+ *       -> This plugin does not hook any CDirector function.
  *
- *  4) DHookAddParam 必须在 DHookEnableDetour 之前调用
- *       顺序反了会报 "Invalid param number 1 max params is 0"。
+ *  4) DHookAddParam must be called before DHookEnableDetour
+ *       The wrong order reports "Invalid param number 1 max params is 0".
  *
- *  5) SetPlayerPositionEntity(player, NULL) 是合法调用（解除站位）
- *       读取参数前必须用 DHookIsNullParam 判空。
+ *  5) SetPlayerPositionEntity(player, NULL) is a valid call (releases position)
+ *       Check for null with DHookIsNullParam before reading parameters.
  *
- *  6) 不要在"站位实体"层面取消 pose
- *       该层拿不到受害者阵营，会把守卫者（队伍 4）的 pose 一并取消。
- *       必须在"玩家实体"层面拦截。
+ *  6) Do not cancel the pose at the "position entity" layer
+ *       That layer cannot see the victim's team and would cancel guardian
+ *       (team 4) poses too. Interception must happen at the "player entity"
+ *       layer.
  *
- *  7) Windows 的 InputReleaseFromSurvivorPosition 有一个 inputdata_t& 参数
- *       按 0 个参数注册会让 DHooks 找不到返回地址。
+ *  7) Windows InputReleaseFromSurvivorPosition has one inputdata_t& parameter
+ *       Registering 0 parameters makes DHooks fail to locate the return
+ *       address.
  *
- *  8) 使用引擎完整的 ReleaseFromSurvivorPosition 输入
- *       它会同时执行 SetPlayerPositionEntity(NULL) 与 CancelCustomSequence()；
- *       只调用 SetPlayerPositionEntity 会让守卫者停在定格姿势。
+ *  8) Use the engine's full ReleaseFromSurvivorPosition input
+ *       It runs both SetPlayerPositionEntity(NULL) and CancelCustomSequence();
+ *       calling only SetPlayerPositionEntity leaves the guardian in its frozen
+ *       pose.
  *
- *  9) InputKill 也会被 RemoveEntity 用于非客户端实体
- *       调用 IsClientInGame() 前必须先检查 1 <= entity <= MaxClients。
+ *  9) InputKill is also used by RemoveEntity on non-client entities
+ *       Check 1 <= entity <= MaxClients before calling IsClientInGame().
  *
- *  10) CTerrorPlayer::GetPlayerByCharacter 不区分阵营
- *       它按客户端槽位顺序找第一个 m_survivorCharacter 匹配者；队 2 的
- *       L4D1 生还者可能排在队 4 守卫者之前。因此地图选择器必须在
- *       FindEntityProcedural 层按客串上下文定向，不能假设引擎自己会选守卫者。
+ *  10) CTerrorPlayer::GetPlayerByCharacter does not distinguish teams
+ *       It finds the first m_survivorCharacter match by client slot order; a
+ *       team 2 L4D1 survivor may precede a team 4 guardian. Map selectors must
+ *       therefore be directed by cameo context at the FindEntityProcedural
+ *       layer; the engine cannot be assumed to pick the guardian itself.
  *
- *  11) 不要在出生窗口之外全局替换 GetPlayerByCharacter
- *       CItemDefibrillator、导演(JoinNewPlayer/TakeOver/SwapTeams)、
- *       CSurvivorDeathModel、GoAwayFromKeyboard 等会直接按角色查玩家；
- *       全局替换可能把队 2 的 L4D1 生还者误判成守卫者。
+ *  11) Do not globally replace GetPlayerByCharacter outside the spawn window
+ *       CItemDefibrillator, the director (JoinNewPlayer/TakeOver/SwapTeams),
+ *       CSurvivorDeathModel, GoAwayFromKeyboard, etc. look up players directly
+ *       by character; a global replacement could misclassify team 2 L4D1
+ *       survivors as guardians.
  *
- *  12) info_l4d1_survivor_spawn 不保证开局存在、也不代表已触发
- *       模板/脚本可在地图中途创建它；同时未触发的占位实体也可能一直存在。
- *       本插件同时使用：OnEntityCreated/SpawnPost 跟踪该实体（读 m_character，
- *       失败退回 targetname）、记录 SpawnSurvivor 事件、扫描实际 team 4 守卫者。
- *       实体存在但未触发/守卫者已不在场时保守视为客串上下文，避免开局清理
- *       输出（c6m3_port 的 !zoey/!francis/!louis Kill）误伤 team 2。
+ *  12) info_l4d1_survivor_spawn is not guaranteed to exist at map start, and
+ *      its presence does not mean it has fired
+ *       Templates/scripts can create it mid-map; untriggered placeholder
+ *       entities may also persist. This plugin uses all of: OnEntityCreated/
+ *       SpawnPost tracking for the entity (read m_character, fall back to
+ *       targetname), recording SpawnSurvivor events, and scanning actual
+ *       team 4 guardians. When the entity exists but has not fired, or the
+ *       guardian is gone, it conservatively treats the character as being in
+ *       cameo context so map-start cleanup outputs (c6m3_port's !zoey/!francis/
+ *       !louis Kill) do not hit team 2.
  *
- *  13) 对 InputTeleport 的 Pre 拦截返回 Supercede 后，其他插件挂在该函数的
- *       Post 钩子仍可能执行；所以槽位镜像这类 Post 观察者必须自己判断
- *       “输入是否实际执行/是否客串目标”，不能把当前坐标当作已传送落点。
+ *  13) After a Pre hook on InputTeleport returns Supercede, other plugins'
+ *      Post hooks on that function may still run; Post observers such as the
+ *      slot mirror must therefore check for themselves whether the input
+ *      actually executed / whether the target was a cameo target, instead of
+ *      treating the current coordinates as the teleport destination.
  *
- *  14) 不调用 L4D2_GetSurvivorSetMap
- *       地图世代在本插件里完全不使用，实际拦截完全依赖动态客串证据
- *       （SpawnSurvivor / team 4 守卫者 / info_l4d1_survivor_spawn）。
- *       该原生依赖 Left4DHooks 地图地址就绪；Left4DHooks 未就绪或缺失时
- *       调用会抛异常并打断回调，因此 1.1.3 起完全移除该调用与依赖。
+ *  14) L4D2_GetSurvivorSetMap is not called
+ *       Map generation is not used anywhere in this plugin; actual interception
+ *       relies entirely on dynamic cameo evidence (SpawnSurvivor / team 4
+ *       guardian / info_l4d1_survivor_spawn). That native depends on
+ *       Left4DHooks map addresses being ready; when Left4DHooks is not ready
+ *       or missing, the call throws an exception and aborts the callback, so
+ *       the call and dependency were removed entirely as of 1.1.3.
  *
- *  15) 不要在 DHooks 回调里调用 FindEntityByClassname 扫实体
- *       本插件把 info_l4d1_survivor_spawn 的扫描放在 OnEntityCreated、
- *       OnMapStart、OnPluginStart，并用 g_bCameoChar 缓存；
- *       选择器/输入回调只读缓存与客户端状态，避免重入实体查询。
- *       同时，槽位镜像已 detour FindEntityByName，本插件改挂
- *       FindEntityProcedural，避免两个插件对同一函数套多层 detour。
+ *  15) Do not call FindEntityByClassname inside DHooks callbacks to scan entities
+ *       This plugin scans info_l4d1_survivor_spawn in OnEntityCreated,
+ *       OnMapStart, and OnPluginStart, caching results in g_bCameoChar;
+ *       selector/input callbacks read only the cache and client state, avoiding
+ *       re-entrant entity queries. Also, the slot mirror already detours
+ *       FindEntityByName, so this plugin hooks FindEntityProcedural instead,
+ *       avoiding stacked detours on the same function from two plugins.
  *
  * ----------------------------------------------------------------------------
- *  兼容性
+ *  Compatibility
  * ----------------------------------------------------------------------------
- *  本插件用到的签名以 2243 服务端版本为准；Linux 依赖符号，Windows 带签名。
- *  gamedata 需包含 FindEntityProcedural 的 Functions 配置（1.1.x 新增）。
- *  inputdata_t 的字段偏移（+8 / +24）按 2243 实现，跨版本需重新验证。
+ *  The signatures used by this plugin target server build 2243; Linux relies
+ *  on symbols, Windows on signatures. gamedata must contain the
+ *  FindEntityProcedural Functions entry (added in 1.1.x). The inputdata_t
+ *  field offsets (+8 / +24) follow the 2243 implementation and must be
+ *  re-verified across versions.
  * ============================================================================
  */
 
@@ -204,35 +251,38 @@ ConVar g_cCleanPositions;
 ConVar g_cSpawnHint;
 ConVar g_cSelectorMapping;
 
-Handle g_hDH_SpawnSurvivor;        // ① 客串出生
-Handle g_hDH_Teleport;             // ② 出生内部的坐标写入
-Handle g_hDH_SetPositionEntity;    // ③ 摆位咽喉
-Handle g_hDH_InputTeleport;        // ④ 站位输入
-Handle g_hDH_InputRelease;         // ⑤ 解除站位输入
-Handle g_hDH_GetPlayerByCharacter;  // 角色 → 实体判据
-Handle g_hDH_InputKill;             // ⑥ 清理输入（生还者挡住时补守卫者）
-Handle g_hDH_FindEntityProcedural;  // 地图 !角色名 选择器入口（FindEntityByName 对 ! 最终转到此）
+Handle g_hDH_SpawnSurvivor;        // (1) Cameo spawn
+Handle g_hDH_Teleport;             // (2) Coordinate write inside spawn
+Handle g_hDH_SetPositionEntity;    // (3) Positioning choke point
+Handle g_hDH_InputTeleport;        // (4) Station input
+Handle g_hDH_InputRelease;         // (5) Release-from-station input
+Handle g_hDH_GetPlayerByCharacter;  // Character -> entity check
+Handle g_hDH_InputKill;             // (6) Cleanup input (also kill guardian when a survivor blocks it)
+Handle g_hDH_FindEntityProcedural;  // Map !character-name selector entry (FindEntityByName eventually routes ! here)
 
-bool   g_bInCameoSpawn;    // 正在执行 InputSpawnSurvivor
+bool   g_bInCameoSpawn;    // Currently executing InputSpawnSurvivor
 
-// 本图已触发过 SpawnSurvivor / 已出现过的守卫者角色（4..7）。
-// 不依赖地图开局就存在 info_l4d1_survivor_spawn（可被模板/脚本中途创建），
-// 用来区分：
-//   · 客串地图的 L4D1 选择器 → 目标应为队伍 4 守卫者；
-//   · 三方图把 L4D1 角色名当普通生还者选择器 → 没有客串上下文，放行 team 2。
+// Characters whose SpawnSurvivor has fired in this map / that have appeared as
+// guardians (4..7).
+// Does not depend on info_l4d1_survivor_spawn existing at map start (it can be
+// created mid-map by templates/scripts). Used to distinguish:
+//   - L4D1 selectors in a cameo map -> target team 4 guardians;
+//   - custom maps using L4D1 character names as ordinary survivor selectors ->
+//     no cameo context, so pass through team 2.
 bool   g_bCameoChar[8];
 
-// 无名 info_survivor_position 清理：
-// 这些位置没有 targetname / SurvivorName，常用于普通生还者出生；
-// 客串地图把大量无名位置散落在地图各处时，L4D1 额外生还者会被生成到这些位置。
+// Unnamed info_survivor_position cleanup:
+// These positions have no targetname / SurvivorName and are often used for
+// ordinary survivor spawns. When a cameo map scatters many unnamed positions
+// around the map, the extra L4D1 survivors can be spawned at them.
 
-// InputSpawnSurvivor 期间只让 GetPlayerByCharacter 看到守卫者（队伍 4）。
+// During InputSpawnSurvivor, let GetPlayerByCharacter see only guardians (team 4).
 bool   g_bFilterGetPlayerByCharacter;
 public Plugin myinfo =
 {
     name        = "[L4D2] Cameo Isolation",
     author      = "DeepSeek | Easy",
-    description = "阻止 L4D1 守卫者（客串）演出实体对生还者阵营生效，同时保留守卫者自身的演出",
+    description = "Prevents L4D1 guardian (cameo) performance entities from affecting the survivor team while preserving the guardian performance",
     version     = PLUGIN_VERSION,
     url         = ""
 };
@@ -240,21 +290,21 @@ public Plugin myinfo =
 public void OnPluginStart()
 {
     g_cEnable = CreateConVar("l4d2_cameo_enable", "1",
-                             "=== 总开关（0：关闭 | 1：开启） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+                             "=== Master switch (0: off | 1: on) === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cDebug  = CreateConVar("l4d2_cameo_debug", "0",
-                             "=== 调试日志（0：关闭 | 1：开启） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+                             "=== Debug logging (0: off | 1: on) === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cCleanPositions = CreateConVar("l4d2_cameo_clean_unnamed_positions", "1",
-                                     "=== 清理无名的 info_survivor_position（0：关闭 | 1：开启） === ",
+                                     "=== Remove unnamed info_survivor_position entities (0: off | 1: on) === ",
                                      FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cSpawnHint = CreateConVar("l4d2_cameo_spawn_entity_hint", "1",
-                                "=== 把地图中的 info_l4d1_survivor_spawn 实体当作客串上下文提示（0：仅看实际 SpawnSurvivor/守卫者 | 1：开启） === ",
+                                "=== Treat map info_l4d1_survivor_spawn entities as cameo context hints (0: actual SpawnSurvivor/guardian evidence only | 1: on) === ",
                                 FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cSelectorMapping = CreateConVar("l4d2_cameo_selector_mapping", "1",
-                                      "=== 是否在 FindEntityProcedural 把 !L4D1 选择器定向到守卫者（0：关闭，仅保留输入拦截/补发，用于排查） === ",
+                                      "=== Redirect !L4D1 selectors to guardians in FindEntityProcedural (0: off, input interception/replay kept, for troubleshooting) === ",
                                       FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "l4d2_cameo_isolation");
@@ -262,7 +312,7 @@ public void OnPluginStart()
     GameData hGd = new GameData("l4d2_cameo_isolation");
     if (hGd == null)
     {
-        LogError("%s gamedata 加载失败", LOG_TAG);
+        LogError("%s failed to load gamedata", LOG_TAG);
         return;
     }
 
@@ -271,7 +321,7 @@ public void OnPluginStart()
     if (g_hDH_SpawnSurvivor != null
         && !DHookEnableDetour(g_hDH_SpawnSurvivor, true, Hook_SpawnSurvivorPost))
     {
-        LogError("%s 启用 Post 失败：InputSpawnSurvivor", LOG_TAG);
+        LogError("%s failed to enable Post: InputSpawnSurvivor", LOG_TAG);
     }
 
     g_hDH_Teleport          = MakeHook(hGd, "CBaseEntity::Teleport",
@@ -287,22 +337,24 @@ public void OnPluginStart()
     g_hDH_InputKill = MakeHook(hGd, "CBaseEntity::InputKill",
                                Hook_InputKill, false, 0, true, true);
 
-    // 地图输出目标、point_viewcontrol_survivor Enable 参数等解析 !zoey/!louis/!francis
-    // 的统一入口。只在有客串上下文时把 L4D1 选择器定向到 team 4；无上下文时放行。
+    // Unified entry for resolving !zoey/!louis/!francis in map output targets,
+    // point_viewcontrol_survivor Enable parameters, etc. Directs L4D1 selectors
+    // to team 4 only when cameo context exists; passes through otherwise.
     g_hDH_FindEntityProcedural = DHookCreateFromConf(hGd, "CGlobalEntityList::FindEntityProcedural");
     if (g_hDH_FindEntityProcedural == null)
     {
-        LogError("%s 找不到函数配置：CGlobalEntityList::FindEntityProcedural", LOG_TAG);
+        LogError("%s function config not found: CGlobalEntityList::FindEntityProcedural", LOG_TAG);
     }
     else if (!DHookEnableDetour(g_hDH_FindEntityProcedural, false, Hook_FindEntityProcedural_Pre))
     {
-        LogError("%s 启用 FindEntityProcedural Pre 失败", LOG_TAG);
+        LogError("%s failed to enable FindEntityProcedural Pre", LOG_TAG);
         g_hDH_FindEntityProcedural = null;
     }
 
     delete hGd;
 
-    // 插件在地图运行中手动加载时，OnMapStart 已经过去，补一次扫描。
+    // If the plugin is loaded manually while a map is running, OnMapStart has
+    // already passed, so scan once more.
     if (CleanupEnabled())
         CreateTimer(1.0, Timer_CleanUnnamedPositions, _, TIMER_FLAG_NO_MAPCHANGE);
 
@@ -351,29 +403,32 @@ public void OnMapStart()
     g_bFilterGetPlayerByCharacter = false;
     g_bInCameoSpawn = false;
     ResetCameoState();
-    // 若出生点/守卫者实体在 OnMapStart 之前已生成，先恢复缓存标志；
-    // 之后再生成的由 OnEntityCreated/SpawnPost 继续标记。
+    // Restore cache flags in case spawn/guardian entities were created before
+    // OnMapStart; entities created later are still marked by
+    // OnEntityCreated/SpawnPost.
     MarkGuardianCharacters();
     MarkSpawnEntities();
 
-    // 客串地图的无名 info_survivor_position 会在开局/中途导致
-    // 额外生还者生成到地图各处；等实体初始化完成后清理。
+    // Unnamed info_survivor_position entities in cameo maps can spawn extra
+    // survivors around the map at map start or mid-map; clean them after entity
+    // initialization completes.
     if (CleanupEnabled())
         CreateTimer(0.2, Timer_CleanUnnamedPositions, _, TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public void OnMapEnd()
 {
-    // 地图切换/卸载时清空客串上下文与出生窗口标记，避免旧地图的状态
-    // 在实体清理过程中继续触发选择器映射或输入补发。
+    // Clear cameo context and spawn-window flags on map change/unload so old-map
+    // state does not keep triggering selector mapping or input replay while
+    // entities are being cleaned up.
     g_bFilterGetPlayerByCharacter = false;
     g_bInCameoSpawn = false;
     ResetCameoState();
 }
 
 /**
- * 游戏中途由 point_template / 其它实体创建站位或守卫者出生点时，
- * SpawnPost 后立即记录/检查。
+ * Records/checks immediately after SpawnPost when a position or guardian spawn
+ * point is created mid-game by point_template / other entities.
  */
 public void OnEntityCreated(int entity, const char[] classname)
 {
@@ -402,7 +457,7 @@ public void OnL4D1SpawnEntitySpawnPost(int entity)
     {
         MarkCameoCharacter(charType);
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 发现 SpawnSurvivor 实体 ent=%d → char=%d（标记客串上下文）",
+            PrintToServer("%s found SpawnSurvivor entity ent=%d -> char=%d (marking cameo context)",
                           LOG_TAG, entity, charType);
     }
 }
@@ -442,8 +497,9 @@ public Action Timer_CleanUnnamedPositions(Handle timer)
 }
 
 /**
- * 只清理没有 targetname / SurvivorName 的 info_survivor_position。
- * 有名字的起点、客串站位、救援/生存/清道夫站位全部保留。
+ * Only cleans info_survivor_position entities without targetname / SurvivorName.
+ * Named starts, cameo stations, and rescue/survival/scavenge positions are all
+ * kept.
  */
 void RemoveIfUnnamedPosition(int entity)
 {
@@ -469,10 +525,12 @@ void RemoveIfUnnamedPosition(int entity)
     char survivorName[128];
     survivorName[0] = '\0';
 
-    // 2243 的 DT_SurvivorPosition 实际字段名是 m_iszSurvivorName（不是
-    // m_survivorName/m_SurvivorName）。saltwell_3_d 等地图的开局站位只写
-    // SurvivorName、不写 targetname；之前读不到该字段，会把它们误当无名站位删除，
-    // 导致团灭重启后地图无法把生还者放回开局位置，甚至误入后续演出。
+    // The actual DT_SurvivorPosition field name in 2243 is m_iszSurvivorName
+    // (not m_survivorName/m_SurvivorName). Starting positions in maps such as
+    // saltwell_3_d set only SurvivorName and no targetname; previously the
+    // field could not be read, so they were misclassified as unnamed and
+    // deleted, leaving the map unable to put survivors back at their starting
+    // positions after a wipe/restart and even sending them into later scenes.
     if (HasEntProp(entity, Prop_Data, "m_iszSurvivorName"))
     {
         GetEntPropString(entity, Prop_Data, "m_iszSurvivorName", survivorName, sizeof(survivorName));
@@ -493,7 +551,7 @@ void RemoveIfUnnamedPosition(int entity)
     {
         float origin[3];
         GetEntPropVector(entity, Prop_Data, "m_vecOrigin", origin);
-        PrintToServer("%s 清理无名站位 ent=%d origin=%.1f %.1f %.1f",
+        PrintToServer("%s removed unnamed position ent=%d origin=%.1f %.1f %.1f",
                       LOG_TAG, entity, origin[0], origin[1], origin[2]);
     }
 
@@ -513,8 +571,9 @@ void MarkCameoCharacter(int charType)
 }
 
 /**
- * 扫描并记录当前在场的队伍 4 守卫者角色。
- * 除了 SpawnSurvivor 正常路径外，也能覆盖模板/脚本延迟生成、插件中途加载等情况。
+ * Scans and records team 4 guardian characters currently in game.
+ * Besides the normal SpawnSurvivor path, this also covers delayed creation by
+ * templates/scripts and mid-map plugin loading.
  */
 void MarkGuardianCharacters()
 {
@@ -529,8 +588,9 @@ void MarkGuardianCharacters()
 }
 
 /**
- * 读取 info_l4d1_survivor_spawn 的目标角色。
- * 优先读 datamap m_character；读不到时退回 targetname（bill/zoey/francis/louis）。
+ * Reads the target character of an info_l4d1_survivor_spawn.
+ * Prefers the datamap m_character; falls back to targetname
+ * (bill/zoey/francis/louis) when unavailable.
  */
 int GetCameoCharacterFromSpawnEntity(int entity)
 {
@@ -562,9 +622,10 @@ int GetCameoCharacterFromSpawnEntity(int entity)
 }
 
 /**
- * 记录地图中所有 info_l4d1_survivor_spawn 实体的角色。
- * 即使 SpawnSurvivor 尚未触发，这些实体也说明本地图准备演出该 L4D1 角色；
- * 用于保护开局/中段的 !zoey 清理输出，避免在守卫者生成前误伤 team 2。
+ * Records the characters of all info_l4d1_survivor_spawn entities in the map.
+ * Even if SpawnSurvivor has not fired yet, these entities indicate that the map
+ * plans to perform that L4D1 character; this protects early/mid-map !zoey
+ * cleanup outputs from hitting team 2 before the guardian spawns.
  */
 void MarkSpawnEntities()
 {
@@ -581,12 +642,14 @@ void MarkSpawnEntities()
 }
 
 /**
- * 该 team 2 生还者是否处于客串上下文：
- *   · 本图曾经触发过该角色的 SpawnSurvivor；或
- *   · 本图存在该角色的 info_l4d1_survivor_spawn（提示）；或
- *   · 当前存在同角色 team 4 守卫者。
- * 都没有时，地图的 L4D1 角色名只是普通生还者选择器（三方图），应放行。
- * 注意：这里只查缓存标志，不在 DHooks 回调里扫描实体列表，避免重入实体查询。
+ * Whether this team 2 survivor is in cameo context:
+ *   - this map has fired SpawnSurvivor for that character; or
+ *   - this map contains an info_l4d1_survivor_spawn for that character (hint); or
+ *   - a team 4 guardian of the same character currently exists.
+ * If none holds, the map's L4D1 character names are ordinary survivor selectors
+ * (custom map) and should pass through.
+ * Note: only cached flags are checked here; entity lists are not scanned inside
+ * DHooks callbacks to avoid re-entrant entity queries.
  */
 bool HasCameoContextForClient(int client)
 {
@@ -613,15 +676,16 @@ bool HasCameoContextForClient(int client)
 }
 
 /**
- * 创建并启用 detour
+ * Creates and enables a detour
  *
- * @param hasEntityParam true = 目标函数有 1 个 CBaseEntity 参数（站位实体）
- * @param intParams      追加声明的普通 int / 指针参数数量
- * @param objectPtrParam true = 追加一个 inputdata_t& 的 ObjectPtr 参数
- * @param optional       true = 签名缺失时不按错误记录
+ * @param hasEntityParam true = target function has 1 CBaseEntity parameter (position entity)
+ * @param intParams      number of additional plain int / pointer parameters
+ * @param objectPtrParam true = append an ObjectPtr parameter for inputdata_t&
+ * @param optional       true = do not log a missing signature as an error
  *
- * 本插件的回调都不读取 vector 指针，避免无效指针导致崩溃；
- * 因此 vector 参数按普通 int 声明，只有实际要读取的 inputdata_t& 才用 ObjectPtr。
+ * None of this plugin's callbacks read vector pointers, avoiding crashes from
+ * invalid pointers; vector parameters are therefore declared as plain int, and
+ * only inputdata_t& that is actually read uses ObjectPtr.
  */
 Handle MakeHook(GameData hGd, const char[] sigName, DHookCallback cb, bool hasEntityParam, int intParams = 0, bool objectPtrParam = false, bool optional = false)
 {
@@ -630,15 +694,16 @@ Handle MakeHook(GameData hGd, const char[] sigName, DHookCallback cb, bool hasEn
     if (h == null || !DHookSetFromConf(h, hGd, SDKConf_Signature, sigName))
     {
         if (!optional)
-            LogError("%s 找不到签名：%s", LOG_TAG, sigName);
+            LogError("%s signature not found: %s", LOG_TAG, sigName);
         else if (g_cDebug.BoolValue)
-            PrintToServer("%s 可选签名缺失：%s", LOG_TAG, sigName);
+            PrintToServer("%s optional signature missing: %s", LOG_TAG, sigName);
 
         return null;
     }
 
-    // ★ 必须在 EnableDetour 之前登记参数；
-    //   参数数量必须与原函数一致，否则 DHooks 无法定位返回地址。
+    // IMPORTANT: parameters must be registered before EnableDetour;
+    //   the parameter count must match the original function, otherwise DHooks
+    //   cannot locate the return address.
     if (hasEntityParam)
         DHookAddParam(h, HookParamType_CBaseEntity);
     if (objectPtrParam)
@@ -648,22 +713,24 @@ Handle MakeHook(GameData hGd, const char[] sigName, DHookCallback cb, bool hasEn
 
     if (!DHookEnableDetour(h, false, cb))
     {
-        LogError("%s 启用失败：%s", LOG_TAG, sigName);
+        LogError("%s failed to enable: %s", LOG_TAG, sigName);
         return null;
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 已挂钩 %s", LOG_TAG, sigName);
+        PrintToServer("%s hooked %s", LOG_TAG, sigName);
 
     return h;
 }
 
 // ============================================================================
-// ① 客串出生：打瞬时标记（不拦截 → 守卫者角色照常生成，演出保留）
+// (1) Cameo spawn: set a temporary flag (no interception -> the guardian
+//     character spawns as usual and the performance is preserved)
 // ============================================================================
 /**
- * 静态 cdecl、返回 int 的 detour（GetPlayerByCharacter）。
- * 与 MakeHook 的 thiscall/void 分开，避免参数/返回类型不匹配。
+ * Static cdecl detour returning int (GetPlayerByCharacter).
+ * Kept separate from MakeHook's thiscall/void version to avoid parameter/return
+ * type mismatches.
  */
 Handle MakeReturnHook(GameData hGd, const char[] sigName, DHookCallback cb)
 {
@@ -671,7 +738,7 @@ Handle MakeReturnHook(GameData hGd, const char[] sigName, DHookCallback cb)
                                  ThisPointer_Ignore);
     if (h == null || !DHookSetFromConf(h, hGd, SDKConf_Signature, sigName))
     {
-        LogError("%s 找不到签名：%s", LOG_TAG, sigName);
+        LogError("%s signature not found: %s", LOG_TAG, sigName);
         return null;
     }
 
@@ -679,7 +746,7 @@ Handle MakeReturnHook(GameData hGd, const char[] sigName, DHookCallback cb)
 
     if (!DHookEnableDetour(h, false, cb))
     {
-        LogError("%s 启用失败：%s", LOG_TAG, sigName);
+        LogError("%s failed to enable: %s", LOG_TAG, sigName);
         return null;
     }
 
@@ -687,8 +754,9 @@ Handle MakeReturnHook(GameData hGd, const char[] sigName, DHookCallback cb)
 }
 
 /**
- * 把地图 !角色名 选择器解析成 L4D1 角色枚举（4..7）。
- * 只处理 L4D1 四个角色；!self/!activator/... 与 L4D2 角色名返回 -1。
+ * Resolves a map !character-name selector into an L4D1 character enum (4..7).
+ * Only the four L4D1 characters are handled; !self/!activator/... and L4D2
+ * character names return -1.
  */
 int GetL4D1CharacterFromSelector(const char[] name)
 {
@@ -705,32 +773,39 @@ int GetL4D1CharacterFromSelector(const char[] name)
 }
 
 /**
- * 地图输出目标、point_viewcontrol_survivor Enable 参数等解析 !zoey/!louis/!francis
- * 时：FindEntityByName 对 ! 名字最终会转到 CGlobalEntityList::FindEntityProcedural；
- * 直接调用 FindEntityProcedural 的引擎逻辑也会经过这里。
+ * When map output targets, point_viewcontrol_survivor Enable parameters, etc.
+ * resolve !zoey/!louis/!francis: FindEntityByName eventually routes ! names to
+ * CGlobalEntityList::FindEntityProcedural, and engine logic that calls
+ * FindEntityProcedural directly also goes through here.
  *
- * 这里挂在 FindEntityProcedural 而不是 FindEntityByName：
- *   · 槽位镜像插件已经 detour 了 FindEntityByName；两个插件从不同 gamedata
- *     对同一函数套两层 Function detour 容易踩 DHooks 多 detour/Supercede 的坑；
- *   · 挂在 ! 名字真正解析的最终入口，同样覆盖地图输出与镜头，也覆盖直接调用者。
+ * This is hooked on FindEntityProcedural rather than FindEntityByName:
+ *   - the slot mirror plugin already detours FindEntityByName; two plugins
+ *     stacking Function detours on the same function from different gamedata
+ *     easily hit DHooks multi-detour/Supercede pitfalls;
+ *   - the final entry that actually resolves ! names also covers map outputs
+ *     and view controls, as well as direct callers.
  *
- * 客串上下文成立（本图触发过同角色 SpawnSurvivor、存在过守卫者、或存在该角色
- * info_l4d1_survivor_spawn 提示）：
- *   · 存在守卫者 → 返回守卫者（传送、镜头、SetGlow、Speak、Kill 等都命中守卫者）；
- *   · 曾进入客串上下文但守卫者当前不在场 → 返回 NULL，绝不回落去命中 team 2。
- * 没有客串上下文：
- *   · 放行，由原生逻辑找到 team 2 的 L4D1 生还者（三方图把 L4D1 名当普通选择器）。
+ * Cameo context holds (this map fired SpawnSurvivor for the same character, a
+ * guardian has existed, or the character's info_l4d1_survivor_spawn hint exists):
+ *   - guardian present -> return the guardian (teleport, view control, SetGlow,
+ *     Speak, Kill, etc. all hit the guardian);
+ *   - cameo context was entered but no guardian is currently present -> return
+ *     NULL, never falling back to hit team 2.
+ * No cameo context:
+ *   - pass through; native logic finds the team 2 L4D1 survivor (custom maps
+ *     treating L4D1 names as ordinary selectors).
  *
- * 不在 GetPlayerByCharacter 做全局替换：CItemDefibrillator、导演、死亡模型等
- * 会直接按角色查玩家，全局替换可能把 team 2 的 L4D1 生还者误判成守卫者。
+ * GetPlayerByCharacter is not globally replaced: CItemDefibrillator, the
+ * director, death models, etc. look up players directly by character, and a
+ * global replacement could misclassify team 2 L4D1 survivors as guardians.
  */
 public MRESReturn Hook_FindEntityProcedural_Pre(DHookReturn hReturn, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue || !g_cSelectorMapping.BoolValue || hParams == null || hReturn == null)
         return MRES_Ignored;
 
-    // FindEntityProcedural(name, pSearching, pActivator, pCaller)：
-    // 第 1 个参数就是 szName（没有 FindEntityByName 的 pStartEntity）。
+    // FindEntityProcedural(name, pSearching, pActivator, pCaller):
+    // parameter 1 is szName (there is no pStartEntity as in FindEntityByName).
     if (DHookIsNullParam(hParams, 1))
         return MRES_Ignored;
 
@@ -749,7 +824,7 @@ public MRESReturn Hook_FindEntityProcedural_Pre(DHookReturn hReturn, DHookParam 
         DHookSetReturn(hReturn, guardian);
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 客串选择器映射：%s → team4=%d",
+            PrintToServer("%s cameo selector mapped: %s -> team4=%d",
                           LOG_TAG, selector, guardian);
 
         return MRES_Supercede;
@@ -757,25 +832,26 @@ public MRESReturn Hook_FindEntityProcedural_Pre(DHookReturn hReturn, DHookParam 
 
     if (g_bCameoChar[charType])
     {
-        DHookSetReturn(hReturn, -1);    // INVALID_ENT_REFERENCE：没有目标
+        DHookSetReturn(hReturn, -1);    // INVALID_ENT_REFERENCE: no target
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 客串选择器无守卫者在场：%s → NULL（不回落 team2）",
+            PrintToServer("%s cameo selector has no guardian present: %s -> NULL (no fallback to team2)",
                           LOG_TAG, selector);
 
         return MRES_Supercede;
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 放行 L4D1 选择器：%s（无客串上下文）", LOG_TAG, selector);
+        PrintToServer("%s passing through L4D1 selector: %s (no cameo context)", LOG_TAG, selector);
 
     return MRES_Ignored;
 }
 
 /**
- * InputSpawnSurvivor 执行期间，GetPlayerByCharacter 只返回队伍 4 的守卫者。
- * 这样 AddSurvivorBot 的“该角色是否已存在”检查不会看到 team 2，
- * 即使生还者阵营里有同角色玩家也能正常生成守卫者。
+ * During InputSpawnSurvivor, GetPlayerByCharacter returns only team 4 guardians.
+ * This way AddSurvivorBot's "does that character already exist" check does not
+ * see team 2, and the guardian can be created normally even when the survivor
+ * team already has a player of the same character.
  */
 public MRESReturn Hook_GetPlayerByCharacter(DHookReturn hReturn, DHookParam hParams)
 {
@@ -791,7 +867,7 @@ public MRESReturn Hook_GetPlayerByCharacter(DHookReturn hReturn, DHookParam hPar
     DHookSetReturn(hReturn, guardianAddr);
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 出生窗口 GetPlayerByCharacter(%d) → idx=%d",
+        PrintToServer("%s spawn window GetPlayerByCharacter(%d) -> idx=%d",
                       LOG_TAG, charType, guardian);
 
     return MRES_Supercede;
@@ -823,9 +899,11 @@ public MRESReturn Hook_SpawnSurvivor(int pThis, DHookParam hParams)
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
-    // 先记录本次 SpawnSurvivor 的目标角色，不依赖地图开局存在该实体。
-    // 即使守卫者最终生成失败，本图该角色也已进入客串上下文，后续 L4D1 选择器
-    // 不会回落去影响 team 2 的同角色生还者。
+    // Record the target character of this SpawnSurvivor first; do not depend on
+    // the entity existing at map start. Even if guardian creation ultimately
+    // fails, the character is already in cameo context for this map, so later
+    // L4D1 selectors will not fall back and affect team 2 survivors of the same
+    // character.
     int charType = GetCameoCharacterFromSpawnEntity(pThis);
     if (charType >= 4 && charType <= 7)
         MarkCameoCharacter(charType);
@@ -834,7 +912,7 @@ public MRESReturn Hook_SpawnSurvivor(int pThis, DHookParam hParams)
     g_bFilterGetPlayerByCharacter = true;
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 客串出生开始（ent=%d，char=%d，过滤 GetPlayerByCharacter）",
+        PrintToServer("%s cameo spawn started (ent=%d, char=%d, filtering GetPlayerByCharacter)",
                       LOG_TAG, pThis, charType);
 
     return MRES_Ignored;
@@ -851,11 +929,13 @@ public MRESReturn Hook_SpawnSurvivorPost(int pThis, DHookParam hParams)
 }
 
 // ============================================================================
-// ② 出生内部的坐标写入：只拦"瞬时标记内 + 生还者阵营"
+// (2) Coordinate write inside spawn: only intercept "temporary flag set +
+//     survivor team"
 //
-//    客串出生会执行 Teleport(正在扮演该角色的实体, 出生点)。
-//    该函数是所有传送的共同出口（插件 TeleportEntity 也走这里），
-//    所以只在瞬时标记内拦截，标记外一律放行。
+//    Cameo spawn executes Teleport(entity playing that character, spawn point).
+//    This function is the common exit for all teleports (plugin TeleportEntity
+//    goes through here too), so intercept only while the temporary flag is set;
+//    pass everything else through.
 // ============================================================================
 public MRESReturn Hook_Teleport(int pThis, DHookParam hParams)
 {
@@ -863,23 +943,24 @@ public MRESReturn Hook_Teleport(int pThis, DHookParam hParams)
         return MRES_Ignored;
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 拦截客串出生传送：%s=%d",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis);
+        PrintToServer("%s blocked cameo spawn teleport: %s=%d",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis);
 
     return MRES_Supercede;
 }
 
 // ============================================================================
-// ③ 摆位咽喉：只拦"客串上下文 + 客串站位 + 生还者阵营"
+// (3) Positioning choke point: only intercept "cameo context + cameo station +
+//     survivor team"
 //
-//    拦截效果：不传送、不禁操作、不加无敌标志。
+//    Effect of interception: no teleport, no control lock, no invulnerability flag.
 // ============================================================================
 public MRESReturn Hook_SetPositionEntity(int pThis, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue || !IsSurvivorClient(pThis) || hParams == null)
         return MRES_Ignored;
 
-    // 引擎会用 NULL 解除站位，必须放行
+    // The engine releases a position with NULL; this must pass through
     if (DHookIsNullParam(hParams, 1))
         return MRES_Ignored;
 
@@ -893,61 +974,70 @@ public MRESReturn Hook_SetPositionEntity(int pThis, DHookParam hParams)
     if (!IsCameoStation(name))
         return MRES_Ignored;
 
-    // 三方图可能用 L4D1 名字作为普通生还者选择器，并把生还者摆到带角色名的站位。
-    // 只有在客串上下文成立时才拦截；没有守卫者/客串出生记录时放行 team 2。
+    // Custom maps may use L4D1 names as ordinary survivor selectors and place
+    // survivors at stations named after characters. Intercept only when cameo
+    // context holds; pass team 2 through when there is no guardian / cameo
+    // spawn record.
     if (!HasCameoContextForClient(pThis))
         return MRES_Ignored;
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 拦截客串摆位：%s=%d 站位=%s",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis, name);
+        PrintToServer("%s blocked cameo positioning: %s=%d station=%s",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis, name);
 
     return MRES_Supercede;
 }
 
 // ============================================================================
-// ④ 站位输入：只对"客串上下文内的生还者阵营"拦截（同时避免传送与定格 pose）
+// (4) Station input: only intercept "survivor team inside cameo context"
+//     (avoids both teleport and frozen pose)
 //
-//    this 是玩家实体，因此能按阵营区分；守卫者（队伍 4）走这里时会被放行，
-//    其传送与 pose 均保留。若改在站位实体层取消 pose，会误杀守卫者。
+//    this is the player entity, so it can distinguish teams; guardians (team 4)
+//    pass through here, preserving both their teleport and pose. Cancelling the
+//    pose at the position entity layer instead would wrongly hit guardians.
 // ============================================================================
 public MRESReturn Hook_InputTeleport(int pThis, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue || !IsSurvivorClient(pThis))
         return MRES_Ignored;
 
-    // 没有客串上下文时，L4D1 选择器只是地图自己的普通生还者传送；
-    // 必须放行，不能按地图世代一刀切。
+    // Without cameo context, L4D1 selectors are just the map's own ordinary
+    // survivor teleports; they must pass through, and must not be cut off
+    // blanket-style by map generation.
     if (!HasCameoContextForClient(pThis))
     {
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 放行非客串站位输入：%s=%d（无同角色守卫者/客串出生记录）",
-                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis);
+            PrintToServer("%s passing through non-cameo station input: %s=%d (no same-character guardian / cameo spawn record)",
+                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis);
         return MRES_Ignored;
     }
 
     char station[128];
     bool haveStation = GetInputStation(hParams, station, sizeof(station));
 
-    // 站位名是第二个判据：客串上下文成立、但输入明确指向非客串站位时，
-    // 可能是三方图/槽位插件有意对 team 2 发起的传送（例如反向槽位映射到
-    // L4D1 生还者），不应再按客串演出拦截。官方客串站位均带角色名。
+    // The station name is the second criterion: when cameo context holds but
+    // the input explicitly points to a non-cameo station, it may be a teleport
+    // intentionally sent to team 2 by a custom map/slot plugin (e.g. reverse
+    // slot mapping to an L4D1 survivor), and should not be intercepted as a
+    // cameo performance. Official cameo stations all contain a character name.
     if (haveStation && station[0] != '\0' && !IsCameoStation(station))
     {
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 放行非客串站位名的输入：%s=%d 站位=%s",
-                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis, station);
+            PrintToServer("%s passing through input with non-cameo station name: %s=%d station=%s",
+                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis, station);
         return MRES_Ignored;
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 拦截客串站位输入：%s=%d 站位=%s",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis,
-                      haveStation ? station : "(读取失败)");
+        PrintToServer("%s blocked cameo station input: %s=%d station=%s",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis,
+                      haveStation ? station : "(read failed)");
 
-    // 地图的 !角色 输入只会命中“先被 GetPlayerByCharacter 找到”的生还者。
-    // 客串站位 + 客串上下文下，拦住生还者后把同角色的守卫者补一次同样的输入，
-    // 让 4 号阵营继续演出（守卫者可能因中途生成/时序原因没被原生选中）。
+    // The map's !character input only hits the survivor "found first by
+    // GetPlayerByCharacter". With a cameo station + cameo context, block the
+    // survivor and replay the same input to the same-character guardian so
+    // team 4 continues the performance (the guardian may not have been selected
+    // natively due to mid-map creation or timing).
     if (haveStation && station[0] != '\0')
         ReplayCameoToGuardians(pThis, station, false);
 
@@ -955,20 +1045,22 @@ public MRESReturn Hook_InputTeleport(int pThis, DHookParam hParams)
 }
 
 /**
- * ⑥ 引擎 CBaseEntity::InputKill 清理。
+ * (6) Engine CBaseEntity::InputKill cleanup.
  *
- * 地图清 L4D1 客串守卫者时只发一次 Kill。
- * 如果同角色队伍 2 生还者先被命中，原版清理就停在生还者身上。
- * 客串上下文内：拦下队伍 2 目标，并同一帧补清同角色守卫者。
- * 无客串上下文：放行，允许地图正常清理作为普通生还者的 L4D1 角色。
+ * The map sends only one Kill when cleaning up an L4D1 cameo guardian.
+ * If a team 2 survivor of the same character is hit first, the original
+ * cleanup stops at the survivor. Inside cameo context: block the team 2 target
+ * and also clean up the same-character guardian in the same frame. Without
+ * cameo context: pass through, allowing the map to clean up L4D1 characters
+ * that are ordinary survivors.
  */
 public MRESReturn Hook_InputKill(int pThis, DHookParam hParams)
 {
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
-    // InputKill 也可能被 RemoveEntity 用在武器/实体上，
-    // 这些实体的 index 可能远大于 MaxClients，必须先做范围检查。
+    // InputKill may also be used by RemoveEntity on weapons/entities; those
+    // entities may have an index far greater than MaxClients, so range-check first.
     if (pThis < 1 || pThis > MaxClients)
         return MRES_Ignored;
 
@@ -984,22 +1076,24 @@ public MRESReturn Hook_InputKill(int pThis, DHookParam hParams)
 
     int guardian = FindGuardianByCharacter(charType);
 
-    // 没有客串上下文：允许地图正常 Kill 队伍 2 的 L4D1 角色（三方图适配）。
+    // No cameo context: allow the map to Kill team 2 L4D1 characters normally
+    // (custom-map support).
     if (guardian <= 0 && !g_bCameoChar[charType])
         return MRES_Ignored;
 
     if (guardian > 0)
     {
-        // 同一帧直接踢守卫者，不延迟到下一帧/下一回合。
+        // Kick the guardian in the same frame; do not defer to the next
+        // frame/round.
         KickClient(guardian, "CBaseEntity::InputKill()");
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 拦截 InputKill：%N，补清守卫者 %N (char=%d)",
+            PrintToServer("%s blocked InputKill: %N, also killing guardian %N (char=%d)",
                           LOG_TAG, pThis, guardian, charType);
     }
     else if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 拦截 InputKill：%N (char=%d，客串上下文存在但守卫者当前不在场)",
+        PrintToServer("%s blocked InputKill: %N (char=%d, cameo context exists but no guardian present)",
                       LOG_TAG, pThis, charType);
     }
 
@@ -1007,7 +1101,8 @@ public MRESReturn Hook_InputKill(int pThis, DHookParam hParams)
 }
 
 // ============================================================================
-// ⑤ 解除站位输入：只对客串上下文内的生还者阵营拦截，并补发同角色守卫者
+// (5) Release-from-station input: intercept only for the survivor team inside
+//     cameo context, and replay to the same-character guardian
 // ============================================================================
 public MRESReturn Hook_InputRelease(int pThis, DHookParam hParams)
 {
@@ -1017,28 +1112,30 @@ public MRESReturn Hook_InputRelease(int pThis, DHookParam hParams)
     if (!HasCameoContextForClient(pThis))
     {
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 放行非客串解除站位输入：%s=%d",
-                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis);
+            PrintToServer("%s passing through non-cameo release input: %s=%d",
+                          LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis);
         return MRES_Ignored;
     }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 拦截客串解除站位输入：%s=%d",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis);
+        PrintToServer("%s blocked cameo release input: %s=%d",
+                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis);
 
     ReplayCameoToGuardians(pThis, "", true);
     return MRES_Supercede;
 }
 
 /**
- * 从 inputdata_t 读取 TeleportToSurvivorPosition 的字符串参数（站位名）。
+ * Reads the string parameter (station name) of TeleportToSurvivorPosition from
+ * inputdata_t.
  *
- * 2243 Linux 反编译：
+ * 2243 Linux decompilation:
  *   if (*(int *)(inputdata + 24) == 2 && *(void **)(inputdata + 8))
  *       name = *(char **)(inputdata + 8);
  *
- * 参数是 inputdata_t&，DHooks 以 ObjectPtr 传递，所以用
- * DHookGetParamObjectPtrVar 读取结构体偏移，避免解引用错误指针。
+ * The parameter is inputdata_t& and DHooks passes it as ObjectPtr, so
+ * DHookGetParamObjectPtrVar is used to read struct offsets and avoid
+ * dereferencing a wrong pointer.
  */
 bool GetInputStation(DHookParam hParams, char[] station, int maxlen)
 {
@@ -1064,10 +1161,11 @@ bool GetInputStation(DHookParam hParams, char[] station, int maxlen)
 }
 
 /**
- * 给与生还者相同角色的守卫者补一次演出输入。
+ * Replays a performance input to guardians of the same character as the survivor.
  *
- * team 4 的客串 Bot 与 team 2 生还者使用同一个 m_survivorCharacter；
- * 优先按角色索引匹配；没有角色属性或角色索引不匹配时，退回模型路径比较。
+ * Team 4 cameo bots and team 2 survivors use the same m_survivorCharacter;
+ * match by character index first; if the property is missing or the character
+ * index does not match, fall back to comparing model paths.
  */
 void ReplayCameoToGuardians(int survivor, const char[] station, bool release)
 {
@@ -1097,9 +1195,10 @@ void ReplayCameoToGuardians(int survivor, const char[] station, bool release)
         if (!match)
             continue;
 
-        // 不要在 DHooks detour 内部直接调用 AcceptEntityInput：
-        // 这会重入引擎的 I/O 队列，可能让 DHooks 在返回地址校验时崩溃。
-        // 延后一帧，在原函数返回后再补发给守卫者。
+        // Do not call AcceptEntityInput directly inside the DHooks detour:
+        // it re-enters the engine I/O queue and may make DHooks crash when
+        // validating the return address. Delay by one frame and replay to the
+        // guardian after the original function returns.
         DataPack dp = new DataPack();
         dp.WriteCell(i);
         dp.WriteCell(release ? 1 : 0);
@@ -1109,9 +1208,10 @@ void ReplayCameoToGuardians(int survivor, const char[] station, bool release)
 }
 
 /**
- * 延后一帧补发守卫者输入。
- * 绝不能在 DHooks 的 Pre detour 中直接 AcceptEntityInput：
- * 引擎会同步处理输入并再次进入 detour，导致 DHooks 无法定位原函数返回地址。
+ * Replays guardian input one frame later.
+ * Never call AcceptEntityInput directly in a DHooks Pre detour: the engine
+ * processes the input synchronously and enters the detour again, leaving
+ * DHooks unable to locate the original function's return address.
  */
 public Action Timer_ReplayGuardian(Handle timer, Handle hData)
 {
@@ -1135,34 +1235,34 @@ public Action Timer_ReplayGuardian(Handle timer, Handle hData)
 
     if (release)
     {
-        // 引擎的 InputReleaseFromSurvivorPosition 会做两件事：
-        //   1. SetPlayerPositionEntity(NULL) 解除站位锁
-        //   2. CTerrorPlayerAnimState::CancelCustomSequence() 取消定格动画
-        // 直接走引擎输入，避免只解一半。
+        // The engine's InputReleaseFromSurvivorPosition does two things:
+        //   1. SetPlayerPositionEntity(NULL) releases the position lock
+        //   2. CTerrorPlayerAnimState::CancelCustomSequence() cancels the frozen animation
+        // Use the engine input directly to avoid releasing only half of it.
         AcceptEntityInput(guardian, "ReleaseFromSurvivorPosition", 0, 0);
 
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 补发解除站位：guardian=%d", LOG_TAG, guardian);
+            PrintToServer("%s replayed release: guardian=%d", LOG_TAG, guardian);
     }
     else if (station[0] != '\0')
     {
         SetVariantString(station);
         AcceptEntityInput(guardian, "TeleportToSurvivorPosition", 0, 0);
         if (g_cDebug.BoolValue)
-            PrintToServer("%s 补发站位输入：guardian=%d 站位=%s", LOG_TAG, guardian, station);
+            PrintToServer("%s replayed station input: guardian=%d station=%s", LOG_TAG, guardian, station);
     }
 
     return Plugin_Stop;
 }
 
 // ============================================================================
-// 工具
+// Utilities
 // ============================================================================
 
 /**
- * 是否为生还者阵营的客户端实体（真人或 Bot）
+ * Whether this is a client entity on the survivor team (human or bot)
  *
- * 守卫者角色属于队伍 4，因此不会被本插件影响。
+ * Guardian characters belong to team 4, so they are not affected by this plugin.
  */
 bool IsSurvivorClient(int ent)
 {
@@ -1171,10 +1271,11 @@ bool IsSurvivorClient(int ent)
 }
 
 /**
- * 是否为 L4D1 客串站位
+ * Whether this is an L4D1 cameo station
  *
- * 官方地图：zoey_start / louis_start / francis_start / *_station / *_outro
- * 第三方地图：站位名不含角色名（如 *fall）时返回 false，其剧情传送不受影响
+ * Official maps: zoey_start / louis_start / francis_start / *_station / *_outro
+ * Custom maps: returns false when the station name has no character name
+ * (e.g. *fall), so their scripted teleports are unaffected
  */
 bool IsCameoStation(const char[] name)
 {

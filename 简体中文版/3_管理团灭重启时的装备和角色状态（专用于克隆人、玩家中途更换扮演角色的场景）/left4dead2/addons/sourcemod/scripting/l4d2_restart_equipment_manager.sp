@@ -190,14 +190,14 @@ void TRF_InitPatchs(GameData hGameData = null)
 {
     g_mpTRF_RestoreByUserId = MemoryPatch.CreateFromConf(hGameData, "CTerrorPlayer::TransitionRestore::RestoreByUserId");
     if (!g_mpTRF_RestoreByUserId.Validate())
-        SetFailState("Failed to verify patch: \"CTerrorPlayer::TransitionRestore::RestoreByUserId\"");
+        SetFailState("补丁校验失败：\"CTerrorPlayer::TransitionRestore::RestoreByUserId\"");
 
     // 过渡 Bot 最大恢复数量：
     // Windows 的人数是 < MaxClients，Linux 的人数是 <= MaxClients - 1。
     // 使用运行时 MaxClients，保持原版行为，不写死 31/32。
     g_mpTRF_MaxRestoreBots = MemoryPatch.CreateFromConf(hGameData, "RestoreTransitionedSurvivorBots::MaxRestoreSurvivorBots");
     if (!g_mpTRF_MaxRestoreBots.Validate())
-        SetFailState("Failed to verify patch: \"RestoreTransitionedSurvivorBots::MaxRestoreSurvivorBots\"");
+        SetFailState("补丁校验失败：\"RestoreTransitionedSurvivorBots::MaxRestoreSurvivorBots\"");
     else if (g_mpTRF_MaxRestoreBots.Enable())
     {
         g_iTRF_MaxRestoreOriginal = LoadFromAddress(
@@ -1133,45 +1133,45 @@ void InitGameDataTransitionFix()
 
     g_pSavedPlayersCount = hGameData.GetAddress("SavedPlayersCount");
     if (!g_pSavedPlayersCount)
-        SetFailState("Failed to find address: \"SavedPlayersCount\"");
+        SetFailState("找不到地址：\"SavedPlayersCount\"");
 
     g_pTRF_SavedLevelRestartSurvivorBotsCount = hGameData.GetAddress("SavedLevelRestartSurvivorBotsCount");
     if (!g_pTRF_SavedLevelRestartSurvivorBotsCount)
-        SetFailState("Failed to find address: \"SavedLevelRestartSurvivorBotsCount\"");
+        SetFailState("找不到地址：\"SavedLevelRestartSurvivorBotsCount\"");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::GetInt"))
-        SetFailState("Failed to find signature: \"KeyValues::GetInt\"");
+        SetFailState("找不到签名：\"KeyValues::GetInt\"");
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
     PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
     if (!(g_hSDK_KeyValues_GetInt = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::GetInt\"");
+        SetFailState("创建 SDKCall 失败：\"KeyValues::GetInt\"");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::GetString"))
-        SetFailState("Failed to find signature: \"KeyValues::GetString\"");
+        SetFailState("找不到签名：\"KeyValues::GetString\"");
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_String, SDKPass_Pointer);
     if (!(g_hTRF_KeyValues_GetString = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::GetString\"");
+        SetFailState("创建 SDKCall 失败：\"KeyValues::GetString\"");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::SetString"))
-        SetFailState("Failed to find signature: \"KeyValues::SetString\"");
+        SetFailState("找不到签名：\"KeyValues::SetString\"");
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     if (!(g_hTRF_KeyValues_SetString = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::SetString\"");
+        SetFailState("创建 SDKCall 失败：\"KeyValues::SetString\"");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "KeyValues::SetInt"))
-        SetFailState("Failed to find signature: \"KeyValues::SetInt\"");
+        SetFailState("找不到签名：\"KeyValues::SetInt\"");
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
     if (!(g_hSDK_KeyValues_SetInt = EndPrepSDKCall()))
-        SetFailState("Failed to create SDKCall: \"KeyValues::SetInt\"");
+        SetFailState("创建 SDKCall 失败：\"KeyValues::SetInt\"");
 
     TRF_InitPatchs(hGameData);
     TRF_SetupDetours(hGameData);
@@ -1183,19 +1183,19 @@ void TRF_SetupDetours(GameData hGameData = null)
 {
     DynamicDetour dDetour = DynamicDetour.FromConf(hGameData, "DD::CDirector::Restart");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CDirector::Restart\"");
+        SetFailState("无法创建 DynamicDetour \"DD::CDirector::Restart\"");
     dDetour.Enable(Hook_Pre, TRF_CDirector_Restart_Pre);
     dDetour.Enable(Hook_Post, TRF_CDirector_Restart_Post);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::CTerrorPlayer::TransitionRestore");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::CTerrorPlayer::TransitionRestore\"");
+        SetFailState("无法创建 DynamicDetour \"DD::CTerrorPlayer::TransitionRestore\"");
     dDetour.Enable(Hook_Pre, TRF_CTerrorPlayer_TransitionRestore_Pre);
     dDetour.Enable(Hook_Post, TRF_CTerrorPlayer_TransitionRestore_Post);
 
     dDetour = DynamicDetour.FromConf(hGameData, "DD::PlayerSaveData::Restore");
     if (!dDetour)
-        SetFailState("Failed to create DynamicDetour: \"DD::PlayerSaveData::Restore\"");
+        SetFailState("无法创建 DynamicDetour \"DD::PlayerSaveData::Restore\"");
     dDetour.Enable(Hook_Pre, TRF_PlayerSaveData_Restore_Pre);
     dDetour.Enable(Hook_Post, TRF_PlayerSaveData_Restore_Post);
 
