@@ -4,7 +4,7 @@
  * ============================================================================
  *
  * 作者      ：DeepSeek | Easy
- * 版本      ：1.2.10
+ * 版本      ：1.2.17
  * 依赖      ：dhooks、sdktools、left4dhooks
  *
  * ----------------------------------------------------------------------------
@@ -83,15 +83,10 @@
  *         注意反向槽位分配是原生优先：8 角色同场时 L4D1 对位不占槽，
  *         不会被单目标选择器直接命中（传送按第 4 条、镜头按第 8 条镜像）。
  *      8) 8 角色同场或超过 8 人时对单目标动作补镜像：
- *         · 镜头：不克隆实体。地图对 point_viewcontrol_survivor 发 Enable 时，
- *           下一帧用真实 CSurvivorCamera::InputEnable/Enable 把 L4D1 对位也
- *           送进同一相机（m_hViewEntity、控制状态、FOV、内部标志与原生一致），
- *           随后原输入让相机目标回到原生 L4D2；原机 Disable 时再通过真实
- *           引擎路径（SetViewEntity(NULL)/EnableControl(true)/ShowViewModel(true)）
- *           立刻恢复对位玩家，不依赖相机实体之后是否被销毁。中途被闲置接管/
- *           重设视角时，拦截 CBasePlayer::SetViewEntity 把目标改回相机。每次
- *           Enable 动态查当前队伍，中途新增生还者也能生效。相机逻辑可用
- *           l4d2_slotmirror_camera 0 单独关闭。
+ *         · 镜头：不克隆实体，分“开场同角色共用相机”和“非开场反向 !role
+ *           相机”两类，分别见下方两条说明。中途被闲置接管/重设视角时，拦截
+ *           CBasePlayer::SetViewEntity 把目标改回相机（含 SetViewEntity(NULL)
+ *           的空参数处理）。每次 Enable 动态查当前队伍，中途新增生还者也能生效。
  *         · ForceSurvivorPositions 站位借用：引擎 CDirector::OnForceSurvivorPositions
  *           把带 SurvivorName 的站位按 GetCharacterDisplayName 匹配；未匹配的
  *           生还者会顺序落入“无 SurvivorName”的站位（即使它有 targetname）。
@@ -102,6 +97,33 @@
  *           会把 L4D1 直接放到彩蛋区域）。默认所有地图启用
  *           （l4d2_slotmirror_borrow_positions 1）；设 0 则关闭站位借用，
  *           对位/超8人可能重新出现无名 fallback。
+ *         · 开场站位被同角色多人共用时（1.2.11+，L4D1/L4D2 均适用）：引擎
+ *           CSurvivorPosition::InputSetViewControl 只对站位最后记录的
+ *           m_hPlayer 启用 point_viewcontrol_survivor；其余同角色生还者
+ *           （常见是玩家自己）拿不到开场相机，表现为视角固定、演出消失。
+ *           本插件在 ForceSurvivorPositions 后的镜头绑定窗口内，以
+ *           m_positionEntity（info_survivor_position）而不是易过期的角色数组
+ *           作为“同一站位/同一相机”分组依据；相机目标优先选同站位的人类
+ *           玩家，再用真实 CSurvivorCamera::Enable 把同站位其他生还者送入相机。
+ *           L4D2 玩家闲置/接管时，引擎 SurvivorReplacement::Restore 会对同一台
+ *           相机先 Disable 旧目标再 Enable 新目标，并交接 m_hViewEntity 和
+ *           m_positionEntity；这属于交接而不是相机结束：Disable 时立即锁住旧
+ *           目标的控制权，Enable 时保留相机站位角色、切换目标并在下一帧按
+ *           m_positionEntity 重算额外观看者。
+ *           真正结束由 L4D_OnFinishIntro / L4D_OnReleaseSurvivorPositions
+ *           以及开场结束后的 CSurvivorCamera::Disable 判定；结束时扫描所有仍
+ *           在看该相机的客户端（不只槽位记录的人）逐个恢复并解除控制锁，避免
+ *           玩家被卡在相机里。所有控制锁按相机记录并在结束时统一释放。
+ *           该补绑由 dual_targets + borrow_positions 控制，不受 camera 开关影响。
+ *         · 非开场的反向 !role 相机（例如第三方图坦克演出）：
+ *           CSurvivorCamera 只有一个主人 m_hPlayer/m_hTargetEnt，其他观看者只是
+ *           各客户端自己的 m_hViewEntity。插件维护“主人/客人”会话：主人取地图
+ *           角色方当前存活生还者，客人取对位方；客人闲置/接管不抢主人，主人
+ *           闲置/接管按当前队伍解析新主人。相机 Disable 后一帧无 Enable 才按
+ *           真正结束清理全部观看者；主人断开/被踢时把客人提升为新主人继续
+ *           播放（无客人则安全关闭相机），避免 m_hTargetEnt 失效；相机实体被
+ *           Kill/销毁由 OnEntityDestroyed 立刻释放所有观看者。该会话由
+ *           dual_targets + camera 控制。
  *
  *  ★ 所有镜像逻辑只处理生还者阵营（team 2）。
  *    L4D2 地图的守卫者/客串 Bot 属于 team 4，插件不修改其角色解析、
@@ -123,7 +145,7 @@
  *  l4d2_slotmirror_enable   0/1  总开关（默认 1）
  *  l4d2_slotmirror_debug    0/1  调试日志（默认 0）
  *  l4d2_slotmirror_dual_targets 0/1 反向多角色时镜像镜头/站位对位总开关（默认 1）
- *  l4d2_slotmirror_camera 0/1 反向多角色时镜头对位观看/闲置接管保持/结束恢复（默认 1；0 关闭全部相机逻辑）
+ *  l4d2_slotmirror_camera 0/1 反向多角色时镜头对位观看/闲置接管保持/结束恢复（默认 1；0 关闭反向相机逻辑；开场站位同角色共用的相机补绑不受此开关影响）
  *  l4d2_slotmirror_borrow_positions 0/1 对位/超8人借用主槽 SurvivorName 站位（0：关闭 | 1：开启，默认 1）
  *  l4d2_slotmirror_batch_fill 0/1 批次结束把未被地图命中且未被镜像覆盖的生还者补传到批次最后一个站位（默认 0；1 为非必要不建议开启）
  *
@@ -160,10 +182,11 @@
 #include <sourcemod>
 #include <dhooks>
 #include <sdktools>
+#include <sdkhooks>
 #include <entity>
 #include <left4dhooks>
 
-#define PLUGIN_VERSION  "1.2.10"
+#define PLUGIN_VERSION  "1.2.17"
 
 #define LOG_TAG         "[SlotMirror]"
 #define TEAM_SURVIVOR   2
@@ -181,6 +204,9 @@
 #define CANCEL_BURST_SAME_TICK    4   // 同一目标同帧 CancelCurrentScene 重复多少次即快速抑制
 #define CANCEL_BURST_MUTE_TICKS   60  // 快速抑制持续时间（tick）
 #define CAMERA_MIRROR_MAX 4096        // 摄像机对位记录数组上限（L4D2 实体数 < 2048）
+#define INTRO_CAMERA_SLOTS       16   // 开场 ForceSurvivorPositions 相机配对槽位
+#define INTRO_CAMERA_MAX_EXTRAS  16   // 每个开场相机最多补几个同角色对位观看者
+#define INTRO_CAM_DUMMY_TARGET   "__slotmirror_intro_view__"  // 找不到实体，InputEnable 会回落到 activator
 
 ConVar g_cEnable;
 ConVar g_cDebug;
@@ -241,19 +267,54 @@ int    g_iRoleOwner[MAX_SURV_CHAR];
 int    g_iClientRole[MAXPLAYERS + 1];
 int    g_iMirrorRole[MAXPLAYERS + 1]; // 未占槽的一代/二代对位生还者 → 其对位地图角色
 
-// 幸存者摄像机对位观看：camera 实体 → 额外观看该镜头的 L4D1 对位玩家。
-// 通过真实 CSurvivorCamera::Enable 让对位玩家进入相机状态（m_hViewEntity 等），
-// 原机仍按地图逻辑跟随原生目标；Disable 时立刻用引擎 CBasePlayer 路径清理
-// 对位玩家（视角、控制、视图模型），不依赖相机实体之后是否仍存在。
-int    g_iCameraExtraPlayer[CAMERA_MIRROR_MAX];
+// 相机额外观看者与反向相机主人/客人会话：
+//   g_iCameraForExtra[client] = 该客户端当前正在观看的相机实体（开场同角色客人
+//                               或反向相机的对位客人）
+// 通过真实 CSurvivorCamera::Enable 让观看者进入相机状态（m_hViewEntity 等）；
+// 结束/断开清理时用引擎 CBasePlayer 路径恢复视角、控制、视图模型，不依赖
+// 相机实体之后是否仍存在。反向相机的完整主人/客人状态见下方 g_iRevCam*。
 int    g_iCameraForExtra[MAXPLAYERS + 1]; // 对位玩家 → 其正在观看的相机实体
 int    g_iCameraPendingRole[CAMERA_MIRROR_MAX];  // 待下一帧补真实相机状态的对位角色，-1 无
-int    g_iCameraPendingExtra[CAMERA_MIRROR_MAX];
 int    g_iCameraOverrideRole = -1;        // 一次性 FindEntityByName 覆盖，用于内部 Enable
 int    g_iCameraOverrideOwner;
 bool   g_bCameraEnableGuard;              // 本插件正在内部发 Enable/Disable（避免重入配对）
-bool   g_bCameraCleanup;                  // 清理期间允许 SetViewEntity 重新绑定
+bool   g_bCameraCleanup;                  // 清理期间跳过 SetViewEntity 重定向，避免被改回相机
 bool   g_bCameraPendingScheduled;
+
+// 通用（非开场）反向 !role 相机会话：
+//   g_iRevCamOwner  = 地图选择器对应的“主人”（原生角色方；主人消失时可提升客人）
+//   g_iRevCamGuest  = 通过本插件补进同一相机的“客人”（对位角色方）
+// 引擎的 m_hPlayer 只认一个主人；客人只是客户端自己的 m_hViewEntity。
+int    g_iRevCamRole[CAMERA_MIRROR_MAX];
+int    g_iRevCamOwner[CAMERA_MIRROR_MAX];
+int    g_iRevCamGuest[CAMERA_MIRROR_MAX];
+bool   g_bRevCamPendingCleanup[CAMERA_MIRROR_MAX];
+bool   g_bRevCamPromoted[CAMERA_MIRROR_MAX]; // 原主人消失后由客人接管相机
+bool   g_bRevCamCleanupScheduled;
+
+// 开场站位镜像借用后，多个同角色生还者会共用同一个 info_survivor_position。
+// 引擎的 CSurvivorPosition::InputSetViewControl 只对站位最后记录的 m_hPlayer
+// 发相机 Enable；被覆盖掉的其他同角色生还者（常见是玩家自己）不会进入
+// point_viewcontrol_survivor，开场动画就只剩固定视角。
+// 这里记录每个开场相机：原 m_hPlayer + 同站位的其他同角色生还者，
+// 下一帧把他们也送进同一相机，最后再把相机目标恢复为原 m_hPlayer。
+int    g_iIntroCamEntity[INTRO_CAMERA_SLOTS];
+int    g_iIntroKnownCam[INTRO_CAMERA_SLOTS]; // 本场开场出现过的相机，结束兜底只清理这些
+int    g_iIntroKnownCamCount;
+int    g_iIntroCamOriginal[INTRO_CAMERA_SLOTS];
+int    g_iIntroCamRole[INTRO_CAMERA_SLOTS];
+int    g_iIntroCamPosition[INTRO_CAMERA_SLOTS]; // info_survivor_position 实体（同站位分组依据）
+int    g_iIntroCamExtras[INTRO_CAMERA_SLOTS][INTRO_CAMERA_MAX_EXTRAS];
+int    g_iIntroCamExtraCount[INTRO_CAMERA_SLOTS];
+bool   g_bIntroCamPending[INTRO_CAMERA_SLOTS];
+bool   g_bIntroCamPendingCleanup[INTRO_CAMERA_SLOTS]; // Disable 后等待一帧确认是否只是玩家/Bot 接管交接
+bool   g_bIntroCamScheduled;
+bool   g_bIntroCamCleanupScheduled;
+bool   g_bIntroActive;                 // ForceSurvivorPositions 后、FinishIntro/Release 前
+bool   g_bIntroFinishFallbackScheduled;
+int    g_iIntroEndSeq;                 // 开场结束兜底定时器的代次，防止跨地图误清理
+int    g_iIntroLockCamera[MAXPLAYERS + 1]; // 本插件为开场保护锁住控制权的相机（0=未锁）
+float  g_fIntroCameraWindow;
 
 static const char g_sCharacterNames[MAX_SURV_CHAR][] = {
     "Nick", "Rochelle", "Coach", "Ellis",
@@ -338,11 +399,11 @@ public void OnPluginStart()
                              "=== 调试日志（0：关闭 | 1：开启） === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cDualTargets = CreateConVar("l4d2_slotmirror_dual_targets", "1",
-                                  "=== 反向多角色时镜像镜头/站位对位总开关（0：关闭 | 1：开启） === ",
+                                  "=== 镜头/站位对位总开关（开场同角色共用相机补绑 + 反向相机/站位；0：关闭 | 1：开启） === ",
                                   FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBorrowPositions = CreateConVar("l4d2_slotmirror_borrow_positions", "1",
-                                      "=== 未占槽/超出8人的对位者在 ForceSurvivorPositions 时借用主槽 SurvivorName 站位（0：关闭 | 1：开启，默认） === ",
+                                      "=== 未占槽/超出8人的对位者在 ForceSurvivorPositions 时借用主槽 SurvivorName 站位，并启用开场同角色共用相机补绑（0：关闭 | 1：开启，默认） === ",
                                       FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBatchFill = CreateConVar("l4d2_slotmirror_batch_fill", "0",
@@ -350,7 +411,7 @@ public void OnPluginStart()
                                 FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cCamera = CreateConVar("l4d2_slotmirror_camera", "1",
-                             "=== 反向多角色时相机对位观看/闲置接管保持/结束恢复（0：关闭 | 1：开启，默认） === ",
+                             "=== 反向多角色时相机对位观看/闲置接管保持/结束恢复（0：关闭反向相机逻辑；开场同角色站位共用仍会补绑 | 1：开启，默认） === ",
                              FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "l4d2_survivor_slot_mirror");
@@ -601,10 +662,10 @@ public void OnPluginStart()
         PrintToServer("%s 已挂钩 CSceneEntity::FindNamedEntity（场景演员回退槽位生还者）", LOG_TAG);
     }
 
-    // ★ 反向 8 角色时，地图的 point_viewcontrol_survivor Enable 只能命中
-    //   原生 L4D2 目标。这里不克隆实体：下一帧让对位玩家也走真实的
-    //   CSurvivorCamera::Enable（设置 m_hViewEntity/控制状态），原机最后
-    //   仍指向原生目标；Disable 时下一帧再走真实 Disable 清理对位玩家。
+    // ★ 相机相关钩子：InputEnable 负责开场同角色共用相机补绑与反向 !role
+    //   相机的主人/客人交接；Disable 挂起一帧区分交接和真结束；SetViewEntity
+    //   保持客人视角不被闲置/换人清掉。所有补绑都通过真实
+    //   CSurvivorCamera::Enable 完成，不克隆相机实体。
     g_hDH_CameraInputEnable = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                                 ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_CameraInputEnable == null
@@ -679,6 +740,17 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    // 插件被卸载/重载时释放相机观看者与开场控制锁，避免玩家停在相机/无法行动。
+    if (g_bActiveMap)
+    {
+        CleanupAllIntroCamerasAndUnlock();
+        for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+        {
+            if (g_iRevCamRole[camera] >= 0 || g_bRevCamPendingCleanup[camera])
+                CleanupReverseCameraViewers(camera);
+        }
+    }
+
     if (g_hDH_InputTeleport != null)
         DHookDisableDetour(g_hDH_InputTeleport, true, Hook_InputTeleportPost);
 
@@ -723,6 +795,237 @@ public void OnMapEnd()
     ResetRuntimeState();
 }
 
+void DetachClientForDisconnect(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+    if (IsClientInGame(client))
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(client);
+        g_bCameraCleanup = false;
+    }
+    g_iCameraForExtra[client] = 0;
+    g_iIntroLockCamera[client] = 0;
+}
+
+public void OnClientDisconnect(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (!g_bActiveMap)
+    {
+        g_iCameraForExtra[client] = 0;
+        g_iIntroLockCamera[client] = 0;
+        return;
+    }
+
+    bool introBindEnabled = IsIntroCameraBindEnabled();
+    bool reverseCamEnabled = IsReverseCameraEnabled();
+
+    // 开场相机
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        int camera = g_iIntroCamEntity[slot];
+        if (camera <= 0)
+            continue;
+
+        int owner = g_iIntroCamOriginal[slot];
+        bool isExtra = false;
+        int extraCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < extraCount; i++)
+        {
+            if (g_iIntroCamExtras[slot][i] == client)
+            {
+                isExtra = true;
+                break;
+            }
+        }
+
+        if (owner == client)
+        {
+            if (!introBindEnabled || !g_bIntroActive || g_bIntroCamPendingCleanup[slot])
+            {
+                EndIntroCameraSafely(slot);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s 开场相机功能已关闭/已结束，主人断开：camera=%d 已安全结束",
+                                  LOG_TAG, camera);
+                continue;
+            }
+
+            int newOwner = FindPromotableIntroExtra(slot, client);
+            if (newOwner > 0 && PromoteIntroCameraOwner(slot, newOwner))
+            {
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s 开场相机主人断开：camera=%d 提升客人 %s=%d 为新主人",
+                                  LOG_TAG, camera,
+                                  IsFakeClient(newOwner) ? "bot" : "玩家", newOwner);
+            }
+            else
+            {
+                EndIntroCameraSafely(slot);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s 开场相机主人断开且无客人：camera=%d 已安全结束",
+                                  LOG_TAG, camera);
+            }
+        }
+        else if (isExtra)
+        {
+            DetachClientForDisconnect(client);
+            for (int i = 0; i < extraCount; i++)
+            {
+                if (g_iIntroCamExtras[slot][i] == client)
+                    g_iIntroCamExtras[slot][i] = 0;
+            }
+            // 主人保留；下一帧按站位重新收集（可把接手 Bot 重新作为客人）。
+            if (introBindEnabled && g_bIntroActive && !g_bIntroCamPendingCleanup[slot])
+            {
+                g_bIntroCamPending[slot] = true;
+                if (!g_bIntroCamScheduled)
+                {
+                    g_bIntroCamScheduled = true;
+                    RequestFrame(Frame_ApplyIntroCameraMirror);
+                }
+            }
+        }
+    }
+
+    // 反向 !role 相机会话
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        int role = g_iRevCamRole[camera];
+        if (role < 0)
+            continue;
+
+        int owner = g_iRevCamOwner[camera];
+        int guest = g_iRevCamGuest[camera];
+        if (owner == client)
+        {
+            if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera]
+                && IsAliveSurvivorClient(guest) && guest != client
+                && PromoteReverseCameraOwner(camera, guest))
+            {
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s 相机主人断开：camera=%d role=%d 提升客人 %s=%d 为新主人",
+                                  LOG_TAG, camera, role,
+                                  IsFakeClient(guest) ? "bot" : "玩家", guest);
+            }
+            else
+            {
+                EndReverseCameraSafely(camera);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s 相机主人断开且无法继续（无客人/反向相机已关闭）：camera=%d role=%d 已安全结束",
+                                  LOG_TAG, camera, role);
+            }
+        }
+        else if (guest == client)
+        {
+            DetachClientForDisconnect(client);
+            if (g_iRevCamGuest[camera] == client)
+                g_iRevCamGuest[camera] = 0;
+            if (g_iCameraForExtra[client] == camera)
+                g_iCameraForExtra[client] = 0;
+
+            // 主人保留；相机仍在播放时下一帧重新解析，把接手 Bot 重新作为客人。
+            if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera])
+            {
+                g_iCameraPendingRole[camera] = role;
+                if (!g_bCameraPendingScheduled)
+                {
+                    g_bCameraPendingScheduled = true;
+                    RequestFrame(Frame_ApplyCameraMirror);
+                }
+            }
+        }
+    }
+
+    g_iCameraForExtra[client] = 0;
+    g_iIntroLockCamera[client] = 0;
+}
+
+/**
+ * 精确的“相机实体已失效”信号：相机被 Kill/删除时，引擎不会自动清理客人，
+ * 必须立刻把所有观看者拉出相机并清空会话；同时也作为主人实体被移除时的
+ * 最后兜底（正常应先走 OnClientDisconnect，把相机主人切换/安全结束）。
+ */
+public void OnEntityDestroyed(int entity)
+{
+    if (!g_bActiveMap || entity <= 0)
+        return;
+
+    int slot = FindIntroCamSlot(entity);
+    if (slot >= 0)
+    {
+        CleanupIntroCameraViewers(entity, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 开场相机实体已销毁：camera=%d，已恢复所有观看者", LOG_TAG, entity);
+        return;
+    }
+
+    if (entity < CAMERA_MIRROR_MAX && g_iRevCamRole[entity] >= 0)
+    {
+        CleanupReverseCameraViewers(entity);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 相机实体已销毁：camera=%d，已恢复主人/客人", LOG_TAG, entity);
+        return;
+    }
+
+    if (entity > MaxClients)
+        return;
+
+    int client = entity;
+    bool introBindEnabled = IsIntroCameraBindEnabled();
+    bool reverseCamEnabled = IsReverseCameraEnabled();
+
+    // 玩家实体被移除但没走/没赶在 OnClientDisconnect 前处理：兜底提升客人或结束相机。
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        int camera = g_iIntroCamEntity[i];
+        if (camera <= 0 || g_iIntroCamOriginal[i] != client)
+            continue;
+        int newOwner = FindPromotableIntroExtra(i, client);
+        if (introBindEnabled && g_bIntroActive && !g_bIntroCamPendingCleanup[i]
+            && newOwner > 0 && PromoteIntroCameraOwner(i, newOwner))
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 相机主人实体销毁：camera=%d 提升客人 %s=%d",
+                              LOG_TAG, camera,
+                              IsFakeClient(newOwner) ? "bot" : "玩家", newOwner);
+        }
+        else
+        {
+            EndIntroCameraSafely(i);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 相机主人实体销毁且无法继续（无客人/开场相机功能已关闭）：camera=%d 已安全结束",
+                              LOG_TAG, camera);
+        }
+    }
+
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        if (g_iRevCamRole[camera] < 0 || g_iRevCamOwner[camera] != client)
+            continue;
+        int guest = g_iRevCamGuest[camera];
+        if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera]
+            && IsAliveSurvivorClient(guest) && guest != client
+            && PromoteReverseCameraOwner(camera, guest))
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 相机主人实体销毁：camera=%d role=%d 提升客人 %s=%d",
+                              LOG_TAG, camera, g_iRevCamRole[camera],
+                              IsFakeClient(guest) ? "bot" : "玩家", guest);
+        }
+        else
+        {
+            EndReverseCameraSafely(camera);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 相机主人实体销毁且无法继续（无客人/反向相机已关闭）：camera=%d role=%d 已安全结束",
+                              LOG_TAG, camera, g_iRevCamRole[camera]);
+        }
+    }
+}
+
 void ResetRuntimeState()
 {
     ResetBatch();
@@ -732,18 +1035,42 @@ void ResetRuntimeState()
     g_iSetRetries = 0;
     g_iForcePositionsDepth = 0;
     g_fForcePositionsDeadline = 0.0;
+    g_fIntroCameraWindow = 0.0;
     ClearRoleAssignments();
     for (int i = 0; i < CAMERA_MIRROR_MAX; i++)
     {
-        g_iCameraExtraPlayer[i] = 0;
         g_iCameraPendingRole[i] = -1;
-        g_iCameraPendingExtra[i] = 0;
+        g_iRevCamRole[i] = -1;
+        g_iRevCamOwner[i] = 0;
+        g_iRevCamGuest[i] = 0;
+        g_bRevCamPendingCleanup[i] = false;
+        g_bRevCamPromoted[i] = false;
     }
     g_iCameraOverrideRole = -1;
     g_iCameraOverrideOwner = 0;
     g_bCameraEnableGuard = false;
     g_bCameraCleanup = false;
     g_bCameraPendingScheduled = false;
+    g_bRevCamCleanupScheduled = false;
+    g_bIntroCamScheduled = false;
+    g_bIntroCamCleanupScheduled = false;
+    g_bIntroActive = false;
+    g_bIntroFinishFallbackScheduled = false;
+    g_iIntroEndSeq++;
+    g_iIntroKnownCamCount = 0;
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        g_iIntroCamEntity[i] = 0;
+        g_iIntroKnownCam[i] = 0;
+        g_iIntroCamOriginal[i] = 0;
+        g_iIntroCamRole[i] = -1;
+        g_iIntroCamPosition[i] = -1;
+        g_iIntroCamExtraCount[i] = 0;
+        g_bIntroCamPending[i] = false;
+        g_bIntroCamPendingCleanup[i] = false;
+        for (int j = 0; j < INTRO_CAMERA_MAX_EXTRAS; j++)
+            g_iIntroCamExtras[i][j] = 0;
+    }
     g_iPendingCount = 0;
     g_bPendingScheduled = false;
     g_bFiring = false;
@@ -769,6 +1096,7 @@ void ResetRuntimeState()
     {
         g_fRoleSelectorTime[i] = 0.0;
         g_iCameraForExtra[i] = 0;
+        g_iIntroLockCamera[i] = 0;
         g_bMirrorPositioned[i] = false;
     }
 }
@@ -846,33 +1174,1346 @@ bool GetCameraInputString(DHookParam hParams, char[] buffer, int maxlen)
     return true;
 }
 
-void ClearCameraPair(int camera)
+bool IsAliveSurvivorClient(int client)
+{
+    return (client >= 1 && client <= MaxClients
+        && IsClientInGame(client) && GetClientTeam(client) == TEAM_SURVIVOR
+        && IsPlayerAlive(client));
+}
+
+int GetSurvivorCharacterId(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return -1;
+    if (!HasEntProp(client, Prop_Send, "m_survivorCharacter"))
+        return -1;
+    return GetEntProp(client, Prop_Send, "m_survivorCharacter");
+}
+
+void ResetReverseCameraSession(int camera)
 {
     if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
         return;
 
-    int extra = g_iCameraExtraPlayer[camera];
-    if (extra > 0 && extra <= MaxClients && g_iCameraForExtra[extra] == camera)
-        g_iCameraForExtra[extra] = 0;
+    int oldGuest = g_iRevCamGuest[camera];
+    if (oldGuest > 0 && oldGuest <= MaxClients && g_iCameraForExtra[oldGuest] == camera)
+        g_iCameraForExtra[oldGuest] = 0;
 
-    g_iCameraExtraPlayer[camera] = 0;
+    g_iCameraPendingRole[camera] = -1;
+    g_iRevCamRole[camera] = -1;
+    g_iRevCamOwner[camera] = 0;
+    g_iRevCamGuest[camera] = 0;
+    g_bRevCamPendingCleanup[camera] = false;
+    g_bRevCamPromoted[camera] = false;
+}
+
+void SetReverseCameraSession(int camera, int role, int owner, int guest)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int oldGuest = g_iRevCamGuest[camera];
+    if (oldGuest > 0 && oldGuest != guest && oldGuest <= MaxClients
+        && g_iCameraForExtra[oldGuest] == camera)
+    {
+        g_iCameraForExtra[oldGuest] = 0;
+    }
+
+    g_iRevCamRole[camera] = role;
+    g_iRevCamOwner[camera] = owner;
+    g_iRevCamGuest[camera] = guest;
+    if (guest > 0)
+        g_iCameraForExtra[guest] = camera;
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(owner) != role);
 }
 
 /**
- * 8 角色同场时，地图的 point_viewcontrol_survivor Enable 只会把原生 L4D2
- * 设为观看目标。这里不克隆实体，而是把对位玩家也通过真实的
- * CSurvivorCamera::InputEnable/Enable 送进相机：
- *   · 下一帧先带 override Enable 对位玩家（设置其 m_hViewEntity、控制状态、
- *     FOV、相机内部标志），此时相机目标字段暂时指向对位玩家；
- *   · 再放行地图原本的 Enable，让相机目标最终回到原生 L4D2，StartMovement/
- *     FollowTarget/Disable 都继续按原生目标工作。
- * 两代玩家都处于真实相机状态，监听 m_hViewEntity 的插件能识别两者。
+ * 反向 !role 相机的“主人/客人”解析：
+ *   · 主人优先取地图角色（L4D2 原生角色）当前的存活生还者；
+ *     主人被踢/退出时若已把客人提升为主人，则保留 promoted 主人。
+ *   · 客人取对位角色当前的存活生还者；若主人已提升为对位方，
+ *     则把原生角色方剩余生还者作为客人。
+ * 这样客人闲置/接管时不会把相机主人抢走；主人闲置/接管时则自动跟随新主人。
+ */
+void ResolveReverseCameraPair(int camera, int role, int activator, int &owner, int &guest)
+{
+    owner = 0;
+    guest = 0;
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX || role < 0 || role > 3)
+        return;
+
+    int nativeOwner = FindTeam2ByCharacter(role, true);
+    int counterpart = GetCounterpartCharacter(role);
+    int mirror = (counterpart >= 0) ? FindTeam2ByCharacter(counterpart, true) : 0;
+
+    if (g_bRevCamPromoted[camera])
+    {
+        int promoted = g_iRevCamOwner[camera];
+        if (IsAliveSurvivorClient(promoted))
+            owner = promoted;
+        else
+            g_bRevCamPromoted[camera] = false;
+    }
+
+    if (owner == 0 && IsAliveSurvivorClient(nativeOwner))
+        owner = nativeOwner;
+    if (owner == 0)
+    {
+        int previous = g_iRevCamOwner[camera];
+        if (IsAliveSurvivorClient(previous))
+            owner = previous;
+    }
+    if (owner == 0 && IsAliveSurvivorClient(activator))
+        owner = activator;
+    if (owner == 0 && IsAliveSurvivorClient(mirror))
+        owner = mirror;
+    if (owner == 0)
+        return;
+
+    if (owner == mirror)
+    {
+        if (IsAliveSurvivorClient(nativeOwner) && nativeOwner != owner)
+            guest = nativeOwner;
+    }
+    else
+    {
+        if (IsAliveSurvivorClient(mirror) && mirror != owner)
+            guest = mirror;
+        else
+        {
+            int previousGuest = g_iRevCamGuest[camera];
+            if (IsAliveSurvivorClient(previousGuest) && previousGuest != owner)
+                guest = previousGuest;
+        }
+    }
+
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(owner) != role);
+}
+
+/**
+ * 反向相机的真正结束：把所有仍在看这台相机的客户端（主人、客人、以及
+ * 因交接错位漏掉的观看者）全部移出相机，再清空会话记录。
+ */
+void CleanupReverseCameraViewers(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+            continue;
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    ResetReverseCameraSession(camera);
+}
+
+/** 内部切换相机主人（仅在 g_bCameraEnableGuard 保护下，避免重入配对）。 */
+void InternalEnableCameraForClient(int camera, int client)
+{
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(client))
+        return;
+    g_bCameraEnableGuard = true;
+    SetVariantString(INTRO_CAM_DUMMY_TARGET);
+    AcceptEntityInput(camera, "Enable", client, 0);
+    g_bCameraEnableGuard = false;
+}
+
+/**
+ * 主人断开/被踢但还有客人：把客人提升为新的主人并立刻让相机跟随它，
+ * 防止原主人实体被移除后相机 m_hTargetEnt 悬空/失效。
+ */
+bool PromoteReverseCameraOwner(int camera, int newOwner)
+{
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(newOwner))
+        return false;
+    int role = g_iRevCamRole[camera];
+    if (role < 0 || role > 3)
+        return false;
+
+    int oldOwner = g_iRevCamOwner[camera];
+    if (oldOwner > 0 && oldOwner <= MaxClients)
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(oldOwner);
+        g_bCameraCleanup = false;
+    }
+
+    InternalEnableCameraForClient(camera, newOwner);
+    SetReverseCameraSession(camera, role, newOwner, 0);
+    g_bRevCamPendingCleanup[camera] = false;
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(newOwner) != role);
+
+    g_iCameraPendingRole[camera] = role;
+    if (!g_bCameraPendingScheduled)
+    {
+        g_bCameraPendingScheduled = true;
+        RequestFrame(Frame_ApplyCameraMirror);
+    }
+    return true;
+}
+
+/** 主人断开且没有客人/客人也无效：安全关闭相机，避免引擎继续追踪已失效目标。 */
+void EndReverseCameraSafely(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+            continue;
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    ResetReverseCameraSession(camera);
+    if (IsValidEntity(camera))
+        AcceptEntityInput(camera, "Disable");
+}
+
+/**
+ * 反向相机开关在 Enable 交接/应用中途关闭时：只移除本插件补入的客人并清空
+ * 会话，保留地图当前相机目标；避免下一帧清理把刚原生 Enable 的目标也重置。
+ */
+void RelinquishReverseCameraSession(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int guest = g_iRevCamGuest[camera];
+    if (guest > 0 && guest <= MaxClients && g_iCameraForExtra[guest] == camera)
+    {
+        g_iCameraForExtra[guest] = 0;
+        if (IsClientInGame(guest) && GetPlayerViewEntity(guest) == camera)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(guest);
+            g_bCameraCleanup = false;
+        }
+    }
+    ResetReverseCameraSession(camera);
+}
+
+/**
+ * 相机总开关/总镜像开关关闭时，在原生 Enable 执行前清掉本插件在该相机上的
+ * 会话与观看者（随后地图原 Enable 会重新设置自己的目标）；同时取消 pending，
+ * 避免下一帧结束清理误重置新目标。
+ */
+void CleanupDisabledCameraSessions(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+    }
+
+    if (g_iRevCamRole[camera] >= 0 || g_bRevCamPendingCleanup[camera])
+    {
+        g_bRevCamPendingCleanup[camera] = false;
+        CleanupReverseCameraViewers(camera);
+    }
+}
+
+/**
+ * 该生还者当前对应的地图角色：
+ *   · 已占槽（原生角色）→ g_iClientRole；
+ *   · 未占槽的借用/对位者 → g_iMirrorRole。
+ */
+int GetClientMapRole(int client)
+{
+    if (client <= 0 || client > MaxClients)
+        return -1;
+    if (g_iClientRole[client] >= 0 && g_iClientRole[client] < MAX_SURV_CHAR)
+        return g_iClientRole[client];
+    if (g_iMirrorRole[client] >= 0 && g_iMirrorRole[client] < MAX_SURV_CHAR)
+        return g_iMirrorRole[client];
+    return -1;
+}
+
+int FindIntroCamSlot(int camera)
+{
+    if (camera <= 0)
+        return -1;
+
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        if (g_iIntroCamEntity[i] == camera)
+            return i;
+    }
+    return -1;
+}
+
+int FindFreeIntroCamSlot()
+{
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        if (g_iIntroCamEntity[i] == 0)
+            return i;
+    }
+    return -1;
+}
+
+void ClearIntroCamSlot(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+
+    g_iIntroCamEntity[slot] = 0;
+    g_iIntroCamOriginal[slot] = 0;
+    g_iIntroCamRole[slot] = -1;
+    g_iIntroCamPosition[slot] = -1;
+    g_iIntroCamExtraCount[slot] = 0;
+    g_bIntroCamPending[slot] = false;
+    g_bIntroCamPendingCleanup[slot] = false;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = 0;
+}
+
+/**
+ * 开场补绑开关在演出中途关闭时：只移除本插件补入的额外观看者并解锁，
+ * 保留地图当前相机目标的视角，避免把刚被原生 Enable 的目标重置掉。
+ */
+void RelinquishIntroCameraSlot(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+    int camera = g_iIntroCamEntity[slot];
+    if (camera > 0)
+    {
+        int extraCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < extraCount; i++)
+        {
+            int extra = g_iIntroCamExtras[slot][i];
+            if (extra <= 0 || extra > MaxClients)
+                continue;
+            if (g_iCameraForExtra[extra] == camera)
+                g_iCameraForExtra[extra] = 0;
+            if (IsClientInGame(extra) && GetPlayerViewEntity(extra) == camera)
+            {
+                g_bCameraCleanup = true;
+                ForceResetPlayerCameraView(extra);
+                g_bCameraCleanup = false;
+            }
+        }
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+        }
+        UnlockIntroLocksForCamera(camera);
+    }
+    ClearIntroCamSlot(slot);
+}
+
+int GetPlayerViewEntity(int client)
+{
+    if (HasEntProp(client, Prop_Send, "m_hViewEntity"))
+        return GetEntPropEnt(client, Prop_Send, "m_hViewEntity");
+    if (HasEntProp(client, Prop_Data, "m_hViewEntity"))
+        return GetEntPropEnt(client, Prop_Data, "m_hViewEntity");
+    return -1;
+}
+
+/**
+ * 取玩家当前被 ForceSurvivorPositions 锁定的 info_survivor_position。
+ * m_positionEntity 是 CTerrorPlayer 的 SendProp；读不到时退回父实体。
+ * 该实体在同一站位上被所有同角色生还者共用，是比角色映射更可靠的
+ * “同一相机/同一站位”分组依据（玩家闲置/接管后引擎也会把它交给接手者）。
+ */
+int GetPlayerPositionEntity(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return -1;
+
+    int ent = -1;
+    if (HasEntProp(client, Prop_Send, "m_positionEntity"))
+        ent = GetEntPropEnt(client, Prop_Send, "m_positionEntity");
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Data, "m_positionEntity"))
+        ent = GetEntPropEnt(client, Prop_Data, "m_positionEntity");
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Data, "m_pParent"))
+    {
+        int parent = GetEntPropEnt(client, Prop_Data, "m_pParent");
+        if (parent > 0 && parent <= 0xFFFF)
+        {
+            char parentClass[64];
+            if (GetEntityClassname(parent, parentClass, sizeof(parentClass))
+                && strcmp(parentClass, "info_survivor_position") == 0)
+            {
+                ent = parent;
+            }
+        }
+    }
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Send, "m_pParent"))
+    {
+        int parent = GetEntPropEnt(client, Prop_Send, "m_pParent");
+        if (parent > 0 && parent <= 0xFFFF)
+        {
+            char parentClass[64];
+            if (GetEntityClassname(parent, parentClass, sizeof(parentClass))
+                && strcmp(parentClass, "info_survivor_position") == 0)
+            {
+                ent = parent;
+            }
+        }
+    }
+
+    if (ent <= 0 || ent > 0xFFFF || !IsValidEntity(ent))
+        return -1;
+
+    char classname[64];
+    if (!GetEntityClassname(ent, classname, sizeof(classname))
+        || strcmp(classname, "info_survivor_position") != 0)
+    {
+        return -1;
+    }
+    return ent;
+}
+
+int GetRoleFromPositionEntity(int pos)
+{
+    if (pos <= 0 || pos > 0xFFFF || !IsValidEntity(pos))
+        return -1;
+
+    char name[64];
+    name[0] = '\0';
+    if (HasEntProp(pos, Prop_Data, "m_iszSurvivorName"))
+        GetEntPropString(pos, Prop_Data, "m_iszSurvivorName", name, sizeof(name));
+    else if (HasEntProp(pos, Prop_Data, "m_survivorName"))
+        GetEntPropString(pos, Prop_Data, "m_survivorName", name, sizeof(name));
+    else if (HasEntProp(pos, Prop_Data, "m_SurvivorName"))
+        GetEntPropString(pos, Prop_Data, "m_SurvivorName", name, sizeof(name));
+
+    if (name[0] == '\0')
+        return -1;
+    return GetCharacterFromSelectorName(name);
+}
+
+int CollectPositionExtras(int pos, int target, int extras[INTRO_CAMERA_MAX_EXTRAS])
+{
+    int count = 0;
+    if (pos <= 0 || pos > 0xFFFF)
+        return 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == target || !IsClientInGame(i) || !IsPlayerAlive(i)
+            || GetClientTeam(i) != TEAM_SURVIVOR)
+        {
+            continue;
+        }
+        if (GetPlayerPositionEntity(i) != pos)
+            continue;
+        if (count < INTRO_CAMERA_MAX_EXTRAS)
+            extras[count++] = i;
+    }
+    return count;
+}
+
+void SetClientIntroLock(int client, bool locked, int camera)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (!locked)
+    {
+        if (g_iIntroLockCamera[client] == 0)
+            return;
+        g_iIntroLockCamera[client] = 0;
+        if (IsClientInGame(client) && IsPlayerAlive(client)
+            && GetClientTeam(client) == TEAM_SURVIVOR
+            && g_hSDK_EnableControl != null)
+        {
+            Address addr = GetEntityAddress(client);
+            if (addr != Address_Null)
+                SDKCall(g_hSDK_EnableControl, addr, 1);
+        }
+        return;
+    }
+
+    if (g_hSDK_EnableControl == null || !IsClientInGame(client) || !IsPlayerAlive(client)
+        || GetClientTeam(client) != TEAM_SURVIVOR)
+    {
+        return;
+    }
+
+    Address addr = GetEntityAddress(client);
+    if (addr == Address_Null)
+        return;
+    SDKCall(g_hSDK_EnableControl, addr, 0);
+    g_iIntroLockCamera[client] = camera;
+}
+
+void UnlockIntroLocksForCamera(int camera)
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iIntroLockCamera[i] == camera)
+            SetClientIntroLock(i, false, camera);
+    }
+}
+
+void UnlockAllIntroLocks()
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iIntroLockCamera[i] != 0)
+            SetClientIntroLock(i, false, g_iIntroLockCamera[i]);
+    }
+}
+
+/**
+ * 把正在看指定相机的所有客户端都移出相机（包括额外观看者、以及因交接
+ * 目标错位而漏掉的任意客户端），并清空槽位。这是“真正结束”的兜底。
+ */
+int CleanupIntroCameraViewers(int camera, bool unlockLocks)
+{
+    if (camera <= 0 || camera >= CAMERA_MIRROR_MAX)
+        return 0;
+
+    int resolved = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+        {
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_iIntroLockCamera[i] = 0;
+            continue;
+        }
+
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+
+        resolved++;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+        ClearIntroCamSlot(slot);
+    if (unlockLocks)
+        UnlockIntroLocksForCamera(camera);
+    return resolved;
+}
+
+/**
+ * 开场结束（FinishIntro / ReleaseSurvivorPositions）时清理所有开场相机：
+ * 先按槽位清理，再兜底清理本场开场出现过但槽位已清空的相机，保证不会有人
+ * 被留在开场相机视角里；不会扫描非开场相机（如第三方图的坦克演出）。
+ */
+int CleanupAllIntroCamerasAndUnlock()
+{
+    int cleaned = 0;
+    int handled[INTRO_CAMERA_SLOTS];
+    int handledCount = 0;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        int camera = g_iIntroCamEntity[slot];
+        if (camera <= 0)
+            continue;
+        cleaned += CleanupIntroCameraViewers(camera, false);
+        if (handledCount < INTRO_CAMERA_SLOTS)
+            handled[handledCount++] = camera;
+    }
+
+    // 只兜底本场开场出现过的相机，绝不扫描/中断非开场相机（如第三方图的坦克演出）。
+    for (int i = 0; i < g_iIntroKnownCamCount; i++)
+    {
+        int camera = g_iIntroKnownCam[i];
+        if (camera <= 0)
+            continue;
+        bool alreadyHandled = false;
+        for (int j = 0; j < handledCount; j++)
+        {
+            if (handled[j] == camera)
+            {
+                alreadyHandled = true;
+                break;
+            }
+        }
+        if (alreadyHandled)
+            continue;
+        cleaned += CleanupIntroCameraViewers(camera, false);
+    }
+
+    UnlockAllIntroLocks();
+    return cleaned;
+}
+
+int FindPromotableIntroExtra(int slot, int excludeClient)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return 0;
+
+    int extraCount = g_iIntroCamExtraCount[slot];
+    int fallback = 0;
+    for (int i = 0; i < extraCount; i++)
+    {
+        int extra = g_iIntroCamExtras[slot][i];
+        if (extra <= 0 || extra == excludeClient || !IsAliveSurvivorClient(extra))
+            continue;
+        if (!IsFakeClient(extra))
+            return extra;
+        if (fallback == 0)
+            fallback = extra;
+    }
+    return fallback;
+}
+
+/**
+ * 开场相机主人断开/被踢但还有同站位客人：把客人提升为主人，立刻让相机跟随它。
+ */
+bool PromoteIntroCameraOwner(int slot, int newOwner)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return false;
+    int camera = g_iIntroCamEntity[slot];
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(newOwner))
+        return false;
+
+    int oldOwner = g_iIntroCamOriginal[slot];
+    if (oldOwner > 0 && oldOwner <= MaxClients)
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(oldOwner);
+        g_bCameraCleanup = false;
+    }
+
+    InternalEnableCameraForClient(camera, newOwner);
+    g_iIntroCamOriginal[slot] = newOwner;
+    if (g_iCameraForExtra[newOwner] == camera)
+        g_iCameraForExtra[newOwner] = 0;
+    int extraCount = g_iIntroCamExtraCount[slot];
+    for (int i = 0; i < extraCount; i++)
+    {
+        if (g_iIntroCamExtras[slot][i] == newOwner)
+            g_iIntroCamExtras[slot][i] = 0;
+    }
+    g_bIntroCamPendingCleanup[slot] = false;
+    g_bIntroCamPending[slot] = true;
+    if (g_bIntroActive)
+        SetClientIntroLock(newOwner, true, camera);
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+    return true;
+}
+
+void EndIntroCameraSafely(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+    int camera = g_iIntroCamEntity[slot];
+    if (camera <= 0)
+        return;
+
+    CleanupIntroCameraViewers(camera, true);
+    if (IsValidEntity(camera))
+        AcceptEntityInput(camera, "Disable");
+}
+
+/**
+ * 读取 inputdata_t.pActivator 对应的客户端：
+ * 先用 CBaseEntityPtr 直接拿实体索引；若当前平台/参数转换未生效，
+ * 再按偏移 0 的原始指针与各客户端实体地址比对兜底。
+ */
+int ResolveInputActivatorClient(DHookParam hParams)
+{
+    if (hParams == null)
+        return 0;
+
+    // 优先按偏移 0 的 CBaseEntity* 原始指针与客户端实体地址比对，避免依赖
+    // DHooks 的 CBaseEntityPtr 转换实现。
+    int rawPtr = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_Int);
+    if (rawPtr != 0)
+    {
+        Address addr = view_as<Address>(rawPtr);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && GetEntityAddress(i) != Address_Null
+                && GetEntityAddress(i) == addr)
+                return i;
+        }
+    }
+
+    int client = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_CBaseEntityPtr);
+    if (client >= 1 && client <= MaxClients && IsClientInGame(client))
+        return client;
+
+    return 0;
+}
+
+/**
+ * ForceSurvivorPositions 之后的镜头绑定窗口内，处理两类会出现“同角色多人共用
+ * 一台 point_viewcontrol_survivor”的 Enable：
+ *   1) CSurvivorPosition::InputSetViewControl 发出的空目标 Enable（L4D1/L4D2 开场通用）；
+ *   2) 地图直接 Enable !role（例如 !nick/!bill）的选择器 Enable。
+ *
+ * 引擎 CSurvivorCamera 只记录一个 m_hPlayer；同角色其他生还者不会进入相机。
+ * 本函数找出同一角色的其他存活生还者，下一帧一起送进相机，并把相机目标
+ * 定为同角色的人类玩家（无人类时槽位 owner）。返回 true 表示已排队处理。
+ */
+bool TryScheduleIntroCameraMirror(int camera, DHookParam hParams)
+{
+    if (!IsActive() || !g_bIntroActive || hParams == null
+        || !IsIntroCameraBindEnabled())
+        return false;
+    if (g_fIntroCameraWindow <= 0.0 || GetGameTime() > g_fIntroCameraWindow)
+        return false;
+    if (!IsValidEntity(camera))
+        return false;
+
+    char classname[64];
+    GetEdictClassname(camera, classname, sizeof(classname));
+    if (strcmp(classname, "point_viewcontrol_survivor") != 0)
+        return false;
+
+    char target[64];
+    bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+
+    // SetViewControl 发空目标；只有空目标或 !role 选择器属于这里。
+    if (haveTarget && target[0] != '\0' && !selectorTarget)
+        return false;
+
+    int activator = ResolveInputActivatorClient(hParams);
+    if (g_cDebug.BoolValue)
+    {
+        char dbgTarget[64];
+        if (haveTarget && target[0] != '\0')
+            strcopy(dbgTarget, sizeof(dbgTarget), target);
+        else
+            strcopy(dbgTarget, sizeof(dbgTarget), "<empty>");
+        int rawPtr = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_Int);
+        PrintToServer("%s 开场镜头 Enable：camera=%d target=%s activator=%d raw=%08X",
+                      LOG_TAG, camera, dbgTarget, activator, rawPtr);
+    }
+
+    int role = -1;
+    int roleOwner = 0;
+
+    if (selectorTarget)
+    {
+        role = GetCharacterFromSelectorName(target[1]);
+        if (role < 0 || !IsMapGenerationCharacter(role))
+            return false;
+    }
+    else
+    {
+        if (activator <= 0)
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 开场镜头 Enable 未解析到玩家：camera=%d target=<empty>", LOG_TAG, camera);
+            return false;
+        }
+        role = GetClientMapRole(activator);
+    }
+
+    if (role < 0 || role >= MAX_SURV_CHAR || !IsMapGenerationCharacter(role))
+        return false;
+
+    // 相机最终目标优先给“同角色的人类玩家”，没有人类时给槽位 owner，
+    // 再退回地图原本的目标。这样即使实机中额外观看者共用相机失败，
+    // 玩家自己也能拿到原版的 point_viewcontrol_survivor 视角。
+    roleOwner = g_iRoleOwner[role];
+    if (roleOwner < 1 || roleOwner > MaxClients || !IsClientInGame(roleOwner)
+        || !IsPlayerAlive(roleOwner) || GetClientTeam(roleOwner) != TEAM_SURVIVOR
+        || GetClientMapRole(roleOwner) != role)
+    {
+        roleOwner = 0;
+    }
+
+    int original = 0;
+    if (roleOwner > 0 && !IsFakeClient(roleOwner))
+        original = roleOwner;
+    if (original == 0)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && !IsFakeClient(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                original = i;
+                break;
+            }
+        }
+    }
+    if (original == 0 && roleOwner > 0)
+        original = roleOwner;
+    if (original == 0 && activator > 0
+        && IsClientInGame(activator) && IsPlayerAlive(activator)
+        && GetClientTeam(activator) == TEAM_SURVIVOR && GetClientMapRole(activator) == role)
+    {
+        original = activator;
+    }
+    if (original == 0)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                original = i;
+                break;
+            }
+        }
+    }
+    if (original <= 0)
+        return false;
+
+    int extras[INTRO_CAMERA_MAX_EXTRAS];
+    int extraCount = 0;
+    int pos = GetPlayerPositionEntity(original);
+    bool groupedByPosition = false;
+    if (pos > 0)
+    {
+        int posRole = GetRoleFromPositionEntity(pos);
+        if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+            role = posRole;
+        extraCount = CollectPositionExtras(pos, original, extras);
+        groupedByPosition = true;
+    }
+    else
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (i == original || !IsClientInGame(i) || !IsPlayerAlive(i)
+                || GetClientTeam(i) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (GetClientMapRole(i) != role)
+                continue;
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = i;
+        }
+    }
+
+    if (extraCount <= 0)
+    {
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s 开场镜头没有同角色额外观看者：camera=%d role=%d(%s) pos=%d 分组=%s 目标=%d",
+                          LOG_TAG, camera, role, g_sCharacterNames[role], pos,
+                          groupedByPosition ? "位置" : "角色", original);
+        }
+        return false;
+    }
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+        CleanupIntroCameraViewers(camera, true);
+    else
+        slot = FindFreeIntroCamSlot();
+    if (slot < 0)
+    {
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 开场镜头对位槽位已满，跳过 camera=%d", LOG_TAG, camera);
+        return false;
+    }
+
+    g_iIntroCamEntity[slot] = camera;
+    g_iIntroCamOriginal[slot] = original;
+    g_iIntroCamRole[slot] = role;
+    g_iIntroCamPosition[slot] = pos;
+    g_iIntroCamExtraCount[slot] = extraCount;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+    g_bIntroCamPending[slot] = true;
+
+    bool alreadyKnown = false;
+    for (int i = 0; i < g_iIntroKnownCamCount; i++)
+    {
+        if (g_iIntroKnownCam[i] == camera)
+        {
+            alreadyKnown = true;
+            break;
+        }
+    }
+    if (!alreadyKnown && g_iIntroKnownCamCount < INTRO_CAMERA_SLOTS)
+        g_iIntroKnownCam[g_iIntroKnownCamCount++] = camera;
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+
+    if (g_cDebug.BoolValue)
+    {
+        PrintToServer("%s 开场镜头对位排队：camera=%d 角色=%s(%d) pos=%d 分组=%s 选择器=%d 目标=%s=%d 额外=%d",
+                      LOG_TAG, camera, g_sCharacterNames[role], role,
+                      pos, groupedByPosition ? "位置" : "角色",
+                      selectorTarget ? 1 : 0,
+                      IsFakeClient(original) ? "bot" : "玩家", original, extraCount);
+    }
+
+    return true;
+}
+
+/**
+ * L4D2 玩家闲置/接管：CTerrorPlayer::GoAwayFromKeyboard → ReplaceWithBot →
+ * SurvivorReplacement::Restore 会对同一台 point_viewcontrol_survivor 先
+ * Disable(旧玩家) 再 Enable(新玩家)，然后恢复站位。这里的 Disable 只是交接，
+ * 不是相机结束。本函数在紧随其后的 Enable 中取消挂起清理，按“原主人仍在原
+ * 站位则保留、否则跟随新目标”的规则切换主人，并让下一帧按 m_positionEntity
+ * 重算额外观看者。
+ */
+bool HandleIntroCameraHandoff(int camera, DHookParam hParams)
+{
+    if (!IsActive() || hParams == null || !g_cDualTargets.BoolValue)
+        return false;
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot < 0)
+        return false;
+
+    // 开场已经结束（Finish/Release 之后仍有同帧 Enable）：先移除开场观看者，
+    // 再放行地图原生 Enable，避免下一帧把原生目标重置掉。
+    if (!g_bIntroActive)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+        return true;
+    }
+
+    // 运行中关闭 borrow_positions：取消开场相机补绑，只保留地图原生相机目标。
+    if (!g_cBorrowPositions.BoolValue)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 站位借用已关闭，取消开场相机补绑：camera=%d", LOG_TAG, camera);
+        return true;
+    }
+
+    if (!g_bIntroCamPendingCleanup[slot])
+        return false;
+
+    g_bIntroCamPendingCleanup[slot] = false;
+
+    int oldTarget = g_iIntroCamOriginal[slot];
+    int role = g_iIntroCamRole[slot];
+    int slotPos = g_iIntroCamPosition[slot];
+
+    // 只有“相机原主人还在原站位且仍存活”时，旧主人才继续当主人。
+    // 若是客人闲置/接管触发了相机 Disable→Enable，原主人仍在其站位上，
+    // 不能被新目标的 activator 抢走相机；主人自己闲置/换位时站位已空，
+    // 才切换到新目标。
+    bool oldOwnerStays = false;
+    if (IsAliveSurvivorClient(oldTarget))
+    {
+        if (slotPos > 0)
+            oldOwnerStays = (GetPlayerPositionEntity(oldTarget) == slotPos);
+        else
+            oldOwnerStays = true;
+    }
+
+    char target[64];
+    bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+    int activator = ResolveInputActivatorClient(hParams);
+
+    int newTarget = 0;
+    if (selectorTarget)
+    {
+        int selectorRole = GetCharacterFromSelectorName(target[1]);
+        if (selectorRole >= 0 && selectorRole < MAX_SURV_CHAR
+            && IsMapGenerationCharacter(selectorRole))
+        {
+            role = selectorRole;
+        }
+
+        if (role >= 0 && role < MAX_SURV_CHAR)
+        {
+            int owner = g_iRoleOwner[role];
+            if (owner >= 1 && owner <= MaxClients && IsClientInGame(owner)
+                && IsPlayerAlive(owner) && GetClientTeam(owner) == TEAM_SURVIVOR)
+            {
+                newTarget = owner;
+            }
+        }
+    }
+    else if (activator >= 1 && activator <= MaxClients && IsClientInGame(activator)
+             && IsPlayerAlive(activator) && GetClientTeam(activator) == TEAM_SURVIVOR)
+    {
+        // SurvivorReplacement::Restore 的 "Enable" 把新玩家放在 activator 上。
+        newTarget = activator;
+    }
+
+    if (newTarget == 0 && oldTarget >= 1 && oldTarget <= MaxClients
+        && IsClientInGame(oldTarget) && IsPlayerAlive(oldTarget)
+        && GetClientTeam(oldTarget) == TEAM_SURVIVOR)
+    {
+        newTarget = oldTarget;
+    }
+
+    if (newTarget == 0 && role >= 0 && role < MAX_SURV_CHAR)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && !IsFakeClient(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                newTarget = i;
+                break;
+            }
+        }
+        if (newTarget == 0)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && IsPlayerAlive(i)
+                    && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+                {
+                    newTarget = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (oldOwnerStays)
+        newTarget = oldTarget;
+
+    if (newTarget <= 0)
+    {
+        CleanupIntroCameraViewers(camera, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 开场镜头接管失败，已取消配对：camera=%d", LOG_TAG, camera);
+        return true;
+    }
+
+    // 交接时不要用新目标的 GetClientMapRole 覆盖相机角色：角色映射在
+    // ForceSurvivorPositions 后可能已经过期（玩家换角色/接管别的 Bot），
+    // 应以相机/站位本身为准。新目标站位通常在 Restore 末尾才恢复，
+    // 下一帧 Frame_Apply 会再按 m_positionEntity 校正。
+    int newPos = GetPlayerPositionEntity(newTarget);
+    if (slotPos <= 0 && newPos > 0)
+        slotPos = newPos;
+    if (slotPos > 0)
+    {
+        int posRole = GetRoleFromPositionEntity(slotPos);
+        if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+            role = posRole;
+    }
+
+    // 目标角色变化后，它不再是额外观看者。
+    if (g_iCameraForExtra[newTarget] == camera)
+        g_iCameraForExtra[newTarget] = 0;
+
+    int extras[INTRO_CAMERA_MAX_EXTRAS];
+    int extraCount = 0;
+    if (slotPos > 0)
+    {
+        extraCount = CollectPositionExtras(slotPos, newTarget, extras);
+    }
+    else if (role >= 0 && role < MAX_SURV_CHAR)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (i == newTarget || !IsClientInGame(i) || !IsPlayerAlive(i)
+                || GetClientTeam(i) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (GetClientMapRole(i) != role)
+                continue;
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = i;
+        }
+    }
+    else
+    {
+        int oldCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < oldCount; i++)
+        {
+            int extra = g_iIntroCamExtras[slot][i];
+            if (extra <= 0 || extra == newTarget || !IsClientInGame(extra)
+                || !IsPlayerAlive(extra) || GetClientTeam(extra) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = extra;
+        }
+    }
+
+    if (g_bIntroActive)
+    {
+        // 交接期间引擎 Disable 会把旧目标 EnableControl(true)；立即重新锁住
+        // 旧目标、新目标以及仍在看这台相机的生还者，避免出现“一瞬间可攻击”。
+        SetClientIntroLock(oldTarget, true, camera);
+        SetClientIntroLock(newTarget, true, camera);
+        SetClientIntroLock(activator, true, camera);
+        for (int i = 0; i < extraCount; i++)
+            SetClientIntroLock(extras[i], true, camera);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR
+                && GetPlayerViewEntity(i) == camera)
+            {
+                SetClientIntroLock(i, true, camera);
+            }
+        }
+    }
+
+    g_iIntroCamOriginal[slot] = newTarget;
+    g_iIntroCamRole[slot] = role;
+    g_iIntroCamPosition[slot] = slotPos;
+    g_iIntroCamExtraCount[slot] = extraCount;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+    g_bIntroCamPending[slot] = true;
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+
+    if (g_cDebug.BoolValue)
+    {
+        PrintToServer("%s 开场镜头接管：camera=%d 新目标=%s=%d 角色=%s(%d) pos=%d 额外=%d",
+                      LOG_TAG, camera,
+                      IsFakeClient(newTarget) ? "bot" : "玩家", newTarget,
+                      (role >= 0 && role < MAX_SURV_CHAR) ? g_sCharacterNames[role] : "?",
+                      role, slotPos, extraCount);
+    }
+
+    return true;
+}
+
+/**
+ * 下一帧把同角色额外生还者逐个送进相机，最后 Enable 选定目标（同角色人类玩家/
+ * 槽位 owner）：既让所有同站位生还者拥有真实相机视角，又保证相机运动目标明确。
+ */
+public void Frame_ApplyIntroCameraMirror()
+{
+    g_bIntroCamScheduled = false;
+    g_bCameraEnableGuard = true;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        if (!g_bIntroCamPending[slot])
+            continue;
+        g_bIntroCamPending[slot] = false;
+
+        // 这台相机刚被 Disable、正等待下一帧确认是否只是玩家/Bot 接管交接；
+        // 不要在这里把它重新 Enable 回来。
+        if (g_bIntroCamPendingCleanup[slot])
+            continue;
+
+        int camera      = g_iIntroCamEntity[slot];
+        int original    = g_iIntroCamOriginal[slot];
+
+        if (!g_bIntroActive)
+        {
+            if (FindIntroCamSlot(camera) >= 0)
+                CleanupIntroCameraViewers(camera, true);
+            else
+                ClearIntroCamSlot(slot);
+            continue;
+        }
+
+        if (!IsIntroCameraBindEnabled())
+        {
+            RelinquishIntroCameraSlot(slot);
+            continue;
+        }
+
+        if (camera <= 0 || !IsValidEntity(camera)
+            || original <= 0 || !IsClientInGame(original) || !IsPlayerAlive(original)
+            || GetClientTeam(original) != TEAM_SURVIVOR)
+        {
+            if (FindIntroCamSlot(camera) >= 0)
+                CleanupIntroCameraViewers(camera, true);
+            else
+                ClearIntroCamSlot(slot);
+            continue;
+        }
+
+        // 地图若在下一帧前就取消了相机/改绑了视角，不要再把它重新 Enable 回来。
+        // 原地图目标可能是同角色的另一名生还者，所以按“是否仍有人看着这台相机”判断。
+        bool cameraActive = false;
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && GetPlayerViewEntity(i) == camera)
+            {
+                cameraActive = true;
+                break;
+            }
+        }
+        if (!cameraActive)
+        {
+            CleanupIntroCameraViewers(camera, true);
+            continue;
+        }
+
+        // 站位实体是“同一开场位置”的权威分组依据：玩家闲置/接管/换角色后，
+        // 角色数组可能过期，但 SurvivorReplacement::Restore 会把同一个
+        // m_positionEntity 交给接手者；下一帧这里按 m_positionEntity 重新分组。
+        int role = g_iIntroCamRole[slot];
+        int pos = GetPlayerPositionEntity(original);
+        if (pos <= 0)
+            pos = g_iIntroCamPosition[slot];
+
+        int extras[INTRO_CAMERA_MAX_EXTRAS];
+        int extraCount = 0;
+        bool groupedByPosition = false;
+        if (pos > 0)
+        {
+            int posRole = GetRoleFromPositionEntity(pos);
+            if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+                role = posRole;
+            extraCount = CollectPositionExtras(pos, original, extras);
+            groupedByPosition = true;
+        }
+        else
+        {
+            int oldCount = g_iIntroCamExtraCount[slot];
+            for (int i = 0; i < oldCount; i++)
+            {
+                int extra = g_iIntroCamExtras[slot][i];
+                if (extra <= 0 || extra > MaxClients || extra == original)
+                    continue;
+                if (!IsClientInGame(extra) || !IsPlayerAlive(extra)
+                    || GetClientTeam(extra) != TEAM_SURVIVOR)
+                {
+                    continue;
+                }
+                if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                    extras[extraCount++] = extra;
+            }
+        }
+
+        // 把不再属于本相机目标/额外观看者的残留观看者移出相机。
+        // 开场未结束时保留控制锁定，防止接管交接瞬间恢复攻击/移动。
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (!IsClientInGame(i) || i == original)
+                continue;
+            if (GetPlayerViewEntity(i) != camera)
+                continue;
+
+            bool desired = false;
+            for (int j = 0; j < extraCount; j++)
+            {
+                if (extras[j] == i)
+                {
+                    desired = true;
+                    break;
+                }
+            }
+            if (desired)
+                continue;
+
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+            if (g_bIntroActive && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR)
+                SetClientIntroLock(i, true, camera);
+        }
+
+        if (g_iCameraForExtra[original] == camera)
+            g_iCameraForExtra[original] = 0;
+        if (g_bIntroActive)
+        {
+            SetClientIntroLock(original, true, camera);
+            for (int i = 0; i < extraCount; i++)
+                SetClientIntroLock(extras[i], true, camera);
+        }
+
+        g_iIntroCamRole[slot] = role;
+        g_iIntroCamPosition[slot] = pos;
+        g_iIntroCamExtraCount[slot] = extraCount;
+        for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+            g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+
+        int enabled = 0;
+        for (int i = 0; i < extraCount; i++)
+        {
+            int extra = extras[i];
+            g_iCameraForExtra[extra] = camera;
+            // 传一个必然找不到的实体名，让 CSurvivorCamera::InputEnable 的
+            // FindEntityByName 返回 NULL 后回落到 inputdata.pActivator（额外观看者）；
+            // 比依赖空字符串 variant 在平台间的行为更稳定。
+            SetVariantString(INTRO_CAM_DUMMY_TARGET);
+            AcceptEntityInput(camera, "Enable", extra, 0);
+            enabled++;
+        }
+
+        // 相机目标最终落到选定目标（同角色人类玩家/槽位 owner），
+        // 其他同角色生还者只是同时保持对这台相机的观察。
+        SetVariantString(INTRO_CAM_DUMMY_TARGET);
+        AcceptEntityInput(camera, "Enable", original, 0);
+
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s 开场镜头对位生效：camera=%d 目标=%s=%d 角色=%s(%d) pos=%d 分组=%s 额外观看=%d",
+                          LOG_TAG, camera,
+                          IsFakeClient(original) ? "bot" : "玩家", original,
+                          (role >= 0 && role < MAX_SURV_CHAR) ? g_sCharacterNames[role] : "?",
+                          role, pos, groupedByPosition ? "位置" : "角色", enabled);
+        }
+    }
+
+    g_bCameraEnableGuard = false;
+}
+
+/**
+ * 捕获 point_viewcontrol_survivor 的 Enable，统一分派给两类相机会话：
+ *   · 开场同角色共用相机：HandleIntroCameraHandoff / TryScheduleIntroCameraMirror
+ *     记录槽位并在下一帧补绑同站位观看者；
+ *   · 非开场反向 !role 相机：按角色/对位维护主人/客人；交接 Enable 只排队，
+ *     下一帧等旧方 ChangeTeam 完成后再解析，先 Enable 客人、最后 Enable 主人。
+ * 地图原 Enable 始终放行；所有内部 EnableViewer 调用用 g_bCameraEnableGuard
+ * 防止重入。两代玩家都处于真实相机状态，监听 m_hViewEntity 的插件能识别。
  */
 public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 {
-    if (!IsActive() || g_iMapSet != 2 || !g_cDualTargets.BoolValue || !g_cCamera.BoolValue)
-        return MRES_Ignored;
-
     if (pThis < 1 || pThis >= CAMERA_MIRROR_MAX)
         return MRES_Ignored;
 
@@ -880,15 +2521,94 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     if (g_bCameraEnableGuard)
         return MRES_Ignored;
 
+    // 相机总开关/总镜像开关关闭时：先清掉该相机上的插件会话并取消 pending，
+    // 再放行地图原生 Enable；避免下一帧清理把原生新目标也重置。
+    if (!IsActive() || !g_cDualTargets.BoolValue)
+    {
+        CleanupDisabledCameraSessions(pThis);
+        return MRES_Ignored;
+    }
+
+    // 开场 ForceSurvivorPositions 后的镜头绑定：L4D1/L4D2 都可能有同角色多人
+    // 共用命名站位，且 SetViewControl 只对站位最后一名 m_hPlayer 启用相机。
+    // 先统一处理空目标和 !role 目标，再回落到原有的 L4D2 反向镜头逻辑。
+    // 若刚发生过 Disable，这可能是玩家/Bot 接管交接（先 Disable 旧目标再
+    // Enable 新目标），先按交接更新配对，避免误判为开场结束。
+    if (HandleIntroCameraHandoff(pThis, hParams))
+        return MRES_Ignored;
+
+    if (TryScheduleIntroCameraMirror(pThis, hParams))
+        return MRES_Ignored;
+
     char target[64];
     bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+    int activator = ResolveInputActivatorClient(hParams);
 
-    // 地图再次 Enable 同一相机：撤销尚未执行的旧补位，重新配对。
-    g_iCameraPendingRole[pThis] = -1;
-    if (g_iCameraExtraPlayer[pThis] > 0)
-        ClearCameraPair(pThis);
+    // 开场镜头绑定窗口内的 !role 相机由开场状态机独占：TrySchedule 未接手
+    // （如 borrow_positions=0 或没有同角色额外观看者）时，不要回落成反向
+    // 相机会话，避免开场相机被 camera 开关接管。
+    if (g_bIntroActive && g_fIntroCameraWindow > 0.0
+        && GetGameTime() <= g_fIntroCameraWindow
+        && selectorTarget
+        && g_iRevCamRole[pThis] < 0 && !g_bRevCamPendingCleanup[pThis])
+        return MRES_Ignored;
 
-    if (!haveTarget || target[0] != '!')
+    // 以下是 L4D2 反向 !role 相机会话（非开场窗口、坦克演出等第三方图）：
+    // 相机有唯一“主人”（引擎 m_hPlayer / m_hTargetEnt）和插件补入的“客人”。
+    if (g_iMapSet != 2 || !IsReverseCameraEnabled())
+    {
+        if (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis])
+        {
+            g_bRevCamPendingCleanup[pThis] = false;
+            CleanupReverseCameraViewers(pThis);
+        }
+        return MRES_Ignored;
+    }
+
+    bool hasSession = (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis]);
+
+    if (hasSession)
+    {
+        // 已有反向相机会话：这可能是主人/客人闲置或接管的 Disable→Enable
+        // 交接，也可能是地图再次 Enable。不要清掉旧配对，按当前队伍重新
+        // 解析“主人/客人”，下一帧统一恢复；只有一帧内没有 Enable 才算结束。
+        int role = g_iRevCamRole[pThis];
+        if (selectorTarget)
+        {
+            int selectedRole = GetCharacterFromSelectorName(target[1]);
+            if (selectedRole >= 0 && selectedRole <= 3)
+                role = selectedRole;
+        }
+        if (role < 0 || role > 3)
+            return MRES_Ignored;
+
+        g_bRevCamPendingCleanup[pThis] = false;
+
+        // ★ 不在 Enable Pre 里解析主人/客人：SurvivorReplacement::Restore
+        //   调用相机 Enable 时，旧玩家/旧 Bot 可能还未完成 ChangeTeam（仍
+        //   team 2），此时按角色查找会找到“即将离开的旧主人/旧客人”。
+        //   这里只记录“这是交接”，让地图原 Enable 先执行；下一帧旧方已经
+        //   变成旁观者，再按当前存活队伍解析真正的新主人/新客人才准确。
+        g_iCameraPendingRole[pThis] = role;
+        if (!g_bCameraPendingScheduled)
+        {
+            g_bCameraPendingScheduled = true;
+            RequestFrame(Frame_ApplyCameraMirror);
+        }
+
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s 镜头对位交接排队：camera=%d role=%d activator=%s=%d",
+                          LOG_TAG, pThis, role,
+                          IsFakeClient(activator) ? "bot" : "玩家", activator);
+        }
+        return MRES_Ignored;
+    }
+
+    // 初次 Enable：地图只写 !role 选择器。只有原生与对位同时存活才补客人；
+    // 单代场景完全交给地图原生。
+    if (!selectorTarget)
         return MRES_Ignored;
 
     int role = GetCharacterFromSelectorName(target[1]);
@@ -898,8 +2618,6 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     int nativeOwner = FindTeam2ByCharacter(role, true);
     int mirrorChar = GetCounterpartCharacter(role);
     int mirrorOwner = (mirrorChar >= 0) ? FindTeam2ByCharacter(mirrorChar, true) : 0;
-
-    // 只有原生 L4D2 与 L4D1 对位同时存活时才补对位观看；单代场景原机照常工作。
     if (nativeOwner <= 0 || mirrorOwner <= 0 || mirrorOwner == nativeOwner)
         return MRES_Ignored;
 
@@ -909,14 +2627,13 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
                       LOG_TAG, pThis, target);
     }
 
-    g_iCameraExtraPlayer[pThis] = mirrorOwner;
-    g_iCameraForExtra[mirrorOwner] = pThis;
+    SetReverseCameraSession(pThis, role, nativeOwner, mirrorOwner);
+    g_bRevCamPendingCleanup[pThis] = false;
 
     // ★ 不能在当前 detour 内递归调用同一条 Enable 输入（DHooks 嵌套崩溃）。
-    //   先让地图原 Enable 正常启用到原生目标；下一帧再依次用真实 Enable
-    //   补启用对位玩家、并重新启用到原生目标（保证相机目标字段最终仍是原生）。
+    //   先让地图原 Enable 正常启用到原生目标；下一帧再补启用客人、再重新
+    //   启用主人（保证相机主人字段最终仍是主人）。
     g_iCameraPendingRole[pThis] = role;
-    g_iCameraPendingExtra[pThis] = mirrorOwner;
     if (!g_bCameraPendingScheduled)
     {
         g_bCameraPendingScheduled = true;
@@ -925,7 +2642,7 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜头对位观看排队：%s (role=%d) 原生 %s=%d，对位 %s=%d",
+        PrintToServer("%s 镜头对位观看排队：%s (role=%d) 主人 %s=%d，客人 %s=%d",
                       LOG_TAG, target, role,
                       IsFakeClient(nativeOwner) ? "bot" : "玩家", nativeOwner,
                       IsFakeClient(mirrorOwner) ? "bot" : "玩家", mirrorOwner);
@@ -941,7 +2658,8 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
  */
 public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
 {
-    if (!IsActive() || g_iMapSet != 2 || !g_cDualTargets.BoolValue || !g_cCamera.BoolValue || g_bCameraCleanup)
+    if (!IsActive() || (g_iMapSet != 1 && g_iMapSet != 2)
+        || !g_cDualTargets.BoolValue || g_bCameraCleanup || hParams == null)
         return MRES_Ignored;
 
     if (pThis < 1 || pThis > MaxClients)
@@ -951,24 +2669,44 @@ public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
     if (camera <= 0 || camera >= CAMERA_MIRROR_MAX || !IsValidEntity(camera))
         return MRES_Ignored;
 
-    if (!IsClientInGame(pThis))
+    if (g_iRevCamRole[camera] >= 0)
     {
+        // 反向相机逻辑关闭时不再维持其客人视角。
+        if (!g_cCamera.BoolValue)
+            return MRES_Ignored;
+    }
+    else if (!g_bIntroActive || !g_cBorrowPositions.BoolValue)
+    {
+        // 开场补绑关闭或演出已结束时，不再把被清空的视角改回开场相机。
         g_iCameraForExtra[pThis] = 0;
-        if (g_iCameraExtraPlayer[camera] == pThis)
-            g_iCameraExtraPlayer[camera] = 0;
         return MRES_Ignored;
     }
 
-    int view = DHookGetParam(hParams, 1);
-    if (view == camera)
+    if (!IsClientInGame(pThis))
+    {
+        g_iCameraForExtra[pThis] = 0;
         return MRES_Ignored;
+    }
 
+    // SetViewEntity(NULL) 的参数是空指针；直接 DHookGetParam 会抛
+    // "Trying to get value for null pointer."，必须先判断空参数。
+    bool nullView = DHookIsNullParam(hParams, 1);
+    if (!nullView)
+    {
+        int view = DHookGetParam(hParams, 1);
+        if (view == camera)
+            return MRES_Ignored;
+    }
+
+    // 空视角（NULL）也改回相机；否则闲置/接管/其他系统重设视角时，
+    // 额外观看者会被清出相机。
     DHookSetParam(hParams, 1, camera);
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s 镜头对位保持：%s=%d 的视角重置被改回 camera=%d",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "玩家", pThis, camera);
+        PrintToServer("%s 镜头对位保持%s：%s=%d 的视角重置被改回 camera=%d",
+                      LOG_TAG, nullView ? "（空视角重定向）" : "",
+                      IsFakeClient(pThis) ? "bot" : "玩家", pThis, camera);
     }
 
     return MRES_ChangedHandled;
@@ -979,30 +2717,64 @@ public MRESReturn Hook_CameraDisable_Post(int pThis)
     if (pThis < 1 || pThis >= CAMERA_MIRROR_MAX)
         return MRES_Ignored;
 
-    int extra = g_iCameraExtraPlayer[pThis];
-    if (extra <= 0)
-        return MRES_Ignored;
-
-    bool isCurrent = (g_iCameraForExtra[extra] == pThis);
-    ClearCameraPair(pThis);
-    g_iCameraPendingRole[pThis] = -1;
-
-    if (!isCurrent || !IsClientInGame(extra))
-        return MRES_Ignored;
-
-    // 原机 Disable 只清理相机当前目标（原生 L4D2）。对位玩家立刻走引擎
-    // CBasePlayer 的 SetViewEntity(NULL) / EnableControl(true) / ShowViewModel(true)，
-    // 与 CSurvivorCamera::Disable 对目标玩家做的清理一致；不依赖相机实体
-    // 之后是否被地图销毁，也不需要下一帧再进入相机。
-    g_bCameraCleanup = true;
-    ForceResetPlayerCameraView(extra);
-    g_bCameraCleanup = false;
-
-    if (g_cDebug.BoolValue)
+    // 开场相机：L4D2 玩家闲置/接管时 SurvivorReplacement::Restore 会先
+    // Disable 旧玩家、再在同帧 Enable 新玩家。不能在这里立刻清理，否则
+    // 会把交接误判成开场结束；挂起一帧，等 Enable 钩子确认是交接还是结束。
+    int introSlot = FindIntroCamSlot(pThis);
+    if (introSlot >= 0)
     {
-        PrintToServer("%s 镜头对位结束：camera=%d 已恢复 %s=%d 的视角/控制/视图模型",
-                      LOG_TAG, pThis,
-                      IsFakeClient(extra) ? "bot" : "玩家", extra);
+        // FinishIntro / ReleaseSurvivorPositions 之后收到的 Disable 就是真正结束，
+        // 不需要再等 Enable，立即扫描所有观看者并释放。
+        if (!g_bIntroActive)
+        {
+            CleanupIntroCameraViewers(pThis, true);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 开场镜头对位结束：camera=%d 已恢复所有观看者",
+                              LOG_TAG, pThis);
+            return MRES_Ignored;
+        }
+
+        // 开场仍在进行：这可能是 SurvivorReplacement 的交接 Disable。
+        // 引擎 Disable 会立刻 EnableControl(true) 当前 m_hPlayer；在等待
+        // 同帧 Enable 的间隙先把旧目标/观看者重新锁住，消除攻击窗口。
+        int oldTarget = g_iIntroCamOriginal[introSlot];
+        SetClientIntroLock(oldTarget, true, pThis);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR
+                && GetPlayerViewEntity(i) == pThis)
+            {
+                SetClientIntroLock(i, true, pThis);
+            }
+        }
+
+        if (!g_bIntroCamPendingCleanup[introSlot])
+        {
+            g_bIntroCamPendingCleanup[introSlot] = true;
+            if (!g_bIntroCamCleanupScheduled)
+            {
+                g_bIntroCamCleanupScheduled = true;
+                RequestFrame(Frame_CheckIntroCameraCleanup);
+            }
+
+        }
+        return MRES_Ignored;
+    }
+
+    // 反向 !role 相机会话：Disable 可能是主人/客人闲置或接管的临时交接，
+    // 也可能是演出真正结束（StartMovement 完成自动 Disable / 地图 Disable）。
+    // 先挂起一帧；同帧收到 Enable（交接/重设）则恢复配对，没有 Enable 才结束。
+    if (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis])
+    {
+        if (!g_bRevCamPendingCleanup[pThis])
+        {
+            g_bRevCamPendingCleanup[pThis] = true;
+            if (!g_bRevCamCleanupScheduled)
+            {
+                g_bRevCamCleanupScheduled = true;
+                RequestFrame(Frame_CheckReverseCameraCleanup);
+            }
+        }
     }
 
     return MRES_Ignored;
@@ -1010,8 +2782,10 @@ public MRESReturn Hook_CameraDisable_Post(int pThis)
 
 /**
  * 下一帧补真实相机状态：
- *   1) 用 override Enable 对位玩家 → m_hViewEntity/控制状态/内部标志与原生一致；
- *   2) 清除 override 再 Enable 原生目标 → 相机目标字段最终回到原生 L4D2。
+ *   1) 按当前存活队伍解析主人/客人（交接时旧方已离开 team 2）；
+ *   2) 把不再属于该相机的观看者移出；
+ *   3) 用 override Enable 客人，再用 override Enable 主人，保证 m_hPlayer
+ *      最终指向主人且所有观看者拥有真实相机状态。
  * 调用发生在所有 detour 返回之后，避免 DHooks 嵌套 detour。
  */
 public void Frame_ApplyCameraMirror()
@@ -1025,44 +2799,140 @@ public void Frame_ApplyCameraMirror()
         if (role < 0)
             continue;
 
-        int extra = g_iCameraPendingExtra[camera];
         g_iCameraPendingRole[camera] = -1;
-        g_iCameraPendingExtra[camera] = 0;
 
-        if (!g_cCamera.BoolValue)
+        // 相机刚 Disable、正在等待同帧 Enable / 下一帧结束判定的期间，
+        // 不要用它旧的排队把相机重新启用。
+        if (g_bRevCamPendingCleanup[camera])
+            continue;
+
+        if (!IsReverseCameraEnabled())
         {
-            ClearCameraPair(camera);
+            RelinquishReverseCameraSession(camera);
             continue;
         }
 
-        if (!IsValidEntity(camera) || extra <= 0
-            || g_iCameraExtraPlayer[camera] != extra
-            || !IsClientInGame(extra))
+        if (!IsValidEntity(camera) || role < 0 || role > 3)
         {
-            if (g_iCameraExtraPlayer[camera] > 0)
-                ClearCameraPair(camera);
+            CleanupReverseCameraViewers(camera);
             continue;
         }
+
+        int owner = 0;
+        int guest = 0;
+        ResolveReverseCameraPair(camera, role, 0, owner, guest);
+        if (owner <= 0)
+        {
+            CleanupReverseCameraViewers(camera);
+            continue;
+        }
+        if (guest == owner || !IsAliveSurvivorClient(guest))
+            guest = 0;
+
+        // 把已经不属于“主人/客人”的观看者移出相机。
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (!IsClientInGame(i) || i == owner || i == guest)
+                continue;
+            if (GetPlayerViewEntity(i) != camera)
+                continue;
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+
+        SetReverseCameraSession(camera, role, owner, guest);
 
         g_iCameraOverrideRole = role;
-        g_iCameraOverrideOwner = extra;
+        g_iCameraOverrideOwner = guest;
+        if (guest > 0)
+        {
+            SetVariantString(g_sRoleSelectors[role]);
+            AcceptEntityInput(camera, "Enable", 0, 0);
+        }
+
+        // 主人最后 Enable：相机 m_hPlayer / m_hTargetEnt 最终指向主人。
+        g_iCameraOverrideRole = role;
+        g_iCameraOverrideOwner = owner;
         SetVariantString(g_sRoleSelectors[role]);
         AcceptEntityInput(camera, "Enable", 0, 0);
 
         g_iCameraOverrideRole = -1;
         g_iCameraOverrideOwner = 0;
-        SetVariantString(g_sRoleSelectors[role]);
-        AcceptEntityInput(camera, "Enable", 0, 0);
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s 镜头对位观看生效（真实相机状态）：camera=%d %s 对位 %s=%d",
-                          LOG_TAG, camera, g_sRoleSelectors[role],
-                          IsFakeClient(extra) ? "bot" : "玩家", extra);
+            PrintToServer("%s 镜头对位观看生效（真实相机状态）：camera=%d role=%d 主人=%s=%d 客人=%s=%d",
+                          LOG_TAG, camera, role,
+                          IsFakeClient(owner) ? "bot" : "玩家", owner,
+                          guest > 0 ? (IsFakeClient(guest) ? "bot" : "玩家") : "无", guest);
         }
     }
 
     g_bCameraEnableGuard = false;
+}
+
+/**
+ * 反向相机会话 Disable 后一帧内没有收到 Enable：判定为真正结束，
+ * 扫描并恢复所有仍查看该相机的客户端，然后清空主人/客人记录。
+ */
+public void Frame_CheckReverseCameraCleanup()
+{
+    g_bRevCamCleanupScheduled = false;
+
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        if (!g_bRevCamPendingCleanup[camera])
+            continue;
+        g_bRevCamPendingCleanup[camera] = false;
+
+        if (g_iRevCamRole[camera] >= 0)
+        {
+            CleanupReverseCameraViewers(camera);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 镜头对位结束：camera=%d 已恢复主人/客人的视角/控制/视图模型",
+                              LOG_TAG, camera);
+        }
+        else
+        {
+            ResetReverseCameraSession(camera);
+        }
+    }
+}
+
+/**
+ * Disable 后没有在同帧收到 Enable：判定为真正的相机结束，清理该相机所有观看者。
+ * 若只是临时 Disable 交接，HandleIntroCameraHandoff 已清除 pending 标记，
+ * 这里不会误清理。
+ */
+public void Frame_CheckIntroCameraCleanup()
+{
+    g_bIntroCamCleanupScheduled = false;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        if (!g_bIntroCamPendingCleanup[slot])
+            continue;
+
+        int camera = g_iIntroCamEntity[slot];
+        g_bIntroCamPendingCleanup[slot] = false;
+
+        if (camera > 0 && FindIntroCamSlot(camera) == slot)
+        {
+            // 真正结束：扫描所有仍在看这台相机的客户端（不只按槽位记录的
+            // 目标/额外观看者），避免目标错位或交接遗漏导致某人卡在相机里。
+            CleanupIntroCameraViewers(camera, true);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s 开场镜头对位结束：camera=%d 已恢复所有观看者",
+                              LOG_TAG, camera);
+        }
+        else
+        {
+            ClearIntroCamSlot(slot);
+        }
+    }
 }
 
 /**
@@ -1152,6 +3022,8 @@ void ForceResetPlayerCameraView(int client)
         SDKCall(g_hSDK_ShowViewModel, GetEntityAddress(client), 1);
     else
         RestoreViewModelByObject(client);
+
+    g_iIntroLockCamera[client] = 0;
 }
 
 // ============================================================================
@@ -1825,6 +3697,18 @@ bool IsActive()
     return (g_cEnable.BoolValue && g_bActiveMap);
 }
 
+// 开场同角色共用相机补绑：归属 dual_targets + borrow_positions，不受 camera 开关影响。
+bool IsIntroCameraBindEnabled()
+{
+    return (IsActive() && g_cDualTargets.BoolValue && g_cBorrowPositions.BoolValue);
+}
+
+// 非开场反向 !role 相机主人/客人会话：归属 dual_targets + camera。
+bool IsReverseCameraEnabled()
+{
+    return (IsActive() && g_cDualTargets.BoolValue && g_cCamera.BoolValue);
+}
+
 bool IsSurvivorClient(int ent)
 {
     return (ent >= 1 && ent <= MaxClients
@@ -1903,7 +3787,7 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
     if (requested < 0 || requested > 3)
         return MRES_Ignored;    // L4D1 角色/守卫者/特殊选择器放行
 
-    // 摄像机对位：内部 Enable / Disable 清理时，一次性把目标指向对位生还者。
+    // 摄像机对位：Frame_ApplyCameraMirror 内部 Enable 时，一次性把目标指向对位生还者。
     if (requested == g_iCameraOverrideRole && g_iCameraOverrideOwner > 0)
     {
         int overrideOwner = g_iCameraOverrideOwner;
@@ -2256,6 +4140,13 @@ public void L4D_OnForceSurvivorPositions_Pre()
     RebuildRoleAssignments(true);
     g_iForcePositionsDepth++;
     g_fForcePositionsDeadline = GetGameTime() + 1.0;
+    // 地图通常在同一帧紧接着触发 info_survivor_position → SetViewControl。
+    // 给开场相机绑定留一个短窗口，避免误接管其他场景的正常相机 Enable。
+    g_fIntroCameraWindow = GetGameTime() + 5.0;
+    g_bIntroActive = true;
+    g_bIntroFinishFallbackScheduled = false;
+    g_iIntroEndSeq++;
+    g_iIntroKnownCamCount = 0;
 }
 
 public void L4D_OnForceSurvivorPositions()
@@ -2263,6 +4154,68 @@ public void L4D_OnForceSurvivorPositions()
     if (g_iForcePositionsDepth > 0)
         g_iForcePositionsDepth--;
     g_fForcePositionsDeadline = 0.0;
+}
+
+/**
+ * Left4DHooks 的 CDirector::OnFinishIntro Post 回调：这是引擎层面上
+ * “开场演出结束”的权威事件。标记开场结束，并留一个很短的兜底清理定时器，
+ * 防止地图没有触发 ReleaseSurvivorPositions 时残留相机观看者。
+ */
+public void L4D_OnFinishIntro()
+{
+    if (!g_bActiveMap)
+        return;
+
+    g_bIntroActive = false;
+    g_fIntroCameraWindow = 0.0;
+
+    if (!g_bIntroFinishFallbackScheduled)
+    {
+        g_bIntroFinishFallbackScheduled = true;
+        CreateTimer(0.35, Timer_IntroFinishFallback, g_iIntroEndSeq);
+    }
+
+    if (g_cDebug.BoolValue)
+        PrintToServer("%s 收到 L4D_OnFinishIntro：标记开场结束", LOG_TAG);
+}
+
+public Action Timer_IntroFinishFallback(Handle timer, any seq)
+{
+    g_bIntroFinishFallbackScheduled = false;
+    if (!g_bActiveMap || seq != g_iIntroEndSeq)
+        return Plugin_Stop;
+
+    int cleaned = CleanupAllIntroCamerasAndUnlock();
+    if (g_cDebug.BoolValue && cleaned > 0)
+        PrintToServer("%s 开场结束兜底清理：清理 %d 个观看者", LOG_TAG, cleaned);
+    return Plugin_Stop;
+}
+
+/**
+ * Left4DHooks 的 CDirector::OnReleaseSurvivorPositions 回调：站位/演出已结束。
+ * 立即清理所有开场相机观看者并解除本插件为交接加的控制锁，确保不会有人
+ * 卡在已结束的相机视角里。
+ */
+public void L4D_OnReleaseSurvivorPositions()
+{
+    if (!g_bActiveMap)
+        return;
+
+    g_bIntroActive = false;
+    g_fIntroCameraWindow = 0.0;
+
+    int cleaned = CleanupAllIntroCamerasAndUnlock();
+
+    // Release 后同帧可能还有迟到的 Enable（例如正在进行的玩家/Bot 交接）；
+    // 留一个短兜底，避免刚清理完又被重新塞进相机。
+    if (!g_bIntroFinishFallbackScheduled)
+    {
+        g_bIntroFinishFallbackScheduled = true;
+        CreateTimer(0.35, Timer_IntroFinishFallback, g_iIntroEndSeq);
+    }
+
+    if (g_cDebug.BoolValue && cleaned > 0)
+        PrintToServer("%s 收到 L4D_OnReleaseSurvivorPositions：清理 %d 个观看者", LOG_TAG, cleaned);
 }
 
 /**

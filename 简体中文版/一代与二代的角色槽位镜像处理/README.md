@@ -4,9 +4,21 @@
 
 插件文件：`l4d2_survivor_slot_mirror.smx`　源码：`l4d2_survivor_slot_mirror.sp`　gamedata：`l4d2_survivor_slot_mirror.txt`
 
-当前版本：**1.2.10**
+当前版本：**1.2.17**
 
 > **1.2.x 更新重点：更可靠的守卫者客串判据。** 守卫者是否占用某角色，改为直接检查实际在线的 team 4 守卫者客户端及其 `m_survivorCharacter`，不再根据地图世代、实体名字或出生点配置猜测；守卫者占用的角色不会被反向槽位/镜头/站位逻辑改写，team 2 的 L4D1 生还者也不会被误当成守卫者。
+
+> **1.2.11 / 1.2.12 修复：L4D1/L4D2 开场演出视角固定。** `dual_targets=1` 时，同角色的原生与被借用对位生还者会共用同一个命名站位；引擎 `CSurvivorPosition::InputSetViewControl` 只对站位最后记录的 `m_hPlayer` 启用 `point_viewcontrol_survivor`，被覆盖的同角色生还者（常见是玩家自己，例如 c7m1_docks 的 Bill、c2m1_highway 的 Nick）拿不到开场相机，表现为“人在站位/相机状态，但动画中视角固定不动、演出消失”。1.2.11 只处理了 L4D1 正向图；1.2.12 同时覆盖 L4D1/L4D2 的 `SetViewControl` 空目标 Enable 和直接 `Enable !role` 选择器，并在同角色多人共用一个站位时，把其他同角色生还者也送进同一台 `point_viewcontrol_survivor`：相机目标优先选同角色的人类玩家（无人类时选槽位 owner），其余同角色生还者（包括地图原 `m_hPlayer`）作为额外观看者，`Disable` 时一并恢复。该补绑跟随 `dual_targets` / `borrow_positions`，不受 `camera 0` 影响。
+>
+> **1.2.13 修复：闲置/接管交接与 `SetViewEntity(NULL)` 异常。** L4D2 玩家闲置时，引擎 `GoAwayFromKeyboard → ReplaceWithBot → SurvivorReplacement::Restore` 会对同一台 `point_viewcontrol_survivor` 先 `Disable` 旧玩家、再同帧 `Enable` 新玩家，并交接 `m_hViewEntity` / `m_positionEntity`。1.2.12 把这次临时 `Disable` 当成相机结束，提前清理额外观看者并打印“对位结束”；同帧新玩家 `Enable` 后相机其实仍继续。1.2.13 将 `Disable` 挂起一帧，若收到同帧 `Enable` 则仅切换配对目标（新 Bot/新玩家）并保留额外观看者；只有确实没有 `Enable` 才清理并记录结束。同时 `Hook_SetViewEntity_Pre` 先检查 `DHookIsNullParam`，避免 `SetViewEntity(NULL)` 触发 `Trying to get value for null pointer`；空视角会改回当前相机，闲置接管期间不会把额外观看者清掉。
+>
+> **1.2.14 修复：多玩家/频繁接管下的相机状态机重做。** 1.2.13 仍用过期角色数组在接管时换角色，且只清理槽位记录的额外观看者：多名借用站位玩家连续闲置/加入/接管时会出现相机目标串位、旧目标没释放（如 Louis 卡相机）以及交接瞬间解除控制可攻击。1.2.14 改为：① 用 `m_positionEntity`（`info_survivor_position`，读 `m_iszSurvivorName`）作为同站位/同相机分组依据；② 交接时保持相机站位角色、只切换目标，下一帧再按站位重算额外观看者；③ 补充 `L4D_OnFinishIntro` / `L4D_OnReleaseSurvivorPositions` 作为真正的开场结束事件，结束相机 `Disable` 后立即扫描**所有**仍查看该相机的客户端并释放，不再只依赖槽位名单；④ 交接瞬间锁住旧目标/新目标/观看者的控制权（按相机记录，结束或 Release 时统一释放），消除“瞬间脱离相机就能攻击”。
+>
+> **1.2.15 修复：非开场“主人/客人”相机会话与主人消失处理。** 第三方图（如 msd3_square 坦克演出）的 `!role` 相机不属于开场动画：1.2.14 对它们仍走旧逻辑，客人闲置/接管时一看到 `Disable` 就立即清理客人并打印“镜头对位结束”，也不跟踪相机主人。1.2.15 为这些相机会话维护**主人/客人**：主人=地图角色方当前存活生还者，客人=对位方；客人闲置/接管不再抢主人，主人/客人切换在下一帧按当前队伍解析；`Disable` 后一帧无 `Enable` 才算真结束；主人断开/被踢时把客人提升为新主人继续播放（无客人则安全关闭相机），避免引擎 `m_hTargetEnt` 悬空失效；相机实体被销毁用 `OnEntityDestroyed` 立刻释放所有观看者。开场相机也改为“原主人仍在原站位则不被客人接管”，并支持 Owner 断开时提升客人/安全结束。
+>
+> **1.2.16 修正清理日志计数。** 1.2.15 在 `ReleaseSurvivorPositions` 时会把“槽位列表 + 本场出现过的相机列表”重复计数，并在 0.35 秒兜底再次打印清理数量，造成类似 `清理 8 个` 后又 `兜底清理 4 个` 的误导日志；实际恢复行为正常。1.2.16 改为按实际被移出相机的观看者计数并去重，已经清理完的兜底不再打印。
+>
+> **1.2.17 收尾审计。** 清理死代码与过期注释（移除未使用的 `g_iCameraPendingExtra` 与重复的 `g_iCameraExtraPlayer`，修正反向相机/开场交接/SetViewEntity/清理说明）；相机 cvar 门控补齐：开场补绑统一由 `dual_targets` + `borrow_positions` 控制（含交接与下一帧应用阶段），反向相机会话统一由 `dual_targets` + `camera` 控制（含 `SetViewEntity` 保持、下一帧应用、断开/实体销毁兜底）；开场窗口内的 `!role` 相机不再回落到反向相机路径；关闭开关时先清理插件会话/取消 pending，再放行地图原生 Enable，避免把原生新目标误重置；总开关关闭、开场结束回调或插件卸载时仍会释放观看者与控制锁。开源包保持默认 cfg 路径与中英文分离。
 
 ---
 
@@ -105,14 +117,22 @@ CDirector::OnForceSurvivorPositions
 |---|---|---|
 | `l4d2_slotmirror_enable` | `1` | 总开关（0：关闭 \| 1：开启） |
 | `l4d2_slotmirror_debug` | `0` | 调试日志（0：关闭 \| 1：开启） |
-| `l4d2_slotmirror_dual_targets` | `1` | 镜头/站位对位**总开关**（0：关闭全部镜像） |
-| `l4d2_slotmirror_camera` | `1` | 相机相关功能（对位观看、闲置接管保持、结束恢复）；0：只关闭相机，站位/传送镜像保留 |
-| `l4d2_slotmirror_borrow_positions` | `1` | 对位者/超 8 人借用命名站位（0：关闭；关闭后可能重新落入无名备用位） |
+| `l4d2_slotmirror_dual_targets` | `1` | 镜头/站位对位**总开关**（0：关闭开场相机补绑、反向相机与站位对位） |
+| `l4d2_slotmirror_camera` | `1` | 反向多角色时相机对位观看、闲置接管保持、结束恢复；0：关闭反向相机逻辑（开场站位同角色共用的原生相机补绑仍执行） |
+| `l4d2_slotmirror_borrow_positions` | `1` | 对位者/超 8 人借用命名站位，并启用开场同角色共用相机补绑（0：关闭；可能重新落入无名备用位） |
 | `l4d2_slotmirror_batch_fill` | `0` | 传送批次结束后把未被地图命中且未被镜像覆盖的生还者补传到该批最后一个站位（0：关闭，避免拖动整队 \| 1：开启（非必要情况，不建议开）） |
 
 > **批次补位 vs 对位镜像**
 > 正常日志中的 `镜像排队` / `镜像执行` 是“对位伙伴”镜像：地图传送到某个角色后，插件把它的 L4D1/L4D2 对位生还者送到同一站位，不受 `batch_fill` 影响。
 > `batch_fill` 只处理“既没有被地图直接传送、也没有被对位镜像覆盖”的剩余生还者；只有开启时，批次结束后才会把这些剩余者送到该批最后一次传送的站位。补位逻辑本身早于 1.2.2，1.2.2 才为它加上开关并默认关闭。**非必要情况不建议开启**，以免把不该进入该区域的生还者拖过去。
+
+相机相关开关对应关系：
+
+| 功能 | 主开关 | 专属开关 | 说明 |
+|---|---|---|---|
+| 开场同角色共用相机补绑 | `dual_targets` | `borrow_positions` | 两个都为 1 才补绑；`camera 0` 不影响；`enable 0` 全部关闭 |
+| 非开场反向 `!role` 相机（主人/客人/断开接管） | `dual_targets` | `camera` | 两个都为 1 才生效；`borrow_positions 0` 不影响 |
+| 站位借用（ForceSurvivorPositions） | `dual_targets` | `borrow_positions` | 反向/超 8 人命名站位借用；不受 `camera` 影响 |
 
 开源包默认 cfg 生成路径：
 
@@ -242,8 +262,10 @@ Windows 签名只匹配 **2243** 版 `server.dll`；游戏更新后需要重新�
    - 原生 L4D2 占槽、L4D1 镜像；`FindEntityByName`、传送、镜头、站位按对位生效；
    - `!nick` 等同帧重入只截断本帧，下一帧恢复。
 3. **相机开关**：
-   - `l4d2_slotmirror_camera 0`：站位/传送镜像仍生效，相机不参与；
+   - `l4d2_slotmirror_camera 0`：站位/传送镜像仍生效，反向相机逻辑不参与；开场同角色共用站位的相机补绑仍会执行；
    - `l4d2_slotmirror_camera 1`：对位者跟随相机演出，结束后视角/控制/视图模型正常。
+   - `l4d2_slotmirror_dual_targets 0`：开场相机补绑和非开场反向相机都不参与；
+   - `l4d2_slotmirror_borrow_positions 0`：开场相机补绑关闭；非开场反向 `!role` 相机仍由 `camera` 控制。
 4. **站位借用开关**：
    - `l4d2_slotmirror_borrow_positions 0`：关闭借用，检查是否回退到旧表现（可能重新落入无名备用位）。
 5. **纯 L4D2 / 纯 L4D1 队**：
@@ -253,6 +275,13 @@ Windows 签名只匹配 **2243** 版 `server.dll`；游戏更新后需要重新�
 
 ## 更新摘要
 
+- **1.2.17**：收尾审计：移除未使用的 `g_iCameraPendingExtra` 与重复的 `g_iCameraExtraPlayer`，修正相机/交接/清理等过期注释；补齐 cvar 门控——开场补绑跟随 `dual_targets` + `borrow_positions`（含交接与下一帧应用），反向相机会话跟随 `dual_targets` + `camera`（含 `SetViewEntity` 保持、下一帧应用、断开/实体销毁兜底）；开场窗口内的 `!role` 相机不再落入反向路径；关闭开关时先移除插件观看者并取消 pending，再放行原生 Enable（避免误重置新目标）；总开关关闭、开场结束回调和插件卸载也会释放观看者与控制锁。
+- **1.2.16**：修正开场结束清理日志的重复计数：按实际被恢复的观看者计数、槽位/已知相机去重，已清理完的兜底不再打印。
+- **1.2.15**：非开场反向 `!role` 相机加入主人/客人会话：主人=地图角色方当前存活、客人=对位方当前存活；客人/主人闲置接管按当前队伍重解析；`Disable` 后一帧无 `Enable` 才结束；主人断开/被踢时提升客人为主人或安全关闭相机；`OnEntityDestroyed` 清理被销毁相机/主人实体；开场相机增加“原主人仍在原站位则不被客人抢走”的粘性，并在主人断开时提升客人/安全结束。
+- **1.2.14**：开场相机状态机重做：以 `m_positionEntity` 站位分组代替过期角色数组；交接时保留相机站位角色、按引擎新目标切换并下一帧按站位重算；接入 `L4D_OnFinishIntro` / `L4D_OnReleaseSurvivorPositions` 真正结束事件；结束时扫描所有相机观看者并逐个恢复；交接瞬间加控制锁并在真正结束时统一解锁，修复玩家卡相机与瞬间可攻击问题；新增兜底清理定时器（带代次防跨地图）。
+- **1.2.13**：修复玩家闲置/接管时 `SurvivorReplacement::Restore` 的临时 `Disable→Enable` 被误判为开场结束的问题：挂起清理、同帧接管目标并保留额外观看者；修复 `Hook_SetViewEntity_Pre` 对 `NULL` 参数调用 `DHookGetParam` 抛出的 `Trying to get value for null pointer` 异常，空视角改为重定向回相机；补充断线清理。
+- **1.2.12**：开场镜头同角色共享相机补绑扩展到 L4D1/L4D2 全部朝向：覆盖 `SetViewControl` 空目标 Enable 与直接 `!role` Enable，并支持同角色 2 人以上共用同一台 `point_viewcontrol_survivor`；相机目标优先给同角色人类玩家（无人类时给槽位 owner），其余同角色生还者作为额外观看者，由插件管理 `SetViewEntity` 与 `Disable` 清理。该补绑不受 `l4d2_slotmirror_camera` 开关限制。
+- **1.2.11**：修复 L4D1 开场同角色共用站位时只有最后一名生还者进入相机的问题（1.2.12 扩展为双世代通用）。
 - **1.2.10**：地图世代改由插件自己的 `CTerrorGameRules::GetMissionInfo` + `KeyValues::GetInt` SDKCall 读取，不再调用 Left4DHooks 的 `L4D2_GetSurvivorSetMap`，彻底规避其 `GetMissionInfo address not available` 异常；需同步更新 gamedata。
 - **1.2.9**：`L4D2_GetSurvivorSetMap` 改为等待 `L4D_HasMapStarted` 就绪后再读取，避免 Left4DHooks 地址未就绪时抛异常；新增 `OnMapEnd` 清理运行态，避免换图时残留计时器或相机状态操作旧实体。
 - **1.2.8**：调整 `batch_fill` 描述并明确“非必要不建议开启”；README 补充早期无名站位清理误判 `SurvivorName`/`targetname` 的教训。

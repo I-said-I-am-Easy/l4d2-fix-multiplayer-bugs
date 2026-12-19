@@ -8,9 +8,21 @@
 
 Plugin: `l4d2_survivor_slot_mirror.smx` | Source: `l4d2_survivor_slot_mirror.sp` | gamedata: `l4d2_survivor_slot_mirror.txt`
 
-Current version: **1.2.10**
+Current version: **1.2.17**
 
 > **1.2.x highlight: more reliable guardian cameo detection.** Guardian occupancy is determined directly from live team 4 guardian clients and their `m_survivorCharacter`, not guessed from map generation, entity names, or spawn-point configuration. Roles occupied by a guardian are left untouched by reverse slot/camera/position logic, and team 2 L4D1 survivors are not mistaken for guardians.
+
+> **1.2.11 / 1.2.12 fix: fixed intro camera view on L4D1 and L4D2 maps.** With `dual_targets=1`, a native survivor and a borrowed counterpart of the same role share one named position. The engine's `CSurvivorPosition::InputSetViewControl` only enables `point_viewcontrol_survivor` for the position's last recorded `m_hPlayer`, so other survivors sharing that role (often the human player, e.g. Bill on c7m1_docks or Nick on c2m1_highway) never receive the intro camera; the symptom is "the player is in the position/camera state, but the view stays fixed and the cinematic disappears". 1.2.11 only covered L4D1 forward maps; 1.2.12 covers both L4D1/L4D2 `SetViewControl` empty-target enables and direct `Enable !role` selector enables, and puts the other survivors of the same role into the same `point_viewcontrol_survivor`: the camera target prefers the human player of that role (or the slot owner when there is no human), while the other same-role survivors (including the map's original `m_hPlayer`) are added as extra viewers and restored on `Disable`. This binding follows `dual_targets` / `borrow_positions` and is not disabled by `camera 0`.
+>
+> **1.2.13 fix: idle/takeover handoff and `SetViewEntity(NULL)` exception.** When a L4D2 player goes idle, `GoAwayFromKeyboard → ReplaceWithBot → SurvivorReplacement::Restore` disables the same `point_viewcontrol_survivor` for the old player and enables it for the new player in the same tick, handing over `m_hViewEntity` / `m_positionEntity`. 1.2.12 treated the temporary `Disable` as the end of the intro, cleaned extra viewers early and logged an end; the camera was actually re-enabled for the replacement player in the same tick. 1.2.13 defers cleanup by one frame, and if an `Enable` arrives it transfers the pairing to the new target (new bot/player) and keeps extra viewers; only a real disable with no re-enable is cleaned and logged as the end. `Hook_SetViewEntity_Pre` now checks `DHookIsNullParam` before `DHookGetParam`, fixing `Trying to get value for null pointer` from `SetViewEntity(NULL)`; a null view reset is redirected back to the camera so extra viewers are not dropped during idle takeover. Disconnect cleanup was also added.
+>
+> **1.2.14 fix: reworked camera state machine for multiple players and repeated takeovers.** 1.2.13 still used stale role arrays when a handoff happened and only cleaned viewers recorded in the slot: with multiple borrowed-position players idling/joining/taking over, camera targets could cross, old targets could be left in camera (e.g. Louis stuck) and control could be released for a moment during handoff. 1.2.14 now: (1) groups by `m_positionEntity` (`info_survivor_position`, reading `m_iszSurvivorName`) instead of stale character roles; (2) preserves the camera's position role during handoff, switches only the target, and recomputes extra viewers from the position next frame; (3) uses `L4D_OnFinishIntro` / `L4D_OnReleaseSurvivorPositions` as true intro-end events, scans **all** clients still viewing a camera on end and restores each, not just the recorded slot list; (4) locks control for old target/new target/viewers during handoff (tracked per camera, released at true end/Release), eliminating the momentary "leave camera and attack" window.
+>
+> **1.2.15 fix: non-intro owner/guest camera sessions and owner loss handling.** Third-party map cinematics (e.g. the msd3_square tank sequence) use `!role` survivor cameras outside the intro. 1.2.14 still used the old path for them: any `Disable` immediately reset the guest and logged an end, and the camera owner was not tracked. 1.2.15 maintains an **owner/guest** session for these cameras: owner = current alive survivor on the map-role side, guest = current alive counterpart; guest idle/takeover no longer steals the owner, and owner/guest changes are resolved from the current team next frame; a `Disable` is an end only if no `Enable` arrives in the next frame; when the owner disconnects/is kicked, a guest is promoted to owner so the camera continues (or the camera is safely disabled if no guest), preventing the engine's `m_hTargetEnt` from dangling; `OnEntityDestroyed` releases all viewers when the camera/owner entity is destroyed. Intro cameras also keep the old owner while it remains at its position and promote a guest/safely end when the owner disconnects.
+>
+> **1.2.16 fix: cleanup log counting.** 1.2.15 double-counted the "slot list + known intro camera list" during `ReleaseSurvivorPositions` and logged the fallback cleanup again 0.35s later, producing misleading lines such as "cleaned 8" followed by "fallback cleaned 4"; recovery behavior itself was correct. 1.2.16 counts only viewers actually removed from a camera, deduplicates cameras, and does not log the fallback when nothing remains.
+>
+> **1.2.17 final audit.** Removed unused camera state `g_iCameraPendingExtra` and redundant `g_iCameraExtraPlayer`, and fixed stale camera comments. Completed cvar gating: intro camera binding follows `dual_targets` + `borrow_positions` (including handoff and next-frame apply); reverse camera sessions follow `dual_targets` + `camera` (including the `SetViewEntity` hold, next-frame apply, and disconnect/entity-destroyed fallbacks). A `!role` camera inside the intro window no longer falls through into the reverse-camera path; when a switch is turned off, plugin sessions/pending state are cleaned before the map's native `Enable` runs, so the new native target is not mistakenly reset; the master switch being off, intro-end callbacks, and plugin unload still release viewers and control locks. The open-source package keeps the default cfg path and strictly separates English/Chinese files.
 
 ---
 
@@ -109,14 +121,22 @@ Controlled by `l4d2_slotmirror_borrow_positions` (default 1).
 |---|---|---|
 | `l4d2_slotmirror_enable` | `1` | Master switch (0: off \| 1: on) |
 | `l4d2_slotmirror_debug` | `0` | Debug logging (0: off \| 1: on) |
-| `l4d2_slotmirror_dual_targets` | `1` | Master switch for camera/position mirroring (0: disable all mirroring) |
-| `l4d2_slotmirror_camera` | `1` | Camera features (counterpart viewing, hold on idle takeover, cleanup on end); 0 disables only camera logic |
-| `l4d2_slotmirror_borrow_positions` | `1` | Borrow named positions for counterparts/extra copies beyond 8 (0: off; may fall back to unnamed positions) |
+| `l4d2_slotmirror_dual_targets` | `1` | Master switch for camera/position counterpart mapping (0: disable intro camera binding, reverse camera, and position counterpart mapping) |
+| `l4d2_slotmirror_camera` | `1` | Counterpart viewing, hold on idle takeover, cleanup on end in reverse maps; 0 disables reverse camera logic (intro camera binding for shared same-role positions still runs) |
+| `l4d2_slotmirror_borrow_positions` | `1` | Borrow named positions for counterparts/extra copies beyond 8, and enable intro camera binding for shared same-role positions (0: off; may fall back to unnamed positions) |
 | `l4d2_slotmirror_batch_fill` | `0` | After a teleport batch, fill survivors that were neither directly targeted by the map nor covered by counterpart mirroring to the batch's last position (0: off, avoids dragging the team \| 1: on (not recommended unless necessary)) |
 
 > **Batch filling vs counterpart mirroring**
 > Normal `mirror queued` / `mirror executing` logs are counterpart mirroring: when the map teleports a character, the plugin sends its L4D1/L4D2 counterpart to the same position; this is not controlled by `batch_fill`.
 > `batch_fill` only handles survivors that were neither directly teleported by the map nor covered by counterpart mirroring. When enabled, after the batch ends these remaining survivors are sent to the batch's last teleport position. The fill behavior itself predates 1.2.2; 1.2.2 added the cvar and turned it off by default. **It is not recommended unless necessary**, as it may drag survivors into an area they should not enter.
+
+Camera switch mapping:
+
+| Feature | Master switch | Dedicated switch | Notes |
+|---|---|---|---|
+| Intro shared same-role camera binding | `dual_targets` | `borrow_positions` | Requires both to be 1; `camera 0` does not affect it; `enable 0` disables everything |
+| Non-intro reverse `!role` camera (owner/guest, disconnect takeover) | `dual_targets` | `camera` | Requires both to be 1; `borrow_positions 0` does not affect it |
+| Position borrowing (ForceSurvivorPositions) | `dual_targets` | `borrow_positions` | Named-position borrowing for reverse/extra survivors; unaffected by `camera` |
 
 Default cfg path in the open-source package:
 
@@ -246,8 +266,10 @@ Test environment:
    - native L4D2 owns slots, L4D1 is mirrored; `FindEntityByName`, teleports, camera and positions work by counterpart;
    - same-frame bursts of `!nick` are truncated only for the current frame and recover next frame.
 3. **Camera switch**:
-   - `l4d2_slotmirror_camera 0`: position/teleport mirroring still works, camera is untouched;
+   - `l4d2_slotmirror_camera 0`: position/teleport mirroring still works, reverse camera logic is off, and intro shared-position camera binding still runs;
    - `l4d2_slotmirror_camera 1`: the counterpart follows the camera sequence, and view/control/viewmodel are restored afterwards.
+   - `l4d2_slotmirror_dual_targets 0`: neither intro camera binding nor non-intro reverse camera logic runs;
+   - `l4d2_slotmirror_borrow_positions 0`: intro camera binding is off; non-intro reverse `!role` cameras are still controlled by `camera`.
 4. **Borrow switch**:
    - `l4d2_slotmirror_borrow_positions 0`: borrowing is disabled; verify whether old fallback behavior returns.
 5. **Pure L4D2 / pure L4D1 teams**:
@@ -257,6 +279,13 @@ Test environment:
 
 ## Changelog Summary
 
+- **1.2.17**: final audit: removed unused `g_iCameraPendingExtra` and redundant `g_iCameraExtraPlayer`, and fixed stale camera/handoff/cleanup comments; completed cvar gating — intro camera binding follows `dual_targets` + `borrow_positions` (including handoff and next-frame apply), reverse camera sessions follow `dual_targets` + `camera` (including `SetViewEntity` hold, next-frame apply, and disconnect/entity-destroyed fallbacks); a `!role` camera inside the intro window no longer falls into the reverse path; when a switch is turned off, plugin viewers/pending state are cleaned before the native `Enable` runs (avoiding a reset of the new native target); master-off, intro-end callbacks, and plugin unload also release viewers and control locks.
+- **1.2.16**: fixed duplicate counting in intro cleanup logs: count viewers actually restored, deduplicate slot/known cameras, and suppress the fallback log when nothing remains.
+- **1.2.15**: added owner/guest sessions for non-intro reverse `!role` cameras: owner = current alive map-role survivor, guest = current alive counterpart; owner/guest idle handoffs resolve from the current team; a `Disable` followed by no `Enable` next frame is a true end; owner disconnect/kick promotes a guest to owner or safely disables the camera; `OnEntityDestroyed` cleans destroyed camera/owner entities; intro cameras keep the old owner when it remains at its position and promote guest/safe end on owner disconnect.
+- **1.2.14**: reworked the intro camera state machine: group by `m_positionEntity` instead of stale role arrays; keep the camera position role and transfer targets on handoff, recomputing extras from position next frame; hook `L4D_OnFinishIntro` / `L4D_OnReleaseSurvivorPositions` as true end events; scan and restore every camera viewer on end; lock control during handoff and release at true end, fixing stuck players and momentary attack windows; added a generation-guarded fallback cleanup timer.
+- **1.2.13**: fixed player idle/takeover `SurvivorReplacement::Restore` `Disable→Enable` handoff being treated as the intro ending: defer cleanup, transfer the target and keep extra viewers on same-tick re-enable; fixed `Trying to get value for null pointer` in `Hook_SetViewEntity_Pre` when `SetViewEntity(NULL)` is called by checking `DHookIsNullParam` and redirecting null views back to the camera; added disconnect cleanup.
+- **1.2.12**: generalized the shared intro-camera fix to both L4D1/L4D2 directions: handles `SetViewControl` empty-target enables and direct `!role` enables, and supports two or more survivors sharing one `point_viewcontrol_survivor`; the camera target prefers the human player of that role (or the slot owner when there is no human), the remaining same-role survivors are extra viewers managed by the plugin for `SetViewEntity` and `Disable` cleanup. This binding is not disabled by `l4d2_slotmirror_camera`.
+- **1.2.11**: fixed L4D1 intro shared-position cases where only the last assigned survivor received the camera (1.2.12 generalizes it to both generations).
 - **1.2.10**: map generation is now read by the plugin's own `CTerrorGameRules::GetMissionInfo` + `KeyValues::GetInt` SDKCall instead of Left4DHooks' `L4D2_GetSurvivorSetMap`, avoiding its `GetMissionInfo address not available` exception; update gamedata together with the plugin.
 - **1.2.9**: `L4D2_GetSurvivorSetMap` now waits for `L4D_HasMapStarted` before reading, avoiding exceptions when Left4DHooks addresses are not ready; added `OnMapEnd` runtime cleanup so stale timers/camera state do not touch entities during map transitions.
 - **1.2.8**: updated the `batch_fill` description to state it is not recommended unless necessary; documented the early unnamed-position cleanup mistake around `SurvivorName`/`targetname` in the README.

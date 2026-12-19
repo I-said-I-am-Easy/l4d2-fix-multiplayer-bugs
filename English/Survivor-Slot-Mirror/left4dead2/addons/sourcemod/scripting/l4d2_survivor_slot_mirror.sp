@@ -4,7 +4,7 @@
  * ============================================================================
  *
  * Author    : DeepSeek | Easy
- * Version   : 1.2.10
+ * Version   : 1.2.17
  * Requires  : dhooks, sdktools, left4dhooks
  *
  * ----------------------------------------------------------------------------
@@ -39,8 +39,8 @@
  *  Forward (L4D1 maps only, survivor_set=1):
  *    The map uses L4D1 character selectors while the team contains L4D2 characters (or a mix):
  *      1) GetPlayerByCharacter maps a missing L4D1 character to its L4D2 counterpart survivor;
- *      2) after TeleportToSurvivorPosition fires, teleport another survivor to the same position
- *         a second time by counterpart pairing;
+ *      2) after TeleportToSurvivorPosition fires, teleport another survivor
+ *         to the same position a second time by counterpart pairing;
  *      3) (optional, off by default) fill survivors not covered within 0.75 s to the last position,
  *         enabled with l4d2_slotmirror_batch_fill 1; full-team filling is off by default;
  *      4) during ForceSurvivorPositions, GetCharacterDisplayName maps L4D2
@@ -83,25 +83,47 @@
  *         Note that reverse slot assignment prefers native characters: with 8 characters, L4D1 counterparts do not own slots
  *         and are not directly hit by single-target selectors (teleports mirror per item 4, cameras per item 8).
  *      8) with 8 characters or more than 8 players, mirror single-target actions:
- *         · Camera: no entity cloning. When the map sends Enable to point_viewcontrol_survivor,
- *           the next frame uses the real CSurvivorCamera::InputEnable/Enable to put the L4D1 counterpart
- *           into the same camera (m_hViewEntity, control state, FOV, and internal flags match native),
- *           then the original input returns the camera target to native L4D2; when the original camera receives Disable,
- *           the counterpart is restored immediately through real engine paths
- *           (SetViewEntity(NULL)/EnableControl(true)/ShowViewModel(true)), without depending on whether the camera entity is destroyed later.
- *           If idle takeover/view reset happens mid-scene, CBasePlayer::SetViewEntity is intercepted to point back to the camera. Each
- *           Enable dynamically checks the current team, so survivors added mid-scene also work. Camera logic can be disabled separately
- *           with l4d2_slotmirror_camera 0.
+ *         · Camera: no entity cloning. Two cases are handled: "intro camera shared by same-role survivors" and "non-intro reverse !role
+ *           cameras"; see the two notes below. If idle takeover/view reset happens mid-scene,
+ *           CBasePlayer::SetViewEntity is intercepted to point back to the camera (including the null-argument
+ *           handling of SetViewEntity(NULL)). Each Enable dynamically checks the current team, so survivors added mid-scene also work.
  *         · ForceSurvivorPositions position borrowing: the engine's CDirector::OnForceSurvivorPositions
  *           matches positions with a SurvivorName by GetCharacterDisplayName; unmatched
  *           survivors fall in order into positions with no SurvivorName (even if they have a targetname).
  *           With 8 characters, unassigned L4D1 counterparts return the primary slot's display name; with more than 8 players,
  *           extra copies of the same character borrow their own character name, and opposite-generation copies borrow the counterpart; thus
- *           all match named positions and avoid unnamed fallback positions (saltwell_3_d's
+ *           all match named positions and avoid the map's unnamed fallback (saltwell_3_d's
  *           teleport_survivor_stakes_temp* are positions without a SurvivorName, which previously
  *           put L4D1 directly into the Easter egg area). Enabled by default on all maps
  *           (l4d2_slotmirror_borrow_positions 1); setting it to 0 disables position borrowing,
  *           and counterparts/players beyond 8 may fall into unnamed fallback positions again.
+ *         · When intro positions are shared by several survivors of the same character (1.2.11+, both L4D1 and L4D2): the engine's
+ *           CSurvivorPosition::InputSetViewControl enables point_viewcontrol_survivor only for the
+ *           last-recorded m_hPlayer of the position; other survivors of the same character
+ *           (often the players themselves) get no intro camera, leaving a frozen view and making the intro scene disappear.
+ *           Within the camera binding window after ForceSurvivorPositions, this plugin uses
+ *           m_positionEntity (info_survivor_position) instead of the easily stale role array
+ *           as the grouping basis for "same position/same camera"; the camera target prefers a human
+ *           player at the same position, then the real CSurvivorCamera::Enable puts other same-position survivors into the camera.
+ *           When an L4D2 player goes idle/is taken over, the engine's SurvivorReplacement::Restore
+ *           first Disables the old target then Enables the new target on the same camera, handing over m_hViewEntity and
+ *           m_positionEntity; this is a handoff, not a camera end: on Disable the old
+ *           target's control is locked immediately, and on Enable the camera position role is kept, the target is switched, and the next frame
+ *           recomputes extra viewers from m_positionEntity.
+ *           The real end is determined by L4D_OnFinishIntro / L4D_OnReleaseSurvivorPositions
+ *           and CSurvivorCamera::Disable after the intro ends; on end, all clients still
+ *           viewing that camera (not just those recorded in the slot) are restored one by one and their control locks released, avoiding
+ *           players getting stuck in the camera. All control locks are recorded per camera and released together at the end.
+ *           This binding is controlled by dual_targets + borrow_positions and is not affected by the camera switch.
+ *         · Non-intro reverse !role cameras (for example tank scenes on custom maps):
+ *           CSurvivorCamera has only one owner, m_hPlayer/m_hTargetEnt; other viewers are merely
+ *           each client's own m_hViewEntity. The plugin maintains an "owner/guest" session: the owner is the currently alive survivor
+ *           on the map-role side, and the guest is from the counterpart side; a guest going idle/taken over does not steal the owner, while
+ *           the owner going idle/taken over resolves a new owner from the current team. After camera Disable, a real end is recognized only when
+ *           the next frame has no Enable, which clears all viewers; when the owner disconnects/is kicked, the guest is promoted to the new owner to keep
+ *           playback going (without a guest the camera is safely closed), avoiding a dangling m_hTargetEnt; when the camera entity is
+ *           killed/destroyed, OnEntityDestroyed releases all viewers immediately. This session is controlled by
+ *           dual_targets + camera.
  *
  *  ★ All mirroring logic handles only the survivor team (team 2).
  *    L4D2 map guardians/cameo bots belong to team 4; the plugin does not modify their character resolution,
@@ -123,7 +145,7 @@
  *  l4d2_slotmirror_enable   0/1  master switch (default 1)
  *  l4d2_slotmirror_debug    0/1  debug logging (default 0)
  *  l4d2_slotmirror_dual_targets 0/1 master switch for camera/position counterpart mirroring in reverse multi-character mode (default 1)
- *  l4d2_slotmirror_camera 0/1 counterpart camera viewing/idle-takeover hold/end restore in reverse multi-character mode (default 1; 0 disables all camera logic)
+ *  l4d2_slotmirror_camera 0/1 counterpart camera viewing/idle-takeover hold/end restore in reverse multi-character mode (default 1; 0 disables reverse camera logic; intro same-role shared camera binding is not affected by this switch)
  *  l4d2_slotmirror_borrow_positions 0/1 counterparts/players beyond 8 borrow the primary slot's SurvivorName position (0: off | 1: on, default 1)
  *  l4d2_slotmirror_batch_fill 0/1 at batch end, fill survivors not hit by the map and not covered by mirroring to the batch's last position (default 0; 1 is not recommended unless necessary)
  *
@@ -160,10 +182,11 @@
 #include <sourcemod>
 #include <dhooks>
 #include <sdktools>
+#include <sdkhooks>
 #include <entity>
 #include <left4dhooks>
 
-#define PLUGIN_VERSION  "1.2.10"
+#define PLUGIN_VERSION  "1.2.17"
 
 #define LOG_TAG         "[SlotMirror]"
 #define TEAM_SURVIVOR   2
@@ -181,6 +204,9 @@
 #define CANCEL_BURST_SAME_TICK    4   // same-frame CancelCurrentScene repeats on one target before fast suppression
 #define CANCEL_BURST_MUTE_TICKS   60  // fast-suppression duration (ticks)
 #define CAMERA_MIRROR_MAX 4096        // max entries for counterpart camera arrays (L4D2 entity count < 2048)
+#define INTRO_CAMERA_SLOTS       16   // intro ForceSurvivorPositions camera pairing slots
+#define INTRO_CAMERA_MAX_EXTRAS  16   // max same-role counterpart viewers added per intro camera
+#define INTRO_CAM_DUMMY_TARGET   "__slotmirror_intro_view__"  // entity not found, InputEnable falls back to activator
 
 ConVar g_cEnable;
 ConVar g_cDebug;
@@ -241,19 +267,54 @@ int    g_iRoleOwner[MAX_SURV_CHAR];
 int    g_iClientRole[MAXPLAYERS + 1];
 int    g_iMirrorRole[MAXPLAYERS + 1]; // unassigned L4D1/L4D2 counterpart survivor → its counterpart map role
 
-// Survivor camera counterpart viewing: camera entity → L4D1 counterpart player additionally viewing that camera.
-// The real CSurvivorCamera::Enable puts the counterpart player into camera state (m_hViewEntity, etc.);
-// the original camera still follows the native target per map logic; on Disable, engine CBasePlayer paths immediately clean up
-// the counterpart player (view, control, viewmodel), without depending on whether the camera entity still exists.
-int    g_iCameraExtraPlayer[CAMERA_MIRROR_MAX];
+// Extra camera viewers and reverse camera owner/guest session:
+//   g_iCameraForExtra[client] = camera entity the client is currently viewing (intro same-role guest
+//                               or reverse camera counterpart guest)
+// The real CSurvivorCamera::Enable puts viewers into camera state (m_hViewEntity, etc.);
+// on end/disconnect cleanup, engine CBasePlayer paths restore view, control, and viewmodel without depending on
+// whether the camera entity still exists afterwards. Full reverse camera owner/guest state is in g_iRevCam* below.
 int    g_iCameraForExtra[MAXPLAYERS + 1]; // counterpart player → camera entity it is viewing
 int    g_iCameraPendingRole[CAMERA_MIRROR_MAX];  // counterpart role to receive real camera state next frame, -1 = none
-int    g_iCameraPendingExtra[CAMERA_MIRROR_MAX];
 int    g_iCameraOverrideRole = -1;        // one-shot FindEntityByName override used for internal Enable
 int    g_iCameraOverrideOwner;
 bool   g_bCameraEnableGuard;              // this plugin is internally sending Enable/Disable (avoid re-pairing)
-bool   g_bCameraCleanup;                  // allow SetViewEntity to rebind during cleanup
+bool   g_bCameraCleanup;                  // skip SetViewEntity redirection during cleanup so the view is not changed back to the camera
 bool   g_bCameraPendingScheduled;
+
+// General (non-intro) reverse !role camera session:
+//   g_iRevCamOwner  = the "owner" corresponding to the map selector (native role side; the guest can be promoted when the owner disappears)
+//   g_iRevCamGuest  = the "guest" added into the same camera by this plugin (counterpart role side)
+// The engine's m_hPlayer recognizes only one owner; the guest is merely the client's own m_hViewEntity.
+int    g_iRevCamRole[CAMERA_MIRROR_MAX];
+int    g_iRevCamOwner[CAMERA_MIRROR_MAX];
+int    g_iRevCamGuest[CAMERA_MIRROR_MAX];
+bool   g_bRevCamPendingCleanup[CAMERA_MIRROR_MAX];
+bool   g_bRevCamPromoted[CAMERA_MIRROR_MAX]; // guest took over the camera after the original owner disappeared
+bool   g_bRevCamCleanupScheduled;
+
+// After intro positions are mirrored/borrowed, several same-role survivors share one info_survivor_position.
+// The engine's CSurvivorPosition::InputSetViewControl sends camera Enable only to the position's last-recorded m_hPlayer;
+// other same-role survivors that got overwritten (often the players themselves) do not enter
+// point_viewcontrol_survivor, leaving the intro animation stuck on a fixed view.
+// For each intro camera, the original m_hPlayer + other same-role survivors at the same position are recorded;
+// next frame they are sent into the same camera, and finally the camera target is restored to the original m_hPlayer.
+int    g_iIntroCamEntity[INTRO_CAMERA_SLOTS];
+int    g_iIntroKnownCam[INTRO_CAMERA_SLOTS]; // cameras seen in this intro; end fallback cleans only these
+int    g_iIntroKnownCamCount;
+int    g_iIntroCamOriginal[INTRO_CAMERA_SLOTS];
+int    g_iIntroCamRole[INTRO_CAMERA_SLOTS];
+int    g_iIntroCamPosition[INTRO_CAMERA_SLOTS]; // info_survivor_position entity (grouping basis for the same position)
+int    g_iIntroCamExtras[INTRO_CAMERA_SLOTS][INTRO_CAMERA_MAX_EXTRAS];
+int    g_iIntroCamExtraCount[INTRO_CAMERA_SLOTS];
+bool   g_bIntroCamPending[INTRO_CAMERA_SLOTS];
+bool   g_bIntroCamPendingCleanup[INTRO_CAMERA_SLOTS]; // after Disable, wait one frame to confirm whether it is only a player/bot takeover handoff
+bool   g_bIntroCamScheduled;
+bool   g_bIntroCamCleanupScheduled;
+bool   g_bIntroActive;                 // after ForceSurvivorPositions and before FinishIntro/Release
+bool   g_bIntroFinishFallbackScheduled;
+int    g_iIntroEndSeq;                 // generation of the intro-end fallback timer, preventing cross-map cleanup
+int    g_iIntroLockCamera[MAXPLAYERS + 1]; // camera for which this plugin holds a control lock for intro protection (0 = not locked)
+float  g_fIntroCameraWindow;
 
 static const char g_sCharacterNames[MAX_SURV_CHAR][] = {
     "Nick", "Rochelle", "Coach", "Ellis",
@@ -338,11 +399,11 @@ public void OnPluginStart()
                              "=== Debug logging (0: off | 1: on) === ", FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cDualTargets = CreateConVar("l4d2_slotmirror_dual_targets", "1",
-                                  "=== Master switch for camera/position mirroring in reverse multi-character mode (0: off | 1: on) === ",
+                                  "=== Master switch for camera/position counterpart mirroring (intro same-role shared camera binding + reverse camera/positions; 0: off | 1: on) === ",
                                   FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBorrowPositions = CreateConVar("l4d2_slotmirror_borrow_positions", "1",
-                                      "=== Borrow the primary slot's SurvivorName positions during ForceSurvivorPositions for unassigned/>8 counterparts (0: off | 1: on, default) === ",
+                                      "=== Borrow the primary slot's SurvivorName positions during ForceSurvivorPositions for unassigned/>8 counterparts, and enable intro same-role shared camera binding (0: off | 1: on, default) === ",
                                       FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cBatchFill = CreateConVar("l4d2_slotmirror_batch_fill", "0",
@@ -350,7 +411,7 @@ public void OnPluginStart()
                                 FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     g_cCamera = CreateConVar("l4d2_slotmirror_camera", "1",
-                             "=== Counterpart camera viewing / hold on idle takeover / restore on end in reverse multi-character mode (0: off | 1: on, default) === ",
+                             "=== Counterpart camera viewing / hold on idle takeover / restore on end in reverse multi-character mode (0: disables reverse camera logic; intro same-role shared-position binding is still performed | 1: on, default) === ",
                              FCVAR_NOTIFY, true, 0.0, true, 1.0);
 
     AutoExecConfig(true, "l4d2_survivor_slot_mirror");
@@ -601,10 +662,10 @@ public void OnPluginStart()
         PrintToServer("%s hooked CSceneEntity::FindNamedEntity (scene actor fallback to slot survivor)", LOG_TAG);
     }
 
-    // ★ With 8 characters in reverse mode, the map's point_viewcontrol_survivor Enable can only hit
-    //   the native L4D2 target. No entity is cloned here: next frame, the counterpart player goes through the real
-    //   CSurvivorCamera::Enable (setting m_hViewEntity/control state), while the original camera still ends up
-    //   pointing at the native target; on Disable, the next frame runs the real Disable to clean up the counterpart player.
+    // ★ Camera hooks: InputEnable handles intro same-role shared camera binding and reverse !role
+    //   camera owner/guest handoff; Disable waits one frame to distinguish handoff from real end; SetViewEntity
+    //   keeps the guest view from being cleared by idle/character switch. All bindings go through the real
+    //   CSurvivorCamera::Enable, without cloning camera entities.
     g_hDH_CameraInputEnable = DHookCreateDetour(Address_Null, CallConv_THISCALL,
                                                 ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_CameraInputEnable == null
@@ -679,6 +740,17 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    // Release camera viewers and intro control locks when the plugin is unloaded/reloaded, so players do not stay in a camera or become unable to act.
+    if (g_bActiveMap)
+    {
+        CleanupAllIntroCamerasAndUnlock();
+        for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+        {
+            if (g_iRevCamRole[camera] >= 0 || g_bRevCamPendingCleanup[camera])
+                CleanupReverseCameraViewers(camera);
+        }
+    }
+
     if (g_hDH_InputTeleport != null)
         DHookDisableDetour(g_hDH_InputTeleport, true, Hook_InputTeleportPost);
 
@@ -723,6 +795,237 @@ public void OnMapEnd()
     ResetRuntimeState();
 }
 
+void DetachClientForDisconnect(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+    if (IsClientInGame(client))
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(client);
+        g_bCameraCleanup = false;
+    }
+    g_iCameraForExtra[client] = 0;
+    g_iIntroLockCamera[client] = 0;
+}
+
+public void OnClientDisconnect(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (!g_bActiveMap)
+    {
+        g_iCameraForExtra[client] = 0;
+        g_iIntroLockCamera[client] = 0;
+        return;
+    }
+
+    bool introBindEnabled = IsIntroCameraBindEnabled();
+    bool reverseCamEnabled = IsReverseCameraEnabled();
+
+    // Intro cameras
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        int camera = g_iIntroCamEntity[slot];
+        if (camera <= 0)
+            continue;
+
+        int owner = g_iIntroCamOriginal[slot];
+        bool isExtra = false;
+        int extraCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < extraCount; i++)
+        {
+            if (g_iIntroCamExtras[slot][i] == client)
+            {
+                isExtra = true;
+                break;
+            }
+        }
+
+        if (owner == client)
+        {
+            if (!introBindEnabled || !g_bIntroActive || g_bIntroCamPendingCleanup[slot])
+            {
+                EndIntroCameraSafely(slot);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s intro camera feature disabled/ended, owner disconnected: camera=%d ended safely",
+                                  LOG_TAG, camera);
+                continue;
+            }
+
+            int newOwner = FindPromotableIntroExtra(slot, client);
+            if (newOwner > 0 && PromoteIntroCameraOwner(slot, newOwner))
+            {
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s intro camera owner disconnected: camera=%d promoted guest %s=%d to new owner",
+                                  LOG_TAG, camera,
+                                  IsFakeClient(newOwner) ? "bot" : "player", newOwner);
+            }
+            else
+            {
+                EndIntroCameraSafely(slot);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s intro camera owner disconnected with no guest: camera=%d ended safely",
+                                  LOG_TAG, camera);
+            }
+        }
+        else if (isExtra)
+        {
+            DetachClientForDisconnect(client);
+            for (int i = 0; i < extraCount; i++)
+            {
+                if (g_iIntroCamExtras[slot][i] == client)
+                    g_iIntroCamExtras[slot][i] = 0;
+            }
+            // Keep the owner; next frame re-collect by position (a takeover bot can be re-added as a guest).
+            if (introBindEnabled && g_bIntroActive && !g_bIntroCamPendingCleanup[slot])
+            {
+                g_bIntroCamPending[slot] = true;
+                if (!g_bIntroCamScheduled)
+                {
+                    g_bIntroCamScheduled = true;
+                    RequestFrame(Frame_ApplyIntroCameraMirror);
+                }
+            }
+        }
+    }
+
+    // Reverse !role camera session
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        int role = g_iRevCamRole[camera];
+        if (role < 0)
+            continue;
+
+        int owner = g_iRevCamOwner[camera];
+        int guest = g_iRevCamGuest[camera];
+        if (owner == client)
+        {
+            if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera]
+                && IsAliveSurvivorClient(guest) && guest != client
+                && PromoteReverseCameraOwner(camera, guest))
+            {
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s camera owner disconnected: camera=%d role=%d promoted guest %s=%d to new owner",
+                                  LOG_TAG, camera, role,
+                                  IsFakeClient(guest) ? "bot" : "player", guest);
+            }
+            else
+            {
+                EndReverseCameraSafely(camera);
+                if (g_cDebug.BoolValue)
+                    PrintToServer("%s camera owner disconnected and cannot continue (no guest/reverse camera disabled): camera=%d role=%d ended safely",
+                                  LOG_TAG, camera, role);
+            }
+        }
+        else if (guest == client)
+        {
+            DetachClientForDisconnect(client);
+            if (g_iRevCamGuest[camera] == client)
+                g_iRevCamGuest[camera] = 0;
+            if (g_iCameraForExtra[client] == camera)
+                g_iCameraForExtra[client] = 0;
+
+            // Keep the owner; if the camera is still playing, re-resolve next frame to re-add a takeover bot as a guest.
+            if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera])
+            {
+                g_iCameraPendingRole[camera] = role;
+                if (!g_bCameraPendingScheduled)
+                {
+                    g_bCameraPendingScheduled = true;
+                    RequestFrame(Frame_ApplyCameraMirror);
+                }
+            }
+        }
+    }
+
+    g_iCameraForExtra[client] = 0;
+    g_iIntroLockCamera[client] = 0;
+}
+
+/**
+ * Precise "camera entity invalidated" signal: when a camera is Killed/deleted, the engine does not clean up guests,
+ * so all viewers must immediately be pulled out of the camera and the session cleared; it also serves as the
+ * final fallback when the owner entity is removed (normally OnClientDisconnect runs first to switch the camera owner/end safely).
+ */
+public void OnEntityDestroyed(int entity)
+{
+    if (!g_bActiveMap || entity <= 0)
+        return;
+
+    int slot = FindIntroCamSlot(entity);
+    if (slot >= 0)
+    {
+        CleanupIntroCameraViewers(entity, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s intro camera entity destroyed: camera=%d, restored all viewers", LOG_TAG, entity);
+        return;
+    }
+
+    if (entity < CAMERA_MIRROR_MAX && g_iRevCamRole[entity] >= 0)
+    {
+        CleanupReverseCameraViewers(entity);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s camera entity destroyed: camera=%d, restored owner/guest", LOG_TAG, entity);
+        return;
+    }
+
+    if (entity > MaxClients)
+        return;
+
+    int client = entity;
+    bool introBindEnabled = IsIntroCameraBindEnabled();
+    bool reverseCamEnabled = IsReverseCameraEnabled();
+
+    // Player entity removed without going through/waiting for OnClientDisconnect: fall back to promoting the guest or ending the camera.
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        int camera = g_iIntroCamEntity[i];
+        if (camera <= 0 || g_iIntroCamOriginal[i] != client)
+            continue;
+        int newOwner = FindPromotableIntroExtra(i, client);
+        if (introBindEnabled && g_bIntroActive && !g_bIntroCamPendingCleanup[i]
+            && newOwner > 0 && PromoteIntroCameraOwner(i, newOwner))
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s camera owner entity destroyed: camera=%d promoted guest %s=%d",
+                              LOG_TAG, camera,
+                              IsFakeClient(newOwner) ? "bot" : "player", newOwner);
+        }
+        else
+        {
+            EndIntroCameraSafely(i);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s camera owner entity destroyed and cannot continue (no guest/intro camera feature disabled): camera=%d ended safely",
+                              LOG_TAG, camera);
+        }
+    }
+
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        if (g_iRevCamRole[camera] < 0 || g_iRevCamOwner[camera] != client)
+            continue;
+        int guest = g_iRevCamGuest[camera];
+        if (reverseCamEnabled && !g_bRevCamPendingCleanup[camera]
+            && IsAliveSurvivorClient(guest) && guest != client
+            && PromoteReverseCameraOwner(camera, guest))
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s camera owner entity destroyed: camera=%d role=%d promoted guest %s=%d",
+                              LOG_TAG, camera, g_iRevCamRole[camera],
+                              IsFakeClient(guest) ? "bot" : "player", guest);
+        }
+        else
+        {
+            EndReverseCameraSafely(camera);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s camera owner entity destroyed and cannot continue (no guest/reverse camera disabled): camera=%d role=%d ended safely",
+                              LOG_TAG, camera, g_iRevCamRole[camera]);
+        }
+    }
+}
+
 void ResetRuntimeState()
 {
     ResetBatch();
@@ -732,18 +1035,42 @@ void ResetRuntimeState()
     g_iSetRetries = 0;
     g_iForcePositionsDepth = 0;
     g_fForcePositionsDeadline = 0.0;
+    g_fIntroCameraWindow = 0.0;
     ClearRoleAssignments();
     for (int i = 0; i < CAMERA_MIRROR_MAX; i++)
     {
-        g_iCameraExtraPlayer[i] = 0;
         g_iCameraPendingRole[i] = -1;
-        g_iCameraPendingExtra[i] = 0;
+        g_iRevCamRole[i] = -1;
+        g_iRevCamOwner[i] = 0;
+        g_iRevCamGuest[i] = 0;
+        g_bRevCamPendingCleanup[i] = false;
+        g_bRevCamPromoted[i] = false;
     }
     g_iCameraOverrideRole = -1;
     g_iCameraOverrideOwner = 0;
     g_bCameraEnableGuard = false;
     g_bCameraCleanup = false;
     g_bCameraPendingScheduled = false;
+    g_bRevCamCleanupScheduled = false;
+    g_bIntroCamScheduled = false;
+    g_bIntroCamCleanupScheduled = false;
+    g_bIntroActive = false;
+    g_bIntroFinishFallbackScheduled = false;
+    g_iIntroEndSeq++;
+    g_iIntroKnownCamCount = 0;
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        g_iIntroCamEntity[i] = 0;
+        g_iIntroKnownCam[i] = 0;
+        g_iIntroCamOriginal[i] = 0;
+        g_iIntroCamRole[i] = -1;
+        g_iIntroCamPosition[i] = -1;
+        g_iIntroCamExtraCount[i] = 0;
+        g_bIntroCamPending[i] = false;
+        g_bIntroCamPendingCleanup[i] = false;
+        for (int j = 0; j < INTRO_CAMERA_MAX_EXTRAS; j++)
+            g_iIntroCamExtras[i][j] = 0;
+    }
     g_iPendingCount = 0;
     g_bPendingScheduled = false;
     g_bFiring = false;
@@ -769,6 +1096,7 @@ void ResetRuntimeState()
     {
         g_fRoleSelectorTime[i] = 0.0;
         g_iCameraForExtra[i] = 0;
+        g_iIntroLockCamera[i] = 0;
         g_bMirrorPositioned[i] = false;
     }
 }
@@ -846,33 +1174,1346 @@ bool GetCameraInputString(DHookParam hParams, char[] buffer, int maxlen)
     return true;
 }
 
-void ClearCameraPair(int camera)
+bool IsAliveSurvivorClient(int client)
+{
+    return (client >= 1 && client <= MaxClients
+        && IsClientInGame(client) && GetClientTeam(client) == TEAM_SURVIVOR
+        && IsPlayerAlive(client));
+}
+
+int GetSurvivorCharacterId(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return -1;
+    if (!HasEntProp(client, Prop_Send, "m_survivorCharacter"))
+        return -1;
+    return GetEntProp(client, Prop_Send, "m_survivorCharacter");
+}
+
+void ResetReverseCameraSession(int camera)
 {
     if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
         return;
 
-    int extra = g_iCameraExtraPlayer[camera];
-    if (extra > 0 && extra <= MaxClients && g_iCameraForExtra[extra] == camera)
-        g_iCameraForExtra[extra] = 0;
+    int oldGuest = g_iRevCamGuest[camera];
+    if (oldGuest > 0 && oldGuest <= MaxClients && g_iCameraForExtra[oldGuest] == camera)
+        g_iCameraForExtra[oldGuest] = 0;
 
-    g_iCameraExtraPlayer[camera] = 0;
+    g_iCameraPendingRole[camera] = -1;
+    g_iRevCamRole[camera] = -1;
+    g_iRevCamOwner[camera] = 0;
+    g_iRevCamGuest[camera] = 0;
+    g_bRevCamPendingCleanup[camera] = false;
+    g_bRevCamPromoted[camera] = false;
+}
+
+void SetReverseCameraSession(int camera, int role, int owner, int guest)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int oldGuest = g_iRevCamGuest[camera];
+    if (oldGuest > 0 && oldGuest != guest && oldGuest <= MaxClients
+        && g_iCameraForExtra[oldGuest] == camera)
+    {
+        g_iCameraForExtra[oldGuest] = 0;
+    }
+
+    g_iRevCamRole[camera] = role;
+    g_iRevCamOwner[camera] = owner;
+    g_iRevCamGuest[camera] = guest;
+    if (guest > 0)
+        g_iCameraForExtra[guest] = camera;
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(owner) != role);
 }
 
 /**
- * With 8 characters, the map's point_viewcontrol_survivor Enable only sets the native L4D2
- * character as the view target. No entity is cloned; instead, the counterpart player is also put into the camera
- * through the real CSurvivorCamera::InputEnable/Enable:
- *   · next frame, first Enable the counterpart with an override (setting its m_hViewEntity, control state,
- *     FOV, and internal camera flags); the camera target field then points at the counterpart temporarily;
- *   · then let the map's original Enable through so the camera target returns to native L4D2, with StartMovement/
- *     FollowTarget/Disable all continuing to work on the native target.
- * Both generations of players are in real camera state, so plugins watching m_hViewEntity can recognize both.
+ * Reverse !role camera "owner/guest" resolution:
+ *   · the owner prefers the currently alive survivor of the map role (native L4D2 character);
+ *     if the owner was kicked/left after promoting a guest, the promoted owner is kept.
+ *   · the guest is the currently alive survivor of the counterpart role; if the owner has been promoted to the counterpart side,
+ *     the remaining survivor on the native role side becomes the guest.
+ * This way a guest going idle/taken over does not steal the camera owner; when the owner goes idle/is taken over, the new owner is followed automatically.
+ */
+void ResolveReverseCameraPair(int camera, int role, int activator, int &owner, int &guest)
+{
+    owner = 0;
+    guest = 0;
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX || role < 0 || role > 3)
+        return;
+
+    int nativeOwner = FindTeam2ByCharacter(role, true);
+    int counterpart = GetCounterpartCharacter(role);
+    int mirror = (counterpart >= 0) ? FindTeam2ByCharacter(counterpart, true) : 0;
+
+    if (g_bRevCamPromoted[camera])
+    {
+        int promoted = g_iRevCamOwner[camera];
+        if (IsAliveSurvivorClient(promoted))
+            owner = promoted;
+        else
+            g_bRevCamPromoted[camera] = false;
+    }
+
+    if (owner == 0 && IsAliveSurvivorClient(nativeOwner))
+        owner = nativeOwner;
+    if (owner == 0)
+    {
+        int previous = g_iRevCamOwner[camera];
+        if (IsAliveSurvivorClient(previous))
+            owner = previous;
+    }
+    if (owner == 0 && IsAliveSurvivorClient(activator))
+        owner = activator;
+    if (owner == 0 && IsAliveSurvivorClient(mirror))
+        owner = mirror;
+    if (owner == 0)
+        return;
+
+    if (owner == mirror)
+    {
+        if (IsAliveSurvivorClient(nativeOwner) && nativeOwner != owner)
+            guest = nativeOwner;
+    }
+    else
+    {
+        if (IsAliveSurvivorClient(mirror) && mirror != owner)
+            guest = mirror;
+        else
+        {
+            int previousGuest = g_iRevCamGuest[camera];
+            if (IsAliveSurvivorClient(previousGuest) && previousGuest != owner)
+                guest = previousGuest;
+        }
+    }
+
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(owner) != role);
+}
+
+/**
+ * Real end of a reverse camera: pull all clients still viewing this camera (owner, guest, and
+ * viewers missed due to handoff mismatch) out of the camera, then clear the session record.
+ */
+void CleanupReverseCameraViewers(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+            continue;
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    ResetReverseCameraSession(camera);
+}
+
+/** Switch the camera owner internally (only under g_bCameraEnableGuard, to avoid re-entrant pairing). */
+void InternalEnableCameraForClient(int camera, int client)
+{
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(client))
+        return;
+    g_bCameraEnableGuard = true;
+    SetVariantString(INTRO_CAM_DUMMY_TARGET);
+    AcceptEntityInput(camera, "Enable", client, 0);
+    g_bCameraEnableGuard = false;
+}
+
+/**
+ * Owner disconnected/kicked but a guest remains: promote the guest to the new owner and make the camera follow it immediately,
+ * preventing the camera's m_hTargetEnt from dangling/becoming invalid after the old owner entity is removed.
+ */
+bool PromoteReverseCameraOwner(int camera, int newOwner)
+{
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(newOwner))
+        return false;
+    int role = g_iRevCamRole[camera];
+    if (role < 0 || role > 3)
+        return false;
+
+    int oldOwner = g_iRevCamOwner[camera];
+    if (oldOwner > 0 && oldOwner <= MaxClients)
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(oldOwner);
+        g_bCameraCleanup = false;
+    }
+
+    InternalEnableCameraForClient(camera, newOwner);
+    SetReverseCameraSession(camera, role, newOwner, 0);
+    g_bRevCamPendingCleanup[camera] = false;
+    g_bRevCamPromoted[camera] = (GetSurvivorCharacterId(newOwner) != role);
+
+    g_iCameraPendingRole[camera] = role;
+    if (!g_bCameraPendingScheduled)
+    {
+        g_bCameraPendingScheduled = true;
+        RequestFrame(Frame_ApplyCameraMirror);
+    }
+    return true;
+}
+
+/** Owner disconnected with no guest/guest is also invalid: safely close the camera so the engine does not keep tracking an invalid target. */
+void EndReverseCameraSafely(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+            continue;
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    ResetReverseCameraSession(camera);
+    if (IsValidEntity(camera))
+        AcceptEntityInput(camera, "Disable");
+}
+
+/**
+ * When the reverse camera switch is turned off during an Enable handoff/apply: remove only the guest added by this plugin and clear
+ * the session, keeping the map's current camera target; this avoids the next-frame cleanup resetting a target that was just natively Enabled.
+ */
+void RelinquishReverseCameraSession(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int guest = g_iRevCamGuest[camera];
+    if (guest > 0 && guest <= MaxClients && g_iCameraForExtra[guest] == camera)
+    {
+        g_iCameraForExtra[guest] = 0;
+        if (IsClientInGame(guest) && GetPlayerViewEntity(guest) == camera)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(guest);
+            g_bCameraCleanup = false;
+        }
+    }
+    ResetReverseCameraSession(camera);
+}
+
+/**
+ * When the camera master switch or the dual-target master switch is off, clear this plugin's session and viewers on that camera
+ * before the native Enable runs (the map's original Enable then sets its own target again); also clear the pending flags,
+ * avoiding the next-frame end cleanup wrongly resetting the new target.
+ */
+void CleanupDisabledCameraSessions(int camera)
+{
+    if (camera < 1 || camera >= CAMERA_MIRROR_MAX)
+        return;
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+    }
+
+    if (g_iRevCamRole[camera] >= 0 || g_bRevCamPendingCleanup[camera])
+    {
+        g_bRevCamPendingCleanup[camera] = false;
+        CleanupReverseCameraViewers(camera);
+    }
+}
+
+/**
+ * Map role currently corresponding to this survivor:
+ *   · owns a slot (native character) → g_iClientRole;
+ *   · unassigned borrowing/counterpart survivor → g_iMirrorRole.
+ */
+int GetClientMapRole(int client)
+{
+    if (client <= 0 || client > MaxClients)
+        return -1;
+    if (g_iClientRole[client] >= 0 && g_iClientRole[client] < MAX_SURV_CHAR)
+        return g_iClientRole[client];
+    if (g_iMirrorRole[client] >= 0 && g_iMirrorRole[client] < MAX_SURV_CHAR)
+        return g_iMirrorRole[client];
+    return -1;
+}
+
+int FindIntroCamSlot(int camera)
+{
+    if (camera <= 0)
+        return -1;
+
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        if (g_iIntroCamEntity[i] == camera)
+            return i;
+    }
+    return -1;
+}
+
+int FindFreeIntroCamSlot()
+{
+    for (int i = 0; i < INTRO_CAMERA_SLOTS; i++)
+    {
+        if (g_iIntroCamEntity[i] == 0)
+            return i;
+    }
+    return -1;
+}
+
+void ClearIntroCamSlot(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+
+    g_iIntroCamEntity[slot] = 0;
+    g_iIntroCamOriginal[slot] = 0;
+    g_iIntroCamRole[slot] = -1;
+    g_iIntroCamPosition[slot] = -1;
+    g_iIntroCamExtraCount[slot] = 0;
+    g_bIntroCamPending[slot] = false;
+    g_bIntroCamPendingCleanup[slot] = false;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = 0;
+}
+
+/**
+ * When intro camera binding is turned off mid-scene: remove only the extra viewers added by this plugin and unlock them,
+ * keeping the map's current camera target view; this avoids resetting a target that was just natively Enabled.
+ */
+void RelinquishIntroCameraSlot(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+    int camera = g_iIntroCamEntity[slot];
+    if (camera > 0)
+    {
+        int extraCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < extraCount; i++)
+        {
+            int extra = g_iIntroCamExtras[slot][i];
+            if (extra <= 0 || extra > MaxClients)
+                continue;
+            if (g_iCameraForExtra[extra] == camera)
+                g_iCameraForExtra[extra] = 0;
+            if (IsClientInGame(extra) && GetPlayerViewEntity(extra) == camera)
+            {
+                g_bCameraCleanup = true;
+                ForceResetPlayerCameraView(extra);
+                g_bCameraCleanup = false;
+            }
+        }
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+        }
+        UnlockIntroLocksForCamera(camera);
+    }
+    ClearIntroCamSlot(slot);
+}
+
+int GetPlayerViewEntity(int client)
+{
+    if (HasEntProp(client, Prop_Send, "m_hViewEntity"))
+        return GetEntPropEnt(client, Prop_Send, "m_hViewEntity");
+    if (HasEntProp(client, Prop_Data, "m_hViewEntity"))
+        return GetEntPropEnt(client, Prop_Data, "m_hViewEntity");
+    return -1;
+}
+
+/**
+ * Get the info_survivor_position the player is currently locked to by ForceSurvivorPositions.
+ * m_positionEntity is a CTerrorPlayer SendProp; when unreadable, fall back to the parent entity.
+ * This entity is shared by all same-role survivors at the same position and is a more reliable
+ * grouping basis for "same camera/same position" than the role mapping (after a player goes idle/is taken over, the engine hands it to the takeover player too).
+ */
+int GetPlayerPositionEntity(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return -1;
+
+    int ent = -1;
+    if (HasEntProp(client, Prop_Send, "m_positionEntity"))
+        ent = GetEntPropEnt(client, Prop_Send, "m_positionEntity");
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Data, "m_positionEntity"))
+        ent = GetEntPropEnt(client, Prop_Data, "m_positionEntity");
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Data, "m_pParent"))
+    {
+        int parent = GetEntPropEnt(client, Prop_Data, "m_pParent");
+        if (parent > 0 && parent <= 0xFFFF)
+        {
+            char parentClass[64];
+            if (GetEntityClassname(parent, parentClass, sizeof(parentClass))
+                && strcmp(parentClass, "info_survivor_position") == 0)
+            {
+                ent = parent;
+            }
+        }
+    }
+    if ((ent <= 0 || ent > 0xFFFF) && HasEntProp(client, Prop_Send, "m_pParent"))
+    {
+        int parent = GetEntPropEnt(client, Prop_Send, "m_pParent");
+        if (parent > 0 && parent <= 0xFFFF)
+        {
+            char parentClass[64];
+            if (GetEntityClassname(parent, parentClass, sizeof(parentClass))
+                && strcmp(parentClass, "info_survivor_position") == 0)
+            {
+                ent = parent;
+            }
+        }
+    }
+
+    if (ent <= 0 || ent > 0xFFFF || !IsValidEntity(ent))
+        return -1;
+
+    char classname[64];
+    if (!GetEntityClassname(ent, classname, sizeof(classname))
+        || strcmp(classname, "info_survivor_position") != 0)
+    {
+        return -1;
+    }
+    return ent;
+}
+
+int GetRoleFromPositionEntity(int pos)
+{
+    if (pos <= 0 || pos > 0xFFFF || !IsValidEntity(pos))
+        return -1;
+
+    char name[64];
+    name[0] = '\0';
+    if (HasEntProp(pos, Prop_Data, "m_iszSurvivorName"))
+        GetEntPropString(pos, Prop_Data, "m_iszSurvivorName", name, sizeof(name));
+    else if (HasEntProp(pos, Prop_Data, "m_survivorName"))
+        GetEntPropString(pos, Prop_Data, "m_survivorName", name, sizeof(name));
+    else if (HasEntProp(pos, Prop_Data, "m_SurvivorName"))
+        GetEntPropString(pos, Prop_Data, "m_SurvivorName", name, sizeof(name));
+
+    if (name[0] == '\0')
+        return -1;
+    return GetCharacterFromSelectorName(name);
+}
+
+int CollectPositionExtras(int pos, int target, int extras[INTRO_CAMERA_MAX_EXTRAS])
+{
+    int count = 0;
+    if (pos <= 0 || pos > 0xFFFF)
+        return 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == target || !IsClientInGame(i) || !IsPlayerAlive(i)
+            || GetClientTeam(i) != TEAM_SURVIVOR)
+        {
+            continue;
+        }
+        if (GetPlayerPositionEntity(i) != pos)
+            continue;
+        if (count < INTRO_CAMERA_MAX_EXTRAS)
+            extras[count++] = i;
+    }
+    return count;
+}
+
+void SetClientIntroLock(int client, bool locked, int camera)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (!locked)
+    {
+        if (g_iIntroLockCamera[client] == 0)
+            return;
+        g_iIntroLockCamera[client] = 0;
+        if (IsClientInGame(client) && IsPlayerAlive(client)
+            && GetClientTeam(client) == TEAM_SURVIVOR
+            && g_hSDK_EnableControl != null)
+        {
+            Address addr = GetEntityAddress(client);
+            if (addr != Address_Null)
+                SDKCall(g_hSDK_EnableControl, addr, 1);
+        }
+        return;
+    }
+
+    if (g_hSDK_EnableControl == null || !IsClientInGame(client) || !IsPlayerAlive(client)
+        || GetClientTeam(client) != TEAM_SURVIVOR)
+    {
+        return;
+    }
+
+    Address addr = GetEntityAddress(client);
+    if (addr == Address_Null)
+        return;
+    SDKCall(g_hSDK_EnableControl, addr, 0);
+    g_iIntroLockCamera[client] = camera;
+}
+
+void UnlockIntroLocksForCamera(int camera)
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iIntroLockCamera[i] == camera)
+            SetClientIntroLock(i, false, camera);
+    }
+}
+
+void UnlockAllIntroLocks()
+{
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (g_iIntroLockCamera[i] != 0)
+            SetClientIntroLock(i, false, g_iIntroLockCamera[i]);
+    }
+}
+
+/**
+ * Pull all clients viewing the specified camera out of the camera (including extra viewers and any clients
+ * missed due to handoff target mismatch), and clear the slot. This is the fallback for a "real end".
+ */
+int CleanupIntroCameraViewers(int camera, bool unlockLocks)
+{
+    if (camera <= 0 || camera >= CAMERA_MIRROR_MAX)
+        return 0;
+
+    int resolved = 0;
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i))
+        {
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_iIntroLockCamera[i] = 0;
+            continue;
+        }
+
+        bool viewing = (GetPlayerViewEntity(i) == camera);
+        bool paired = (g_iCameraForExtra[i] == camera);
+        if (!viewing && !paired)
+            continue;
+
+        resolved++;
+        if (paired)
+            g_iCameraForExtra[i] = 0;
+        if (viewing)
+        {
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+    }
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+        ClearIntroCamSlot(slot);
+    if (unlockLocks)
+        UnlockIntroLocksForCamera(camera);
+    return resolved;
+}
+
+/**
+ * On intro end (FinishIntro / ReleaseSurvivorPositions), clean up all intro cameras:
+ * first clean by slot, then fall back to cameras that appeared in this intro but whose slots were already cleared, ensuring nobody
+ * is left in an intro camera view; non-intro cameras (such as tank scenes on custom maps) are never scanned.
+ */
+int CleanupAllIntroCamerasAndUnlock()
+{
+    int cleaned = 0;
+    int handled[INTRO_CAMERA_SLOTS];
+    int handledCount = 0;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        int camera = g_iIntroCamEntity[slot];
+        if (camera <= 0)
+            continue;
+        cleaned += CleanupIntroCameraViewers(camera, false);
+        if (handledCount < INTRO_CAMERA_SLOTS)
+            handled[handledCount++] = camera;
+    }
+
+    // Only fall back to cameras that appeared in this intro; never scan/interrupt non-intro cameras (such as tank scenes on custom maps).
+    for (int i = 0; i < g_iIntroKnownCamCount; i++)
+    {
+        int camera = g_iIntroKnownCam[i];
+        if (camera <= 0)
+            continue;
+        bool alreadyHandled = false;
+        for (int j = 0; j < handledCount; j++)
+        {
+            if (handled[j] == camera)
+            {
+                alreadyHandled = true;
+                break;
+            }
+        }
+        if (alreadyHandled)
+            continue;
+        cleaned += CleanupIntroCameraViewers(camera, false);
+    }
+
+    UnlockAllIntroLocks();
+    return cleaned;
+}
+
+int FindPromotableIntroExtra(int slot, int excludeClient)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return 0;
+
+    int extraCount = g_iIntroCamExtraCount[slot];
+    int fallback = 0;
+    for (int i = 0; i < extraCount; i++)
+    {
+        int extra = g_iIntroCamExtras[slot][i];
+        if (extra <= 0 || extra == excludeClient || !IsAliveSurvivorClient(extra))
+            continue;
+        if (!IsFakeClient(extra))
+            return extra;
+        if (fallback == 0)
+            fallback = extra;
+    }
+    return fallback;
+}
+
+/**
+ * Intro camera owner disconnected/kicked but a same-position guest remains: promote the guest to the owner and make the camera follow it immediately.
+ */
+bool PromoteIntroCameraOwner(int slot, int newOwner)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return false;
+    int camera = g_iIntroCamEntity[slot];
+    if (!IsValidEntity(camera) || !IsAliveSurvivorClient(newOwner))
+        return false;
+
+    int oldOwner = g_iIntroCamOriginal[slot];
+    if (oldOwner > 0 && oldOwner <= MaxClients)
+    {
+        g_bCameraCleanup = true;
+        ForceResetPlayerCameraView(oldOwner);
+        g_bCameraCleanup = false;
+    }
+
+    InternalEnableCameraForClient(camera, newOwner);
+    g_iIntroCamOriginal[slot] = newOwner;
+    if (g_iCameraForExtra[newOwner] == camera)
+        g_iCameraForExtra[newOwner] = 0;
+    int extraCount = g_iIntroCamExtraCount[slot];
+    for (int i = 0; i < extraCount; i++)
+    {
+        if (g_iIntroCamExtras[slot][i] == newOwner)
+            g_iIntroCamExtras[slot][i] = 0;
+    }
+    g_bIntroCamPendingCleanup[slot] = false;
+    g_bIntroCamPending[slot] = true;
+    if (g_bIntroActive)
+        SetClientIntroLock(newOwner, true, camera);
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+    return true;
+}
+
+void EndIntroCameraSafely(int slot)
+{
+    if (slot < 0 || slot >= INTRO_CAMERA_SLOTS)
+        return;
+    int camera = g_iIntroCamEntity[slot];
+    if (camera <= 0)
+        return;
+
+    CleanupIntroCameraViewers(camera, true);
+    if (IsValidEntity(camera))
+        AcceptEntityInput(camera, "Disable");
+}
+
+/**
+ * Read the client corresponding to inputdata_t.pActivator:
+ * first use CBaseEntityPtr to get the entity index directly; if the current platform/parameter conversion does not work,
+ * fall back to comparing the raw pointer at offset 0 with each client's entity address.
+ */
+int ResolveInputActivatorClient(DHookParam hParams)
+{
+    if (hParams == null)
+        return 0;
+
+    // Prefer comparing the raw CBaseEntity* pointer at offset 0 with client entity addresses, avoiding reliance on
+    // the DHooks CBaseEntityPtr conversion implementation.
+    int rawPtr = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_Int);
+    if (rawPtr != 0)
+    {
+        Address addr = view_as<Address>(rawPtr);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && GetEntityAddress(i) != Address_Null
+                && GetEntityAddress(i) == addr)
+                return i;
+        }
+    }
+
+    int client = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_CBaseEntityPtr);
+    if (client >= 1 && client <= MaxClients && IsClientInGame(client))
+        return client;
+
+    return 0;
+}
+
+/**
+ * Within the camera binding window after ForceSurvivorPositions, handle two kinds of Enable that can make several survivors of the same character
+ * share one point_viewcontrol_survivor:
+ *   1) the empty-target Enable sent by CSurvivorPosition::InputSetViewControl (common to L4D1/L4D2 intros);
+ *   2) the map's direct Enable !role (e.g. !nick/!bill) selector Enable.
+ *
+ * The engine's CSurvivorCamera records only one m_hPlayer; other same-role survivors do not enter the camera.
+ * This function finds other alive survivors of the same character, sends them into the camera together next frame, and sets the camera target
+ * to a human player of the same character (or the slot owner if no human exists). Returns true when processing has been queued.
+ */
+bool TryScheduleIntroCameraMirror(int camera, DHookParam hParams)
+{
+    if (!IsActive() || !g_bIntroActive || hParams == null
+        || !IsIntroCameraBindEnabled())
+        return false;
+    if (g_fIntroCameraWindow <= 0.0 || GetGameTime() > g_fIntroCameraWindow)
+        return false;
+    if (!IsValidEntity(camera))
+        return false;
+
+    char classname[64];
+    GetEdictClassname(camera, classname, sizeof(classname));
+    if (strcmp(classname, "point_viewcontrol_survivor") != 0)
+        return false;
+
+    char target[64];
+    bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+
+    // SetViewControl sends an empty target; only empty targets or !role selectors belong here.
+    if (haveTarget && target[0] != '\0' && !selectorTarget)
+        return false;
+
+    int activator = ResolveInputActivatorClient(hParams);
+    if (g_cDebug.BoolValue)
+    {
+        char dbgTarget[64];
+        if (haveTarget && target[0] != '\0')
+            strcopy(dbgTarget, sizeof(dbgTarget), target);
+        else
+            strcopy(dbgTarget, sizeof(dbgTarget), "<empty>");
+        int rawPtr = DHookGetParamObjectPtrVar(hParams, 1, 0, ObjectValueType_Int);
+        PrintToServer("%s intro camera Enable: camera=%d target=%s activator=%d raw=%08X",
+                      LOG_TAG, camera, dbgTarget, activator, rawPtr);
+    }
+
+    int role = -1;
+    int roleOwner = 0;
+
+    if (selectorTarget)
+    {
+        role = GetCharacterFromSelectorName(target[1]);
+        if (role < 0 || !IsMapGenerationCharacter(role))
+            return false;
+    }
+    else
+    {
+        if (activator <= 0)
+        {
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s intro camera Enable did not resolve to a player: camera=%d target=<empty>", LOG_TAG, camera);
+            return false;
+        }
+        role = GetClientMapRole(activator);
+    }
+
+    if (role < 0 || role >= MAX_SURV_CHAR || !IsMapGenerationCharacter(role))
+        return false;
+
+    // The camera's final target prefers a human player of the same character; without a human, it uses the slot owner
+    // and then falls back to the map's original target. This way, even if having extra viewers share the camera fails in practice,
+    // the player still gets the original point_viewcontrol_survivor view.
+    roleOwner = g_iRoleOwner[role];
+    if (roleOwner < 1 || roleOwner > MaxClients || !IsClientInGame(roleOwner)
+        || !IsPlayerAlive(roleOwner) || GetClientTeam(roleOwner) != TEAM_SURVIVOR
+        || GetClientMapRole(roleOwner) != role)
+    {
+        roleOwner = 0;
+    }
+
+    int original = 0;
+    if (roleOwner > 0 && !IsFakeClient(roleOwner))
+        original = roleOwner;
+    if (original == 0)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && !IsFakeClient(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                original = i;
+                break;
+            }
+        }
+    }
+    if (original == 0 && roleOwner > 0)
+        original = roleOwner;
+    if (original == 0 && activator > 0
+        && IsClientInGame(activator) && IsPlayerAlive(activator)
+        && GetClientTeam(activator) == TEAM_SURVIVOR && GetClientMapRole(activator) == role)
+    {
+        original = activator;
+    }
+    if (original == 0)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                original = i;
+                break;
+            }
+        }
+    }
+    if (original <= 0)
+        return false;
+
+    int extras[INTRO_CAMERA_MAX_EXTRAS];
+    int extraCount = 0;
+    int pos = GetPlayerPositionEntity(original);
+    bool groupedByPosition = false;
+    if (pos > 0)
+    {
+        int posRole = GetRoleFromPositionEntity(pos);
+        if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+            role = posRole;
+        extraCount = CollectPositionExtras(pos, original, extras);
+        groupedByPosition = true;
+    }
+    else
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (i == original || !IsClientInGame(i) || !IsPlayerAlive(i)
+                || GetClientTeam(i) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (GetClientMapRole(i) != role)
+                continue;
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = i;
+        }
+    }
+
+    if (extraCount <= 0)
+    {
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s intro camera has no same-role extra viewers: camera=%d role=%d(%s) pos=%d grouped=%s target=%d",
+                          LOG_TAG, camera, role, g_sCharacterNames[role], pos,
+                          groupedByPosition ? "position" : "role", original);
+        }
+        return false;
+    }
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot >= 0)
+        CleanupIntroCameraViewers(camera, true);
+    else
+        slot = FindFreeIntroCamSlot();
+    if (slot < 0)
+    {
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s intro camera pairing slots are full, skipping camera=%d", LOG_TAG, camera);
+        return false;
+    }
+
+    g_iIntroCamEntity[slot] = camera;
+    g_iIntroCamOriginal[slot] = original;
+    g_iIntroCamRole[slot] = role;
+    g_iIntroCamPosition[slot] = pos;
+    g_iIntroCamExtraCount[slot] = extraCount;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+    g_bIntroCamPending[slot] = true;
+
+    bool alreadyKnown = false;
+    for (int i = 0; i < g_iIntroKnownCamCount; i++)
+    {
+        if (g_iIntroKnownCam[i] == camera)
+        {
+            alreadyKnown = true;
+            break;
+        }
+    }
+    if (!alreadyKnown && g_iIntroKnownCamCount < INTRO_CAMERA_SLOTS)
+        g_iIntroKnownCam[g_iIntroKnownCamCount++] = camera;
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+
+    if (g_cDebug.BoolValue)
+    {
+        PrintToServer("%s intro camera counterpart queued: camera=%d role=%s(%d) pos=%d grouped=%s selector=%d target=%s=%d extras=%d",
+                      LOG_TAG, camera, g_sCharacterNames[role], role,
+                      pos, groupedByPosition ? "position" : "role",
+                      selectorTarget ? 1 : 0,
+                      IsFakeClient(original) ? "bot" : "player", original, extraCount);
+    }
+
+    return true;
+}
+
+/**
+ * L4D2 player idle/takeover: CTerrorPlayer::GoAwayFromKeyboard → ReplaceWithBot →
+ * SurvivorReplacement::Restore first Disables (old player) then Enables (new player) on the same point_viewcontrol_survivor,
+ * then restores the position. This Disable is only a handoff,
+ * not a camera end. In the immediately following Enable, this function cancels the pending cleanup, switches the owner by the rule
+ * "keep the original owner if it is still at the original position, otherwise follow the new target", and makes the next frame
+ * recompute extra viewers from m_positionEntity.
+ */
+bool HandleIntroCameraHandoff(int camera, DHookParam hParams)
+{
+    if (!IsActive() || hParams == null || !g_cDualTargets.BoolValue)
+        return false;
+
+    int slot = FindIntroCamSlot(camera);
+    if (slot < 0)
+        return false;
+
+    // The intro has already ended (a same-frame Enable still arrives after FinishIntro/ReleaseSurvivorPositions): remove intro viewers first,
+    // then let the map's native Enable through, avoiding the next frame resetting the native target.
+    if (!g_bIntroActive)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+        return true;
+    }
+
+    // borrow_positions disabled at runtime: cancel intro camera binding and keep only the map's native camera target.
+    if (!g_cBorrowPositions.BoolValue)
+    {
+        g_bIntroCamPendingCleanup[slot] = false;
+        CleanupIntroCameraViewers(camera, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s position borrowing is disabled, cancelling intro camera binding: camera=%d", LOG_TAG, camera);
+        return true;
+    }
+
+    if (!g_bIntroCamPendingCleanup[slot])
+        return false;
+
+    g_bIntroCamPendingCleanup[slot] = false;
+
+    int oldTarget = g_iIntroCamOriginal[slot];
+    int role = g_iIntroCamRole[slot];
+    int slotPos = g_iIntroCamPosition[slot];
+
+    // The old owner stays the owner only when "the camera's original owner is still alive and at the original position".
+    // If a guest going idle/taken over triggered camera Disable→Enable, the original owner is still at its position and
+    // must not lose the camera to the new target's activator; only when the owner itself goes idle/changes position is the position empty,
+    // and only then does the target switch to the new one.
+    bool oldOwnerStays = false;
+    if (IsAliveSurvivorClient(oldTarget))
+    {
+        if (slotPos > 0)
+            oldOwnerStays = (GetPlayerPositionEntity(oldTarget) == slotPos);
+        else
+            oldOwnerStays = true;
+    }
+
+    char target[64];
+    bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+    int activator = ResolveInputActivatorClient(hParams);
+
+    int newTarget = 0;
+    if (selectorTarget)
+    {
+        int selectorRole = GetCharacterFromSelectorName(target[1]);
+        if (selectorRole >= 0 && selectorRole < MAX_SURV_CHAR
+            && IsMapGenerationCharacter(selectorRole))
+        {
+            role = selectorRole;
+        }
+
+        if (role >= 0 && role < MAX_SURV_CHAR)
+        {
+            int owner = g_iRoleOwner[role];
+            if (owner >= 1 && owner <= MaxClients && IsClientInGame(owner)
+                && IsPlayerAlive(owner) && GetClientTeam(owner) == TEAM_SURVIVOR)
+            {
+                newTarget = owner;
+            }
+        }
+    }
+    else if (activator >= 1 && activator <= MaxClients && IsClientInGame(activator)
+             && IsPlayerAlive(activator) && GetClientTeam(activator) == TEAM_SURVIVOR)
+    {
+        // SurvivorReplacement::Restore's "Enable" puts the new player on the activator.
+        newTarget = activator;
+    }
+
+    if (newTarget == 0 && oldTarget >= 1 && oldTarget <= MaxClients
+        && IsClientInGame(oldTarget) && IsPlayerAlive(oldTarget)
+        && GetClientTeam(oldTarget) == TEAM_SURVIVOR)
+    {
+        newTarget = oldTarget;
+    }
+
+    if (newTarget == 0 && role >= 0 && role < MAX_SURV_CHAR)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && !IsFakeClient(i)
+                && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+            {
+                newTarget = i;
+                break;
+            }
+        }
+        if (newTarget == 0)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (IsClientInGame(i) && IsPlayerAlive(i)
+                    && GetClientTeam(i) == TEAM_SURVIVOR && GetClientMapRole(i) == role)
+                {
+                    newTarget = i;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (oldOwnerStays)
+        newTarget = oldTarget;
+
+    if (newTarget <= 0)
+    {
+        CleanupIntroCameraViewers(camera, true);
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s intro camera takeover failed, pairing cancelled: camera=%d", LOG_TAG, camera);
+        return true;
+    }
+
+    // Do not overwrite the camera role with the new target's GetClientMapRole during a handoff: the role mapping may
+    // already be stale after ForceSurvivorPositions (player switched character/took over another bot);
+    // the camera/position itself should be authoritative. The new target's position is usually restored only at the end of Restore,
+    // and the next frame's Frame_Apply corrects it again from m_positionEntity.
+    int newPos = GetPlayerPositionEntity(newTarget);
+    if (slotPos <= 0 && newPos > 0)
+        slotPos = newPos;
+    if (slotPos > 0)
+    {
+        int posRole = GetRoleFromPositionEntity(slotPos);
+        if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+            role = posRole;
+    }
+
+    // After the target character changes, it is no longer an extra viewer.
+    if (g_iCameraForExtra[newTarget] == camera)
+        g_iCameraForExtra[newTarget] = 0;
+
+    int extras[INTRO_CAMERA_MAX_EXTRAS];
+    int extraCount = 0;
+    if (slotPos > 0)
+    {
+        extraCount = CollectPositionExtras(slotPos, newTarget, extras);
+    }
+    else if (role >= 0 && role < MAX_SURV_CHAR)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (i == newTarget || !IsClientInGame(i) || !IsPlayerAlive(i)
+                || GetClientTeam(i) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (GetClientMapRole(i) != role)
+                continue;
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = i;
+        }
+    }
+    else
+    {
+        int oldCount = g_iIntroCamExtraCount[slot];
+        for (int i = 0; i < oldCount; i++)
+        {
+            int extra = g_iIntroCamExtras[slot][i];
+            if (extra <= 0 || extra == newTarget || !IsClientInGame(extra)
+                || !IsPlayerAlive(extra) || GetClientTeam(extra) != TEAM_SURVIVOR)
+            {
+                continue;
+            }
+            if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                extras[extraCount++] = extra;
+        }
+    }
+
+    if (g_bIntroActive)
+    {
+        // During a handoff, the engine Disable calls EnableControl(true) on the old target; immediately re-lock
+        // the old target, the new target, and survivors still viewing this camera, avoiding a "momentarily attackable" window.
+        SetClientIntroLock(oldTarget, true, camera);
+        SetClientIntroLock(newTarget, true, camera);
+        SetClientIntroLock(activator, true, camera);
+        for (int i = 0; i < extraCount; i++)
+            SetClientIntroLock(extras[i], true, camera);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR
+                && GetPlayerViewEntity(i) == camera)
+            {
+                SetClientIntroLock(i, true, camera);
+            }
+        }
+    }
+
+    g_iIntroCamOriginal[slot] = newTarget;
+    g_iIntroCamRole[slot] = role;
+    g_iIntroCamPosition[slot] = slotPos;
+    g_iIntroCamExtraCount[slot] = extraCount;
+    for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+        g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+    g_bIntroCamPending[slot] = true;
+
+    if (!g_bIntroCamScheduled)
+    {
+        g_bIntroCamScheduled = true;
+        RequestFrame(Frame_ApplyIntroCameraMirror);
+    }
+
+    if (g_cDebug.BoolValue)
+    {
+        PrintToServer("%s intro camera takeover: camera=%d new target=%s=%d role=%s(%d) pos=%d extras=%d",
+                      LOG_TAG, camera,
+                      IsFakeClient(newTarget) ? "bot" : "player", newTarget,
+                      (role >= 0 && role < MAX_SURV_CHAR) ? g_sCharacterNames[role] : "?",
+                      role, slotPos, extraCount);
+    }
+
+    return true;
+}
+
+/**
+ * Next frame, send same-role extra survivors into the camera one by one, and finally Enable the chosen target (a same-role human player/
+ * slot owner): this gives all same-position survivors a real camera view while keeping the camera movement target unambiguous.
+ */
+public void Frame_ApplyIntroCameraMirror()
+{
+    g_bIntroCamScheduled = false;
+    g_bCameraEnableGuard = true;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        if (!g_bIntroCamPending[slot])
+            continue;
+        g_bIntroCamPending[slot] = false;
+
+        // This camera has just been Disabled and is waiting a frame to confirm whether it is only a player/bot takeover handoff;
+        // do not re-Enable it here.
+        if (g_bIntroCamPendingCleanup[slot])
+            continue;
+
+        int camera      = g_iIntroCamEntity[slot];
+        int original    = g_iIntroCamOriginal[slot];
+
+        if (!g_bIntroActive)
+        {
+            if (FindIntroCamSlot(camera) >= 0)
+                CleanupIntroCameraViewers(camera, true);
+            else
+                ClearIntroCamSlot(slot);
+            continue;
+        }
+
+        if (!IsIntroCameraBindEnabled())
+        {
+            RelinquishIntroCameraSlot(slot);
+            continue;
+        }
+
+        if (camera <= 0 || !IsValidEntity(camera)
+            || original <= 0 || !IsClientInGame(original) || !IsPlayerAlive(original)
+            || GetClientTeam(original) != TEAM_SURVIVOR)
+        {
+            if (FindIntroCamSlot(camera) >= 0)
+                CleanupIntroCameraViewers(camera, true);
+            else
+                ClearIntroCamSlot(slot);
+            continue;
+        }
+
+        // If the map cancelled the camera/view before the next frame, do not re-Enable it.
+        // The original map target may be another survivor of the same character, so decide by "whether anyone is still viewing this camera".
+        bool cameraActive = false;
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && GetPlayerViewEntity(i) == camera)
+            {
+                cameraActive = true;
+                break;
+            }
+        }
+        if (!cameraActive)
+        {
+            CleanupIntroCameraViewers(camera, true);
+            continue;
+        }
+
+        // The position entity is the authoritative grouping basis for "the same intro position": after a player goes idle/is taken over/switches character,
+        // the role array may be stale, but SurvivorReplacement::Restore hands the same
+        // m_positionEntity to the takeover player; next frame this recomputes grouping from m_positionEntity.
+        int role = g_iIntroCamRole[slot];
+        int pos = GetPlayerPositionEntity(original);
+        if (pos <= 0)
+            pos = g_iIntroCamPosition[slot];
+
+        int extras[INTRO_CAMERA_MAX_EXTRAS];
+        int extraCount = 0;
+        bool groupedByPosition = false;
+        if (pos > 0)
+        {
+            int posRole = GetRoleFromPositionEntity(pos);
+            if (posRole >= 0 && posRole < MAX_SURV_CHAR && IsMapGenerationCharacter(posRole))
+                role = posRole;
+            extraCount = CollectPositionExtras(pos, original, extras);
+            groupedByPosition = true;
+        }
+        else
+        {
+            int oldCount = g_iIntroCamExtraCount[slot];
+            for (int i = 0; i < oldCount; i++)
+            {
+                int extra = g_iIntroCamExtras[slot][i];
+                if (extra <= 0 || extra > MaxClients || extra == original)
+                    continue;
+                if (!IsClientInGame(extra) || !IsPlayerAlive(extra)
+                    || GetClientTeam(extra) != TEAM_SURVIVOR)
+                {
+                    continue;
+                }
+                if (extraCount < INTRO_CAMERA_MAX_EXTRAS)
+                    extras[extraCount++] = extra;
+            }
+        }
+
+        // Pull residual viewers that no longer belong to this camera target/extra viewers out of the camera.
+        // While the intro has not ended, keep the control lock to prevent attack/movement from being restored at the moment of a takeover handoff.
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (!IsClientInGame(i) || i == original)
+                continue;
+            if (GetPlayerViewEntity(i) != camera)
+                continue;
+
+            bool desired = false;
+            for (int j = 0; j < extraCount; j++)
+            {
+                if (extras[j] == i)
+                {
+                    desired = true;
+                    break;
+                }
+            }
+            if (desired)
+                continue;
+
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+            if (g_bIntroActive && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR)
+                SetClientIntroLock(i, true, camera);
+        }
+
+        if (g_iCameraForExtra[original] == camera)
+            g_iCameraForExtra[original] = 0;
+        if (g_bIntroActive)
+        {
+            SetClientIntroLock(original, true, camera);
+            for (int i = 0; i < extraCount; i++)
+                SetClientIntroLock(extras[i], true, camera);
+        }
+
+        g_iIntroCamRole[slot] = role;
+        g_iIntroCamPosition[slot] = pos;
+        g_iIntroCamExtraCount[slot] = extraCount;
+        for (int i = 0; i < INTRO_CAMERA_MAX_EXTRAS; i++)
+            g_iIntroCamExtras[slot][i] = (i < extraCount) ? extras[i] : 0;
+
+        int enabled = 0;
+        for (int i = 0; i < extraCount; i++)
+        {
+            int extra = extras[i];
+            g_iCameraForExtra[extra] = camera;
+            // Pass an entity name that is guaranteed not to be found, so CSurvivorCamera::InputEnable's
+            // FindEntityByName returns NULL and falls back to inputdata.pActivator (the extra viewer);
+            // this is more stable across platforms than relying on an empty-string variant.
+            SetVariantString(INTRO_CAM_DUMMY_TARGET);
+            AcceptEntityInput(camera, "Enable", extra, 0);
+            enabled++;
+        }
+
+        // The camera target finally lands on the chosen target (a same-role human player/slot owner),
+        // while other same-role survivors merely keep watching this camera at the same time.
+        SetVariantString(INTRO_CAM_DUMMY_TARGET);
+        AcceptEntityInput(camera, "Enable", original, 0);
+
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s intro camera counterpart active: camera=%d target=%s=%d role=%s(%d) pos=%d grouped=%s extra viewers=%d",
+                          LOG_TAG, camera,
+                          IsFakeClient(original) ? "bot" : "player", original,
+                          (role >= 0 && role < MAX_SURV_CHAR) ? g_sCharacterNames[role] : "?",
+                          role, pos, groupedByPosition ? "position" : "role", enabled);
+        }
+    }
+
+    g_bCameraEnableGuard = false;
+}
+
+/**
+ * Capture point_viewcontrol_survivor Enable and dispatch it to two kinds of camera sessions:
+ *   · intro same-role shared camera: HandleIntroCameraHandoff / TryScheduleIntroCameraMirror
+ *     records the slot and binds same-position viewers the next frame;
+ *   · non-intro reverse !role camera: maintains owner/guest by role/counterpart; handoff Enable is only queued,
+ *     resolved next frame after the old side's ChangeTeam completes, enabling the guest first and the owner last.
+ * The map's original Enable always passes through; all internal EnableViewer calls use g_bCameraEnableGuard
+ * to prevent re-entry. Players of both generations are in real camera state, so plugins watching m_hViewEntity can recognize them.
  */
 public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 {
-    if (!IsActive() || g_iMapSet != 2 || !g_cDualTargets.BoolValue || !g_cCamera.BoolValue)
-        return MRES_Ignored;
-
     if (pThis < 1 || pThis >= CAMERA_MIRROR_MAX)
         return MRES_Ignored;
 
@@ -880,15 +2521,94 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     if (g_bCameraEnableGuard)
         return MRES_Ignored;
 
+    // When the camera master switch or the dual-target master switch is off: clear this plugin's session on that camera and the pending flags,
+    // then let the map's native Enable through; avoiding the next-frame cleanup resetting the new native target too.
+    if (!IsActive() || !g_cDualTargets.BoolValue)
+    {
+        CleanupDisabledCameraSessions(pThis);
+        return MRES_Ignored;
+    }
+
+    // Camera binding after the intro ForceSurvivorPositions: both L4D1/L4D2 may have several survivors of the same character
+    // sharing a named position, and SetViewControl enables the camera only for the last m_hPlayer of the position.
+    // First handle empty targets and !role targets uniformly, then fall back to the original L4D2 reverse camera logic.
+    // If a Disable just happened, this may be a player/bot takeover handoff (Disable the old target then
+    // Enable the new target); update the pairing as a handoff first to avoid misjudging it as an intro end.
+    if (HandleIntroCameraHandoff(pThis, hParams))
+        return MRES_Ignored;
+
+    if (TryScheduleIntroCameraMirror(pThis, hParams))
+        return MRES_Ignored;
+
     char target[64];
     bool haveTarget = GetCameraInputString(hParams, target, sizeof(target));
+    bool selectorTarget = (haveTarget && target[0] == '!');
+    int activator = ResolveInputActivatorClient(hParams);
 
-    // The map enables the same camera again: cancel any pending old pairing and re-pair.
-    g_iCameraPendingRole[pThis] = -1;
-    if (g_iCameraExtraPlayer[pThis] > 0)
-        ClearCameraPair(pThis);
+    // Within the intro camera binding window, !role cameras belong exclusively to the intro state machine: when TrySchedule does not take over
+    // (e.g. borrow_positions=0 or no same-role extra viewers), do not fall back to a reverse
+    // camera session, avoiding the intro camera being taken over by the camera switch.
+    if (g_bIntroActive && g_fIntroCameraWindow > 0.0
+        && GetGameTime() <= g_fIntroCameraWindow
+        && selectorTarget
+        && g_iRevCamRole[pThis] < 0 && !g_bRevCamPendingCleanup[pThis])
+        return MRES_Ignored;
 
-    if (!haveTarget || target[0] != '!')
+    // Below is the L4D2 reverse !role camera session (non-intro window, tank scenes on custom maps, etc.):
+    // The camera has a single "owner" (engine m_hPlayer / m_hTargetEnt) and a "guest" added by the plugin.
+    if (g_iMapSet != 2 || !IsReverseCameraEnabled())
+    {
+        if (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis])
+        {
+            g_bRevCamPendingCleanup[pThis] = false;
+            CleanupReverseCameraViewers(pThis);
+        }
+        return MRES_Ignored;
+    }
+
+    bool hasSession = (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis]);
+
+    if (hasSession)
+    {
+        // An existing reverse camera session: this may be a Disable→Enable handoff from owner/guest idle or takeover,
+        // or the map Enabling again. Do not clear the old pairing; re-resolve "owner/guest" from the current team
+        // and restore uniformly next frame; only a frame with no Enable counts as an end.
+        int role = g_iRevCamRole[pThis];
+        if (selectorTarget)
+        {
+            int selectedRole = GetCharacterFromSelectorName(target[1]);
+            if (selectedRole >= 0 && selectedRole <= 3)
+                role = selectedRole;
+        }
+        if (role < 0 || role > 3)
+            return MRES_Ignored;
+
+        g_bRevCamPendingCleanup[pThis] = false;
+
+        // ★ Do not resolve owner/guest in Enable Pre: when SurvivorReplacement::Restore
+        //   calls camera Enable, the old player/old bot may not have finished ChangeTeam yet (still
+        //   team 2); looking up by character then finds the "old owner/old guest about to leave".
+        //   Only record "this is a handoff" here and let the map's original Enable execute first; next frame the old side has
+        //   become spectators, so resolving the real new owner/new guest from the current alive team is accurate.
+        g_iCameraPendingRole[pThis] = role;
+        if (!g_bCameraPendingScheduled)
+        {
+            g_bCameraPendingScheduled = true;
+            RequestFrame(Frame_ApplyCameraMirror);
+        }
+
+        if (g_cDebug.BoolValue)
+        {
+            PrintToServer("%s camera counterpart handoff queued: camera=%d role=%d activator=%s=%d",
+                          LOG_TAG, pThis, role,
+                          IsFakeClient(activator) ? "bot" : "player", activator);
+        }
+        return MRES_Ignored;
+    }
+
+    // First Enable: the map writes only a !role selector. Add a guest only when both native and counterpart are alive;
+    // single-generation scenes are left entirely to the map.
+    if (!selectorTarget)
         return MRES_Ignored;
 
     int role = GetCharacterFromSelectorName(target[1]);
@@ -898,8 +2618,6 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
     int nativeOwner = FindTeam2ByCharacter(role, true);
     int mirrorChar = GetCounterpartCharacter(role);
     int mirrorOwner = (mirrorChar >= 0) ? FindTeam2ByCharacter(mirrorChar, true) : 0;
-
-    // Only add counterpart viewing when the native L4D2 character and L4D1 counterpart are both alive; single-generation scenes work as usual.
     if (nativeOwner <= 0 || mirrorOwner <= 0 || mirrorOwner == nativeOwner)
         return MRES_Ignored;
 
@@ -909,14 +2627,13 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
                       LOG_TAG, pThis, target);
     }
 
-    g_iCameraExtraPlayer[pThis] = mirrorOwner;
-    g_iCameraForExtra[mirrorOwner] = pThis;
+    SetReverseCameraSession(pThis, role, nativeOwner, mirrorOwner);
+    g_bRevCamPendingCleanup[pThis] = false;
 
     // ★ The same Enable input must not be called recursively inside this detour (DHooks nested-call crash).
-    //   First let the map's original Enable activate on the native target; next frame, use the real Enable
-    //   to enable the counterpart and then re-enable the native target (ensuring the camera target field stays native).
+    //   First let the map's original Enable activate on the native target; next frame, enable the guest and then re-enable
+    //   the owner (ensuring the camera owner field ends up as the owner).
     g_iCameraPendingRole[pThis] = role;
-    g_iCameraPendingExtra[pThis] = mirrorOwner;
     if (!g_bCameraPendingScheduled)
     {
         g_bCameraPendingScheduled = true;
@@ -925,7 +2642,7 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s camera counterpart viewing queued: %s (role=%d) native %s=%d, counterpart %s=%d",
+        PrintToServer("%s camera counterpart viewing queued: %s (role=%d) owner %s=%d, guest %s=%d",
                       LOG_TAG, target, role,
                       IsFakeClient(nativeOwner) ? "bot" : "player", nativeOwner,
                       IsFakeClient(mirrorOwner) ? "bot" : "player", mirrorOwner);
@@ -941,7 +2658,8 @@ public MRESReturn Hook_CameraInputEnable_Pre(int pThis, DHookParam hParams)
  */
 public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
 {
-    if (!IsActive() || g_iMapSet != 2 || !g_cDualTargets.BoolValue || !g_cCamera.BoolValue || g_bCameraCleanup)
+    if (!IsActive() || (g_iMapSet != 1 && g_iMapSet != 2)
+        || !g_cDualTargets.BoolValue || g_bCameraCleanup || hParams == null)
         return MRES_Ignored;
 
     if (pThis < 1 || pThis > MaxClients)
@@ -951,24 +2669,44 @@ public MRESReturn Hook_SetViewEntity_Pre(int pThis, DHookParam hParams)
     if (camera <= 0 || camera >= CAMERA_MIRROR_MAX || !IsValidEntity(camera))
         return MRES_Ignored;
 
-    if (!IsClientInGame(pThis))
+    if (g_iRevCamRole[camera] >= 0)
     {
+        // When reverse camera logic is disabled, stop maintaining its guest view.
+        if (!g_cCamera.BoolValue)
+            return MRES_Ignored;
+    }
+    else if (!g_bIntroActive || !g_cBorrowPositions.BoolValue)
+    {
+        // When intro camera binding is off or the intro has ended, do not redirect a cleared view back to the intro camera.
         g_iCameraForExtra[pThis] = 0;
-        if (g_iCameraExtraPlayer[camera] == pThis)
-            g_iCameraExtraPlayer[camera] = 0;
         return MRES_Ignored;
     }
 
-    int view = DHookGetParam(hParams, 1);
-    if (view == camera)
+    if (!IsClientInGame(pThis))
+    {
+        g_iCameraForExtra[pThis] = 0;
         return MRES_Ignored;
+    }
 
+    // SetViewEntity(NULL) passes a null pointer; calling DHookGetParam directly throws
+    // "Trying to get value for null pointer.", so the null parameter must be checked first.
+    bool nullView = DHookIsNullParam(hParams, 1);
+    if (!nullView)
+    {
+        int view = DHookGetParam(hParams, 1);
+        if (view == camera)
+            return MRES_Ignored;
+    }
+
+    // Redirect a null view (NULL) back to the camera too; otherwise when idle/takeover/other systems reset the view,
+    // extra viewers would be cleared out of the camera.
     DHookSetParam(hParams, 1, camera);
 
     if (g_cDebug.BoolValue)
     {
-        PrintToServer("%s camera counterpart hold: view reset of %s=%d was redirected to camera=%d",
-                      LOG_TAG, IsFakeClient(pThis) ? "bot" : "player", pThis, camera);
+        PrintToServer("%s camera counterpart hold%s: view reset of %s=%d was redirected to camera=%d",
+                      LOG_TAG, nullView ? " (null-view redirect)" : "",
+                      IsFakeClient(pThis) ? "bot" : "player", pThis, camera);
     }
 
     return MRES_ChangedHandled;
@@ -979,30 +2717,64 @@ public MRESReturn Hook_CameraDisable_Post(int pThis)
     if (pThis < 1 || pThis >= CAMERA_MIRROR_MAX)
         return MRES_Ignored;
 
-    int extra = g_iCameraExtraPlayer[pThis];
-    if (extra <= 0)
-        return MRES_Ignored;
-
-    bool isCurrent = (g_iCameraForExtra[extra] == pThis);
-    ClearCameraPair(pThis);
-    g_iCameraPendingRole[pThis] = -1;
-
-    if (!isCurrent || !IsClientInGame(extra))
-        return MRES_Ignored;
-
-    // The original Disable cleans up only the camera's current target (native L4D2). The counterpart player immediately goes through engine
-    // CBasePlayer paths SetViewEntity(NULL) / EnableControl(true) / ShowViewModel(true),
-    // matching the cleanup CSurvivorCamera::Disable performs on the target player; it does not depend on
-    // whether the camera entity is destroyed later, and does not require entering the camera again next frame.
-    g_bCameraCleanup = true;
-    ForceResetPlayerCameraView(extra);
-    g_bCameraCleanup = false;
-
-    if (g_cDebug.BoolValue)
+    // Intro camera: when an L4D2 player goes idle/is taken over, SurvivorReplacement::Restore first
+    // Disables the old player then Enables the new player in the same frame. Do not clean up immediately here, or
+    // a handoff would be misjudged as an intro end; wait one frame for the Enable hook to confirm handoff vs. end.
+    int introSlot = FindIntroCamSlot(pThis);
+    if (introSlot >= 0)
     {
-        PrintToServer("%s camera counterpart ended: camera=%d restored view/control/viewmodel of %s=%d",
-                      LOG_TAG, pThis,
-                      IsFakeClient(extra) ? "bot" : "player", extra);
+        // A Disable received after FinishIntro / ReleaseSurvivorPositions is a real end;
+        // no need to wait for Enable, scan all viewers and release immediately.
+        if (!g_bIntroActive)
+        {
+            CleanupIntroCameraViewers(pThis, true);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s intro camera counterpart ended: camera=%d restored all viewers",
+                              LOG_TAG, pThis);
+            return MRES_Ignored;
+        }
+
+        // The intro is still running: this may be a SurvivorReplacement handoff Disable.
+        // The engine Disable immediately calls EnableControl(true) on the current m_hPlayer; before the
+        // same-frame Enable arrives, re-lock the old target/viewers to eliminate the attack window.
+        int oldTarget = g_iIntroCamOriginal[introSlot];
+        SetClientIntroLock(oldTarget, true, pThis);
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (IsClientInGame(i) && IsPlayerAlive(i) && GetClientTeam(i) == TEAM_SURVIVOR
+                && GetPlayerViewEntity(i) == pThis)
+            {
+                SetClientIntroLock(i, true, pThis);
+            }
+        }
+
+        if (!g_bIntroCamPendingCleanup[introSlot])
+        {
+            g_bIntroCamPendingCleanup[introSlot] = true;
+            if (!g_bIntroCamCleanupScheduled)
+            {
+                g_bIntroCamCleanupScheduled = true;
+                RequestFrame(Frame_CheckIntroCameraCleanup);
+            }
+
+        }
+        return MRES_Ignored;
+    }
+
+    // Reverse !role camera session: Disable may be a temporary handoff for owner/guest idle or takeover,
+    // or the real end of the scene (automatic Disable when StartMovement completes / map Disable).
+    // Wait one frame first; if a same-frame Enable (handoff/reset) arrives, restore the pairing; only without Enable does it end.
+    if (g_iRevCamRole[pThis] >= 0 || g_bRevCamPendingCleanup[pThis])
+    {
+        if (!g_bRevCamPendingCleanup[pThis])
+        {
+            g_bRevCamPendingCleanup[pThis] = true;
+            if (!g_bRevCamCleanupScheduled)
+            {
+                g_bRevCamCleanupScheduled = true;
+                RequestFrame(Frame_CheckReverseCameraCleanup);
+            }
+        }
     }
 
     return MRES_Ignored;
@@ -1010,8 +2782,10 @@ public MRESReturn Hook_CameraDisable_Post(int pThis)
 
 /**
  * Apply real camera state next frame:
- *   1) Enable the counterpart with an override → m_hViewEntity/control state/internal flags match native;
- *   2) clear the override and Enable the native target → the camera target field ends up back at native L4D2.
+ *   1) resolve owner/guest from the currently alive team (the old side has already left team 2 during a handoff);
+ *   2) pull viewers no longer belonging to that camera out;
+ *   3) Enable the guest with an override, then Enable the owner with an override, ensuring m_hPlayer
+ *      ends up pointing at the owner and all viewers have real camera state.
  * The call happens after all detours return, avoiding nested DHooks detours.
  */
 public void Frame_ApplyCameraMirror()
@@ -1025,44 +2799,140 @@ public void Frame_ApplyCameraMirror()
         if (role < 0)
             continue;
 
-        int extra = g_iCameraPendingExtra[camera];
         g_iCameraPendingRole[camera] = -1;
-        g_iCameraPendingExtra[camera] = 0;
 
-        if (!g_cCamera.BoolValue)
+        // While the camera was just Disabled and is waiting for a same-frame Enable / next-frame end decision,
+        // do not re-enable the camera from its old queued entry.
+        if (g_bRevCamPendingCleanup[camera])
+            continue;
+
+        if (!IsReverseCameraEnabled())
         {
-            ClearCameraPair(camera);
+            RelinquishReverseCameraSession(camera);
             continue;
         }
 
-        if (!IsValidEntity(camera) || extra <= 0
-            || g_iCameraExtraPlayer[camera] != extra
-            || !IsClientInGame(extra))
+        if (!IsValidEntity(camera) || role < 0 || role > 3)
         {
-            if (g_iCameraExtraPlayer[camera] > 0)
-                ClearCameraPair(camera);
+            CleanupReverseCameraViewers(camera);
             continue;
         }
+
+        int owner = 0;
+        int guest = 0;
+        ResolveReverseCameraPair(camera, role, 0, owner, guest);
+        if (owner <= 0)
+        {
+            CleanupReverseCameraViewers(camera);
+            continue;
+        }
+        if (guest == owner || !IsAliveSurvivorClient(guest))
+            guest = 0;
+
+        // Pull viewers that no longer belong to "owner/guest" out of the camera.
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (!IsClientInGame(i) || i == owner || i == guest)
+                continue;
+            if (GetPlayerViewEntity(i) != camera)
+                continue;
+            if (g_iCameraForExtra[i] == camera)
+                g_iCameraForExtra[i] = 0;
+            g_bCameraCleanup = true;
+            ForceResetPlayerCameraView(i);
+            g_bCameraCleanup = false;
+        }
+
+        SetReverseCameraSession(camera, role, owner, guest);
 
         g_iCameraOverrideRole = role;
-        g_iCameraOverrideOwner = extra;
+        g_iCameraOverrideOwner = guest;
+        if (guest > 0)
+        {
+            SetVariantString(g_sRoleSelectors[role]);
+            AcceptEntityInput(camera, "Enable", 0, 0);
+        }
+
+        // Enable the owner last: the camera's m_hPlayer / m_hTargetEnt finally points at the owner.
+        g_iCameraOverrideRole = role;
+        g_iCameraOverrideOwner = owner;
         SetVariantString(g_sRoleSelectors[role]);
         AcceptEntityInput(camera, "Enable", 0, 0);
 
         g_iCameraOverrideRole = -1;
         g_iCameraOverrideOwner = 0;
-        SetVariantString(g_sRoleSelectors[role]);
-        AcceptEntityInput(camera, "Enable", 0, 0);
 
         if (g_cDebug.BoolValue)
         {
-            PrintToServer("%s camera counterpart viewing active (real camera state): camera=%d %s counterpart %s=%d",
-                          LOG_TAG, camera, g_sRoleSelectors[role],
-                          IsFakeClient(extra) ? "bot" : "player", extra);
+            PrintToServer("%s camera counterpart viewing active (real camera state): camera=%d role=%d owner=%s=%d guest=%s=%d",
+                          LOG_TAG, camera, role,
+                          IsFakeClient(owner) ? "bot" : "player", owner,
+                          guest > 0 ? (IsFakeClient(guest) ? "bot" : "player") : "none", guest);
         }
     }
 
     g_bCameraEnableGuard = false;
+}
+
+/**
+ * No Enable was received within one frame after a reverse camera session Disable: treat it as a real end,
+ * scan and restore all clients still viewing that camera, then clear the owner/guest records.
+ */
+public void Frame_CheckReverseCameraCleanup()
+{
+    g_bRevCamCleanupScheduled = false;
+
+    for (int camera = 1; camera < CAMERA_MIRROR_MAX; camera++)
+    {
+        if (!g_bRevCamPendingCleanup[camera])
+            continue;
+        g_bRevCamPendingCleanup[camera] = false;
+
+        if (g_iRevCamRole[camera] >= 0)
+        {
+            CleanupReverseCameraViewers(camera);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s camera counterpart ended: camera=%d restored owner/guest view/control/viewmodel",
+                              LOG_TAG, camera);
+        }
+        else
+        {
+            ResetReverseCameraSession(camera);
+        }
+    }
+}
+
+/**
+ * No same-frame Enable was received after Disable: treat it as a real camera end and clean up all viewers of that camera.
+ * If it was only a temporary Disable handoff, HandleIntroCameraHandoff has already cleared the pending flag,
+ * so this will not clean up by mistake.
+ */
+public void Frame_CheckIntroCameraCleanup()
+{
+    g_bIntroCamCleanupScheduled = false;
+
+    for (int slot = 0; slot < INTRO_CAMERA_SLOTS; slot++)
+    {
+        if (!g_bIntroCamPendingCleanup[slot])
+            continue;
+
+        int camera = g_iIntroCamEntity[slot];
+        g_bIntroCamPendingCleanup[slot] = false;
+
+        if (camera > 0 && FindIntroCamSlot(camera) == slot)
+        {
+            // Real end: scan all clients still viewing this camera (not just the target/extra viewers recorded in the slot),
+            // avoiding someone getting stuck in the camera due to target mismatch or missed handoff.
+            CleanupIntroCameraViewers(camera, true);
+            if (g_cDebug.BoolValue)
+                PrintToServer("%s intro camera counterpart ended: camera=%d restored all viewers",
+                              LOG_TAG, camera);
+        }
+        else
+        {
+            ClearIntroCamSlot(slot);
+        }
+    }
 }
 
 /**
@@ -1152,6 +3022,8 @@ void ForceResetPlayerCameraView(int client)
         SDKCall(g_hSDK_ShowViewModel, GetEntityAddress(client), 1);
     else
         RestoreViewModelByObject(client);
+
+    g_iIntroLockCamera[client] = 0;
 }
 
 // ============================================================================
@@ -1825,6 +3697,18 @@ bool IsActive()
     return (g_cEnable.BoolValue && g_bActiveMap);
 }
 
+// Intro same-role shared camera binding: belongs to dual_targets + borrow_positions, not affected by the camera switch.
+bool IsIntroCameraBindEnabled()
+{
+    return (IsActive() && g_cDualTargets.BoolValue && g_cBorrowPositions.BoolValue);
+}
+
+// Non-intro reverse !role camera owner/guest session: belongs to dual_targets + camera.
+bool IsReverseCameraEnabled()
+{
+    return (IsActive() && g_cDualTargets.BoolValue && g_cCamera.BoolValue);
+}
+
 bool IsSurvivorClient(int ent)
 {
     return (ent >= 1 && ent <= MaxClients
@@ -1903,7 +3787,7 @@ public MRESReturn Hook_FindEntityByName_Pre(DHookReturn hReturn, DHookParam hPar
     if (requested < 0 || requested > 3)
         return MRES_Ignored;    // pass through L4D1 characters/guardians/special selectors
 
-    // Camera counterpart: on internal Enable / Disable cleanup, point the target at the counterpart survivor once.
+    // Camera counterpart: during Frame_ApplyCameraMirror's internal Enable, point the target at the counterpart survivor once.
     if (requested == g_iCameraOverrideRole && g_iCameraOverrideOwner > 0)
     {
         int overrideOwner = g_iCameraOverrideOwner;
@@ -2256,6 +4140,13 @@ public void L4D_OnForceSurvivorPositions_Pre()
     RebuildRoleAssignments(true);
     g_iForcePositionsDepth++;
     g_fForcePositionsDeadline = GetGameTime() + 1.0;
+    // The map usually triggers info_survivor_position → SetViewControl right after in the same frame.
+    // Give intro camera binding a short window to avoid mis-taking over normal camera Enable in other scenes.
+    g_fIntroCameraWindow = GetGameTime() + 5.0;
+    g_bIntroActive = true;
+    g_bIntroFinishFallbackScheduled = false;
+    g_iIntroEndSeq++;
+    g_iIntroKnownCamCount = 0;
 }
 
 public void L4D_OnForceSurvivorPositions()
@@ -2263,6 +4154,68 @@ public void L4D_OnForceSurvivorPositions()
     if (g_iForcePositionsDepth > 0)
         g_iForcePositionsDepth--;
     g_fForcePositionsDeadline = 0.0;
+}
+
+/**
+ * Left4DHooks' CDirector::OnFinishIntro Post callback: this is the authoritative
+ * "intro scene ended" event at engine level. Mark the intro as ended and leave a very short fallback cleanup timer,
+ * preventing camera viewers from lingering if the map does not fire ReleaseSurvivorPositions.
+ */
+public void L4D_OnFinishIntro()
+{
+    if (!g_bActiveMap)
+        return;
+
+    g_bIntroActive = false;
+    g_fIntroCameraWindow = 0.0;
+
+    if (!g_bIntroFinishFallbackScheduled)
+    {
+        g_bIntroFinishFallbackScheduled = true;
+        CreateTimer(0.35, Timer_IntroFinishFallback, g_iIntroEndSeq);
+    }
+
+    if (g_cDebug.BoolValue)
+        PrintToServer("%s received L4D_OnFinishIntro: marking intro as ended", LOG_TAG);
+}
+
+public Action Timer_IntroFinishFallback(Handle timer, any seq)
+{
+    g_bIntroFinishFallbackScheduled = false;
+    if (!g_bActiveMap || seq != g_iIntroEndSeq)
+        return Plugin_Stop;
+
+    int cleaned = CleanupAllIntroCamerasAndUnlock();
+    if (g_cDebug.BoolValue && cleaned > 0)
+        PrintToServer("%s intro-end fallback cleanup: cleaned %d viewers", LOG_TAG, cleaned);
+    return Plugin_Stop;
+}
+
+/**
+ * Left4DHooks' CDirector::OnReleaseSurvivorPositions callback: positions/scene have ended.
+ * Immediately clean up all intro camera viewers and release the control locks this plugin added for handoffs, ensuring nobody
+ * gets stuck in the ended camera view.
+ */
+public void L4D_OnReleaseSurvivorPositions()
+{
+    if (!g_bActiveMap)
+        return;
+
+    g_bIntroActive = false;
+    g_fIntroCameraWindow = 0.0;
+
+    int cleaned = CleanupAllIntroCamerasAndUnlock();
+
+    // After Release there may still be a late Enable in the same frame (e.g. an ongoing player/bot handoff);
+    // leave a short fallback so viewers are not pushed back into the camera right after cleanup.
+    if (!g_bIntroFinishFallbackScheduled)
+    {
+        g_bIntroFinishFallbackScheduled = true;
+        CreateTimer(0.35, Timer_IntroFinishFallback, g_iIntroEndSeq);
+    }
+
+    if (g_cDebug.BoolValue && cleaned > 0)
+        PrintToServer("%s received L4D_OnReleaseSurvivorPositions: cleaned %d viewers", LOG_TAG, cleaned);
 }
 
 /**

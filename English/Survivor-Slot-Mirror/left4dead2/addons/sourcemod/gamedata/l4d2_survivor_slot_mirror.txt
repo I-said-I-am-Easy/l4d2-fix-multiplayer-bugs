@@ -147,20 +147,21 @@
 				"windows"	"\x55\x8B\xEC\x81\xEC\x80\x00\x00\x00\x53\x56\x57\x8B\x7D\x08\x68\x2A\x2A\x2A\x2A\x57\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x83\xC4\x08\x85\xC0\x0F\x84\x2A\x2A\x2A\x2A\x68\x2A\x2A\x2A\x2A\x57\xE8\x2A\x2A\x2A\x2A\x83\xC4\x08\x85\xC0\x0F\x84\x2A\x2A\x2A\x2A"
 			}
 			/* Survivor camera (point_viewcontrol_survivor) Enable input;
-			 * with 8 characters in reverse mode, the mirrored camera sets the L4D1 counterpart as the view target. */
+			 * used for intro shared same-role camera binding and reverse !role camera owner/guest handoffs and re-enables. */
 			"CSurvivorCamera::InputEnable"
 			{
 				"library"	"server"
 				"linux"		"@_ZN15CSurvivorCamera11InputEnableER11inputdata_t"
 				"windows"	"\x55\x8B\xEC\x56\x57\x8B\x7D\x08\x8B\xF1\x8D\x4F\x08\xC7\x86\x54\x04\x00\x00\x2A\x2A\x2A\x2A\x83\x79\x10\x02\x75\x2A\x8B\x01\x85\xC0\x74\x2A\xEB\x2A\xE8\x2A\x2A\x2A\x2A\x80\x38\x00\x74\x2A\x6A\x00\x6A\x00\x6A\x00"
 			}
+			/* Survivor camera Disable: distinguishes a temporary handoff from a true end and restores all viewers on end. */
 			"CSurvivorCamera::Disable"
 			{
 				"library"	"server"
 				"linux"		"@_ZN15CSurvivorCamera7DisableEv"
 				"windows"	"\xD9\xEE\x53\x6A\x00\x51\xD9\x1C\x24\x8B\xD9\x6A\x00\xC6\x83\x2C\x04\x00\x00\x00\xE8\x2A\x2A\x2A\x2A\x68\x2A\x2A\x2A\x2A\x8B\xCB\xE8\x2A\x2A\x2A\x2A\x8B\x8B\x54\x04\x00\x00\x83\xF9\xFF\x0F\x84\x2A\x2A\x2A\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC1"
 			}
-			/* Player view entity set: on idle takeover/character switch, if a counterpart player is still in a camera scene,
+			/* Player view entity set: on idle takeover/character switch, if a guest is still in a camera scene,
 			 * change the reset target back to the camera to keep real camera state. */
 			"CBasePlayer::SetViewEntity"
 			{
@@ -168,7 +169,7 @@
 				"linux"		"@_ZN11CBasePlayer13SetViewEntityEP11CBaseEntity"
 				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x8C\x20\x00\x00\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x8C\x20\x00\x00\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
 			}
-			/* Called directly during counterpart camera cleanup, ensuring control/viewmodel are restored even if the camera entity is destroyed. */
+			/* Called directly when camera cleanup restores viewers on end/disconnect, ensuring control is restored even if the camera entity is destroyed. */
 			"CBasePlayer::EnableControl"
 			{
 				"library"	"server"
