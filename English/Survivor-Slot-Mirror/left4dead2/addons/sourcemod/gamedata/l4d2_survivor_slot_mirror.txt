@@ -91,9 +91,13 @@
 
 		"Signatures"
 		{
+			/* This gamedata applies to both L4D2 2243 and 2155:
+			 * Windows signatures wildcard version-specific member offsets while keeping the rest of the pattern fixed;
+			 * each pattern has been verified to match uniquely in both server.dll builds.
+			 * Linux symbols exist in both 2243/2155 server_srv.so builds. */
 			/* Character display name: ForceSurvivorPositions uses it to match info_survivor_position's
 			 * SurvivorName. Linux symbol; the Windows signature was reconstructed from the virtual
-			 * function in 2243 server.dll that calls GetCharacterFromName/GetCharacterDisplayName. */
+			 * function in 2243/2155 server.dll that calls GetCharacterFromName/GetCharacterDisplayName. */
 			"CTerrorPlayer::GetCharacterDisplayName"
 			{
 				"library"	"server"
@@ -125,7 +129,7 @@
 			{
 				"library"	"server"
 				"linux"		"@_ZN13CTerrorPlayer23InputCancelCurrentSceneER11inputdata_t"
-				"windows"	"\x55\x8B\xEC\x83\xEC\x14\x56\x57\x8B\xF9\x8B\x8F\xF8\x3E\x00\x00"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x14\x56\x57\x8B\xF9\x8B\x8F\x2A\x2A\x2A\x2A\x83\xF9\xFF\x74\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC1\x25\xFF\x0F\x00\x00\x03\xC0\x8D\x44\xC2\x04"
 			}
 			"CTerrorPlayer::GetPlayerByCharacter"
 			{
@@ -167,7 +171,7 @@
 			{
 				"library"	"server"
 				"linux"		"@_ZN11CBasePlayer13SetViewEntityEP11CBaseEntity"
-				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x8C\x20\x00\x00\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x8C\x20\x00\x00\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
+				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x2A\x2A\x2A\x2A\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
 			}
 			/* Called directly when camera cleanup restores viewers on end/disconnect, ensuring control is restored even if the camera entity is destroyed. */
 			"CBasePlayer::EnableControl"
@@ -176,8 +180,9 @@
 				"linux"		"@_ZN11CBasePlayer13EnableControlEb"
 				"windows"	"\x55\x8B\xEC\x80\x7D\x08\x00\x6A\x20\x75\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A"
 			}
-			/* On Windows 2243, ShowViewModel is inlined and has no standalone function; the plugin
-			 * uses a viewmodel-object virtual-function fallback when SDKCall is unavailable (see the source fallback function). */
+			/* On Windows 2243/2155, ShowViewModel is inlined and has no standalone function; the plugin
+			 * restores through a viewmodel-object virtual-function fallback using the detected layout
+			 * (2243: +0x1a44/+0x1acc; 2155: +0x1a64/+0x1aec; see the source fallback function). */
 			"CBasePlayer::ShowViewModel"
 			{
 				"library"	"server"

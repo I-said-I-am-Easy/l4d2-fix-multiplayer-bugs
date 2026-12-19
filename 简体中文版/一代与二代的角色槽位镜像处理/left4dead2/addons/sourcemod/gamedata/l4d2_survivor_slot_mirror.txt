@@ -91,6 +91,10 @@
 
 		"Signatures"
 		{
+			/* 本 gamedata 同时适用于 L4D2 2243 与 2155：
+			 * Windows 签名对版本相关的成员偏移使用通配符，其余特征保持固定；
+			 * 已在两个版本的 server.dll 中分别做唯一匹配校验。
+			 * Linux 符号在 2243/2155 server_srv.so 中均存在。 */
 			/* 角色显示名：ForceSurvivorPositions 用它与 info_survivor_position
 			 * 的 SurvivorName 匹配。Linux 符号；Windows 签名由 2243 server.dll
 			 * 中调用 GetCharacterFromName/GetCharacterDisplayName 的虚函数还原。 */
@@ -125,7 +129,7 @@
 			{
 				"library"	"server"
 				"linux"		"@_ZN13CTerrorPlayer23InputCancelCurrentSceneER11inputdata_t"
-				"windows"	"\x55\x8B\xEC\x83\xEC\x14\x56\x57\x8B\xF9\x8B\x8F\xF8\x3E\x00\x00"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x14\x56\x57\x8B\xF9\x8B\x8F\x2A\x2A\x2A\x2A\x83\xF9\xFF\x74\x2A\x8B\x15\x2A\x2A\x2A\x2A\x8B\xC1\x25\xFF\x0F\x00\x00\x03\xC0\x8D\x44\xC2\x04"
 			}
 			"CTerrorPlayer::GetPlayerByCharacter"
 			{
@@ -167,7 +171,7 @@
 			{
 				"library"	"server"
 				"linux"		"@_ZN11CBasePlayer13SetViewEntityEP11CBaseEntity"
-				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x8C\x20\x00\x00\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x8C\x20\x00\x00\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
+				"windows"	"\x55\x8B\xEC\x8B\x45\x08\x56\x57\x8B\xF9\x50\x8D\x8F\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x8F\x2A\x2A\x2A\x2A\x83\xF9\xFF\x74\x2A\xA1\x2A\x2A\x2A\x2A\x8B\xD1\x81\xE2\xFF\x0F\x00\x00"
 			}
 			/* 相机结束/断开清理观看者时直接调用，确保即使相机实体已销毁也能恢复控制。 */
 			"CBasePlayer::EnableControl"
@@ -176,8 +180,9 @@
 				"linux"		"@_ZN11CBasePlayer13EnableControlEb"
 				"windows"	"\x55\x8B\xEC\x80\x7D\x08\x00\x6A\x20\x75\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x5D\xC2\x2A\x2A"
 			}
-			/* Windows 2243 中 ShowViewModel 被内联，没有独立函数；插件在
-			 * SDKCall 不可用时改用视图模型对象虚函数恢复（见源码回退函数）。 */
+			/* Windows 2243/2155 中 ShowViewModel 均被内联，没有独立函数；插件在
+			 * SDKCall 不可用时按运行时视图模型对象布局回退恢复（2243: +0x1a44/+0x1acc；
+			 * 2155: +0x1a64/+0x1aec；见源码回退函数）。 */
 			"CBasePlayer::ShowViewModel"
 			{
 				"library"	"server"

@@ -8,7 +8,7 @@
 
 Plugin: `l4d2_survivor_slot_mirror.smx` | Source: `l4d2_survivor_slot_mirror.sp` | gamedata: `l4d2_survivor_slot_mirror.txt`
 
-Current version: **1.2.17**
+Current version: **1.2.18**
 
 > **1.2.x highlight: more reliable guardian cameo detection.** Guardian occupancy is determined directly from live team 4 guardian clients and their `m_survivorCharacter`, not guessed from map generation, entity names, or spawn-point configuration. Roles occupied by a guardian are left untouched by reverse slot/camera/position logic, and team 2 L4D1 survivors are not mistaken for guardians.
 
@@ -23,6 +23,8 @@ Current version: **1.2.17**
 > **1.2.16 fix: cleanup log counting.** 1.2.15 double-counted the "slot list + known intro camera list" during `ReleaseSurvivorPositions` and logged the fallback cleanup again 0.35s later, producing misleading lines such as "cleaned 8" followed by "fallback cleaned 4"; recovery behavior itself was correct. 1.2.16 counts only viewers actually removed from a camera, deduplicates cameras, and does not log the fallback when nothing remains.
 >
 > **1.2.17 final audit.** Removed unused camera state `g_iCameraPendingExtra` and redundant `g_iCameraExtraPlayer`, and fixed stale camera comments. Completed cvar gating: intro camera binding follows `dual_targets` + `borrow_positions` (including handoff and next-frame apply); reverse camera sessions follow `dual_targets` + `camera` (including the `SetViewEntity` hold, next-frame apply, and disconnect/entity-destroyed fallbacks). A `!role` camera inside the intro window no longer falls through into the reverse-camera path; when a switch is turned off, plugin sessions/pending state are cleaned before the map's native `Enable` runs, so the new native target is not mistakenly reset; the master switch being off, intro-end callbacks, and plugin unload still release viewers and control locks. The open-source package keeps the default cfg path and strictly separates English/Chinese files.
+>
+> **1.2.18 Windows 2155 adaptation.** The gamedata Windows signatures are now **shared by 2243 and 2155**: the version-specific member offsets in `SetViewEntity` and `InputCancelCurrentScene` are wildcarded and the surrounding pattern is extended; every Windows signature has been checked to match uniquely in both `server.dll` builds, and every Linux symbol exists in both `server_srv.so` builds. `ShowViewModel` remains inlined on Windows; the plugin now identifies the layout by the viewmodel object's vtable offset relative to `SetViewEntity` and restores accordingly: 2243 uses `player+0x1a44`/`+0x1acc`, 2155 uses `player+0x1a64`/`+0x1aec`, so 2155 no longer uses 2243 offsets.
 
 ---
 
@@ -239,14 +241,22 @@ Compile dependencies: standard SourceMod includes, DHooks, Left4DHooks.
 
 ---
 
-## VI. Windows Adaptation (2243)
+## VI. Windows Adaptation (2243 / 2155)
 
-The open-source gamedata provides Linux symbols and Windows 2243 `server.dll` byte signatures. All 14 Windows signatures have been checked to match uniquely against 2243 `server.dll`. `CBasePlayer::ShowViewModel` is inlined in the Windows build and has no standalone function entry, so:
+The open-source gamedata provides Linux symbols and Windows byte signatures **compatible with both 2243 and 2155 `server.dll`**:
 
-- Linux calls `ShowViewModel` via symbol;
-- Windows uses the same inline logic when a camera ends (viewmodel object at `player+0x1a44`, visibility flag at `player+0x1acc`), calling the object's virtual function with a module-range sanity check to avoid invalid calls.
+- all 14 Windows signatures have been checked to match uniquely in both the 2243 and 2155 `server.dll`;
+- version-specific member offsets (`CBasePlayer::SetViewEntity`, `CTerrorPlayer::InputCancelCurrentScene`) are wildcarded while the rest of the pattern stays fixed;
+- `CBasePlayer::ShowViewModel` is inlined in both Windows builds and has no standalone entry: Linux calls `ShowViewModel` via symbol; Windows restores through the viewmodel object's virtual function when a camera ends.
 
-Windows signatures match only **2243** `server.dll`; regenerate them after game updates. Static pattern matching, compilation, Linux server testing, and Windows client testing (2243) are verified; Windows server behavior has not been separately tested.
+The plugin detects the Windows viewmodel layout at runtime:
+
+| Build | Viewmodel object | Visibility flag | Object vtable relative to `SetViewEntity` |
+|---|---|---|---|
+| 2243 | `player+0x1a44` | `player+0x1acc` | `+0x4B2DF4` |
+| 2155 | `player+0x1a64` | `player+0x1aec` | `+0x497708` |
+
+If neither layout is recognized, the plugin skips the fallback and logs a debug message instead of calling with a wrong offset. Windows signatures match only 2243/2155; regenerate them after other game updates. Linux server testing and Windows client testing (2243) are verified; 2155 support is verified by static signature matching and layout checks, but has not been separately tested on a live Windows 2155 server.
 
 Test environment:
 
@@ -279,6 +289,7 @@ Test environment:
 
 ## Changelog Summary
 
+- **1.2.18**: Windows 2155 support: gamedata Windows signatures are shared by 2243/2155 (`SetViewEntity` and `InputCancelCurrentScene` offsets wildcarded with extended patterns; unique match in both builds); Windows viewmodel fallback detects 2243/2155 layouts (`+0x1a44/+0x1acc` vs `+0x1a64/+0x1aec`) instead of using 2243 offsets on 2155.
 - **1.2.17**: final audit: removed unused `g_iCameraPendingExtra` and redundant `g_iCameraExtraPlayer`, and fixed stale camera/handoff/cleanup comments; completed cvar gating — intro camera binding follows `dual_targets` + `borrow_positions` (including handoff and next-frame apply), reverse camera sessions follow `dual_targets` + `camera` (including `SetViewEntity` hold, next-frame apply, and disconnect/entity-destroyed fallbacks); a `!role` camera inside the intro window no longer falls into the reverse path; when a switch is turned off, plugin viewers/pending state are cleaned before the native `Enable` runs (avoiding a reset of the new native target); master-off, intro-end callbacks, and plugin unload also release viewers and control locks.
 - **1.2.16**: fixed duplicate counting in intro cleanup logs: count viewers actually restored, deduplicate slot/known cameras, and suppress the fallback log when nothing remains.
 - **1.2.15**: added owner/guest sessions for non-intro reverse `!role` cameras: owner = current alive map-role survivor, guest = current alive counterpart; owner/guest idle handoffs resolve from the current team; a `Disable` followed by no `Enable` next frame is a true end; owner disconnect/kick promotes a guest to owner or safely disables the camera; `OnEntityDestroyed` cleans destroyed camera/owner entities; intro cameras keep the old owner when it remains at its position and promote guest/safe end on owner disconnect.

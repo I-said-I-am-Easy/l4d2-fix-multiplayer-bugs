@@ -4,7 +4,7 @@
  * ============================================================================
  *
  * Author    : DeepSeek | Easy
- * Version   : 1.2.17
+ * Version   : 1.2.18
  * Requires  : dhooks, sdktools, left4dhooks
  *
  * ----------------------------------------------------------------------------
@@ -26,7 +26,7 @@
  *      CDirector::OnForceSurvivorPositions
  *        → CTerrorPlayer::GetCharacterDisplayName compared with SurvivorName
  *
- *  Character enum and correct **counterpart pairing** (matching the Windows 2243 engine's internal mapping and
+ *  Character enum and correct **counterpart pairing** (matching the Windows 2243/2155 engine's internal mapping and
  *  ConvertCharacter in l4d2_fix_character_mixed):
  *      Nick=0 ↔ Bill=4
  *      Rochelle=1 ↔ Zoey=5
@@ -168,9 +168,10 @@
  *    CBaseEntity::InputAddOutput (mirror origin reset)
  *    CTerrorGameRules::GetMissionInfo (read the map mission directly, replacing L4D2_GetSurvivorSetMap)
  *    KeyValues::GetInt (read the mission's survivor_set)
- *  Windows signatures are based on 2243 server.dll; Linux uses mangled symbols.
+ *  Windows signatures are compatible with both 2243 and 2155 server.dll; Linux uses mangled symbols.
  *  All symbols except ShowViewModel (14 in total) provide Windows signatures; on Windows,
- *  ShowViewModel is restored by a source-level viewmodel-object virtual-function fallback (inlined in 2243).
+ *  ShowViewModel is restored by a source-level viewmodel-object virtual-function fallback
+ *  that detects the 2243/2155 layout (inlined in both builds).
  *  Map generation is read through this plugin's own SDKCall, not Left4DHooks'
  *  L4D2_GetSurvivorSetMap; Left4DHooks is still used for the L4D_OnForceSurvivorPositions forward.
  * ============================================================================
@@ -186,7 +187,7 @@
 #include <entity>
 #include <left4dhooks>
 
-#define PLUGIN_VERSION  "1.2.17"
+#define PLUGIN_VERSION  "1.2.18"
 
 #define LOG_TAG         "[SlotMirror]"
 #define TEAM_SURVIVOR   2
@@ -454,7 +455,7 @@ public void OnPluginStart()
 
     // Prepare the engine CBasePlayer restore functions to fully restore a counterpart player when a camera ends:
     // even if the camera entity is destroyed later by the map, view/control/viewmodel are reliably cleared.
-    // ShowViewModel is inlined on Windows 2243, so it is not prepared here; an object virtual-function fallback is used instead.
+    // ShowViewModel is inlined on Windows 2243/2155, so it is not prepared here; an object virtual-function fallback is used instead.
     StartPrepSDKCall(SDKCall_Raw);
     if (PrepSDKCall_SetFromConf(hGd, SDKConf_Signature, "CBasePlayer::SetViewEntity"))
     {
@@ -2936,10 +2937,11 @@ public void Frame_CheckIntroCameraCleanup()
 }
 
 /**
- * CBasePlayer::ShowViewModel is inlined by MSVC on Windows 2243 and has no standalone function.
+ * CBasePlayer::ShowViewModel is inlined by MSVC on Windows 2243/2155 and has no standalone function.
  * Restore using the same logic inlined into CSurvivorCamera::Disable:
- *   the viewmodel object is at player+0x1a44 and its visibility flag is at player+0x1acc;
- *   if the flag != 1, call object vtable[0] (thiscall, this=object, arg=&flag), then set it to 1.
+ *   2243: viewmodel object at player+0x1a44, visibility flag at player+0x1acc, object vtable = SetViewEntity+0x4B2DF4;
+ *   2155: viewmodel object at player+0x1a64, visibility flag at player+0x1aec, object vtable = SetViewEntity+0x497708.
+ * If the flag != 1, call object vtable[0] (thiscall, this=object, arg=&flag), then set it to 1.
  * Only used when the ShowViewModel signature is unavailable (Windows); Linux uses SDKCall.
  */
 void RestoreViewModelByObject(int client)
@@ -2951,42 +2953,59 @@ void RestoreViewModelByObject(int client)
     if (player == Address_Null)
         return;
 
-    Address flag = player + view_as<Address>(0x1acc);
-    if (LoadFromAddress(flag, NumberType_Int8) == 1)
-        return;
-
-    Address obj = player + view_as<Address>(0x1a44);
-    Address vtbl = view_as<Address>(LoadFromAddress(obj, NumberType_Int32));
-    if (vtbl == Address_Null)
-        return;
-
-    Address fn = view_as<Address>(LoadFromAddress(vtbl, NumberType_Int32));
-    if (fn == Address_Null)
-        return;
-
-    // Call only when the virtual function address lies within the server module (within 16 MB of SetViewEntity);
-    // avoids calling an invalid address on a non-Windows layout when the signature is missing.
     if (g_addrSetViewEntity == Address_Null)
         return;
-    int fnAddr = view_as<int>(fn);
+
+    static const int objOffsets[2] = { 0x1a44, 0x1a64 };
+    static const int flagOffsets[2] = { 0x1acc, 0x1aec };
+    static const int vtableDeltas[2] = { 0x4B2DF4, 0x497708 }; // relative to SetViewEntity
     int refAddr = view_as<int>(g_addrSetViewEntity);
-    if (fnAddr < refAddr - 0x1000000 || fnAddr > refAddr + 0x1000000)
-        return;
 
-    StartPrepSDKCall(SDKCall_Raw);
-    if (!PrepSDKCall_SetAddress(fn))
-        return;
-    PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
-    Handle call = EndPrepSDKCall();
-    if (call == null)
-        return;
+    for (int i = 0; i < 2; i++)
+    {
+        Address obj = player + view_as<Address>(objOffsets[i]);
+        Address vtbl = view_as<Address>(LoadFromAddress(obj, NumberType_Int32));
+        if (vtbl == Address_Null)
+            continue;
 
-    SDKCall(call, obj, flag);
-    StoreToAddress(flag, 1, NumberType_Int8);
-    CloseHandle(call);
+        // Identify the 2243/2155 layout exactly by the object's vtable offset relative to
+        // SetViewEntity, so the wrong offset is never used to read/call on the other build.
+        if (view_as<int>(vtbl) - refAddr != vtableDeltas[i])
+            continue;
+
+        Address flag = player + view_as<Address>(flagOffsets[i]);
+        if (LoadFromAddress(flag, NumberType_Int8) == 1)
+            return;
+
+        Address fn = view_as<Address>(LoadFromAddress(vtbl, NumberType_Int32));
+        if (fn == Address_Null)
+            return;
+
+        // Call only when the virtual function address lies within the server module (within 16 MB of SetViewEntity).
+        int fnAddr = view_as<int>(fn);
+        if (fnAddr < refAddr - 0x1000000 || fnAddr > refAddr + 0x1000000)
+            return;
+
+        StartPrepSDKCall(SDKCall_Raw);
+        if (!PrepSDKCall_SetAddress(fn))
+            return;
+        PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
+        Handle call = EndPrepSDKCall();
+        if (call == null)
+            return;
+
+        SDKCall(call, obj, flag);
+        StoreToAddress(flag, 1, NumberType_Int8);
+        CloseHandle(call);
+
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s camera restore using the viewmodel-object fallback (Windows ShowViewModel is inlined, layout=%s)",
+                          LOG_TAG, i == 0 ? "2243" : "2155");
+        return;
+    }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s camera restore using the viewmodel-object fallback (Windows ShowViewModel is inlined)", LOG_TAG);
+        PrintToServer("%s viewmodel object layout not recognized, skipping fallback restore", LOG_TAG);
 }
 
 /**
@@ -3036,7 +3055,7 @@ void ForceResetPlayerCameraView(int client)
  *   Rochelle(1) ↔ Zoey(5)
  *   Coach(2) ↔ Louis(7)
  *   Ellis(3) ↔ Francis(6)
- * Matches the internal mapping of Windows 2243 GetCharacterDisplayName.
+ * Matches the internal mapping of Windows 2243/2155 GetCharacterDisplayName.
  */
 int GetCounterpartCharacter(int character)
 {

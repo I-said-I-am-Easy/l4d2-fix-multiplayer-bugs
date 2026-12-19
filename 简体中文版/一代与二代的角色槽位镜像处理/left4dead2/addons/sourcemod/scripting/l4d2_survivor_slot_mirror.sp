@@ -4,7 +4,7 @@
  * ============================================================================
  *
  * 作者      ：DeepSeek | Easy
- * 版本      ：1.2.17
+ * 版本      ：1.2.18
  * 依赖      ：dhooks、sdktools、left4dhooks
  *
  * ----------------------------------------------------------------------------
@@ -26,7 +26,7 @@
  *      CDirector::OnForceSurvivorPositions
  *        → CTerrorPlayer::GetCharacterDisplayName 与 SurvivorName 比对
  *
- *  角色枚举与正确的**镜像对位**（与 Windows 2243 引擎内部映射及
+ *  角色枚举与正确的**镜像对位**（与 Windows 2243/2155 引擎内部映射及
  *  l4d2_fix_character_mixed 的 ConvertCharacter 一致）：
  *      Nick=0 ↔ Bill=4
  *      Rochelle=1 ↔ Zoey=5
@@ -168,9 +168,9 @@
  *    CBaseEntity::InputAddOutput（镜像 origin 归位）
  *    CTerrorGameRules::GetMissionInfo（直接读取地图 mission，替代 L4D2_GetSurvivorSetMap）
  *    KeyValues::GetInt（读取 mission 的 survivor_set）
- *  Windows 签名基于 2243 server.dll；Linux 使用 mangled symbol。
+ *  Windows 签名兼容 2243 / 2155 server.dll；Linux 使用 mangled symbol。
  *  除 ShowViewModel 外，其余 14 个符号均提供 Windows 签名；Windows 的
- *  ShowViewModel 由源码通过视图模型对象虚函数回退恢复（2243 已内联）。
+ *  ShowViewModel 由源码按 2243/2155 视图模型对象布局回退恢复（两版均已内联）。
  *  地图世代优先由本插件自己的 SDKCall 读取，不调用 Left4DHooks 的
  *  L4D2_GetSurvivorSetMap；Left4DHooks 仍用于 L4D_OnForceSurvivorPositions forward。
  * ============================================================================
@@ -186,7 +186,7 @@
 #include <entity>
 #include <left4dhooks>
 
-#define PLUGIN_VERSION  "1.2.17"
+#define PLUGIN_VERSION  "1.2.18"
 
 #define LOG_TAG         "[SlotMirror]"
 #define TEAM_SURVIVOR   2
@@ -454,7 +454,7 @@ public void OnPluginStart()
 
     // 准备好引擎 CBasePlayer 的恢复函数，用于相机结束时完整恢复对位玩家：
     // 即使相机实体随后已被地图销毁，也能可靠清除视角/控制/视图模型。
-    // ShowViewModel 在 Windows 2243 被内联，不在这里准备，改用对象虚函数回退。
+    // ShowViewModel 在 Windows 2243/2155 均被内联，不在这里准备，改用对象虚函数回退。
     StartPrepSDKCall(SDKCall_Raw);
     if (PrepSDKCall_SetFromConf(hGd, SDKConf_Signature, "CBasePlayer::SetViewEntity"))
     {
@@ -2936,10 +2936,11 @@ public void Frame_CheckIntroCameraCleanup()
 }
 
 /**
- * Windows 2243 的 CBasePlayer::ShowViewModel 被 MSVC 内联，没有独立函数。
+ * Windows 2243/2155 的 CBasePlayer::ShowViewModel 被 MSVC 内联，没有独立函数。
  * 按 CSurvivorCamera::Disable 内联的同一套逻辑恢复：
- *   viewmodel 对象位于 player+0x1a44，可见标志为 player+0x1acc；
- *   若标志 != 1，调用对象 vtable[0]（thiscall，this=对象，参数=&标志），再置 1。
+ *   2243: viewmodel 对象 player+0x1a44，可见标志 player+0x1acc，对象 vtable = SetViewEntity+0x4B2DF4；
+ *   2155: viewmodel 对象 player+0x1a64，可见标志 player+0x1aec，对象 vtable = SetViewEntity+0x497708。
+ * 若标志 != 1，调用对象 vtable[0]（thiscall，this=对象，参数=&标志），再置 1。
  * 仅在 ShowViewModel 签名不可用时使用（Windows）；Linux 走 SDKCall。
  */
 void RestoreViewModelByObject(int client)
@@ -2951,42 +2952,59 @@ void RestoreViewModelByObject(int client)
     if (player == Address_Null)
         return;
 
-    Address flag = player + view_as<Address>(0x1acc);
-    if (LoadFromAddress(flag, NumberType_Int8) == 1)
-        return;
-
-    Address obj = player + view_as<Address>(0x1a44);
-    Address vtbl = view_as<Address>(LoadFromAddress(obj, NumberType_Int32));
-    if (vtbl == Address_Null)
-        return;
-
-    Address fn = view_as<Address>(LoadFromAddress(vtbl, NumberType_Int32));
-    if (fn == Address_Null)
-        return;
-
-    // 仅当虚函数地址落在 server 模块内（与 SetViewEntity 相距 16MB 内）才调用；
-    // 避免签名缺失时在非 Windows 布局上误调用无效地址。
     if (g_addrSetViewEntity == Address_Null)
         return;
-    int fnAddr = view_as<int>(fn);
+
+    static const int objOffsets[2] = { 0x1a44, 0x1a64 };
+    static const int flagOffsets[2] = { 0x1acc, 0x1aec };
+    static const int vtableDeltas[2] = { 0x4B2DF4, 0x497708 }; // 相对 SetViewEntity 地址
     int refAddr = view_as<int>(g_addrSetViewEntity);
-    if (fnAddr < refAddr - 0x1000000 || fnAddr > refAddr + 0x1000000)
-        return;
 
-    StartPrepSDKCall(SDKCall_Raw);
-    if (!PrepSDKCall_SetAddress(fn))
-        return;
-    PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
-    Handle call = EndPrepSDKCall();
-    if (call == null)
-        return;
+    for (int i = 0; i < 2; i++)
+    {
+        Address obj = player + view_as<Address>(objOffsets[i]);
+        Address vtbl = view_as<Address>(LoadFromAddress(obj, NumberType_Int32));
+        if (vtbl == Address_Null)
+            continue;
 
-    SDKCall(call, obj, flag);
-    StoreToAddress(flag, 1, NumberType_Int8);
-    CloseHandle(call);
+        // 用“对象 vtable 相对 SetViewEntity 的固定偏移”精确识别 2243/2155 布局，
+        // 避免在错误版本上按错误偏移读取/调用。
+        if (view_as<int>(vtbl) - refAddr != vtableDeltas[i])
+            continue;
+
+        Address flag = player + view_as<Address>(flagOffsets[i]);
+        if (LoadFromAddress(flag, NumberType_Int8) == 1)
+            return;
+
+        Address fn = view_as<Address>(LoadFromAddress(vtbl, NumberType_Int32));
+        if (fn == Address_Null)
+            return;
+
+        // 仅当虚函数地址落在 server 模块内（与 SetViewEntity 相距 16MB 内）才调用。
+        int fnAddr = view_as<int>(fn);
+        if (fnAddr < refAddr - 0x1000000 || fnAddr > refAddr + 0x1000000)
+            return;
+
+        StartPrepSDKCall(SDKCall_Raw);
+        if (!PrepSDKCall_SetAddress(fn))
+            return;
+        PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
+        Handle call = EndPrepSDKCall();
+        if (call == null)
+            return;
+
+        SDKCall(call, obj, flag);
+        StoreToAddress(flag, 1, NumberType_Int8);
+        CloseHandle(call);
+
+        if (g_cDebug.BoolValue)
+            PrintToServer("%s 镜头恢复使用视图模型对象回退（Windows ShowViewModel 内联，布局=%s）",
+                          LOG_TAG, i == 0 ? "2243" : "2155");
+        return;
+    }
 
     if (g_cDebug.BoolValue)
-        PrintToServer("%s 镜头恢复使用视图模型对象回退（Windows ShowViewModel 内联）", LOG_TAG);
+        PrintToServer("%s 视图模型对象布局未识别，跳过回退恢复", LOG_TAG);
 }
 
 /**
@@ -3036,7 +3054,7 @@ void ForceResetPlayerCameraView(int client)
  *   Rochelle(1) ↔ Zoey(5)
  *   Coach(2) ↔ Louis(7)
  *   Ellis(3) ↔ Francis(6)
- * 与 Windows 2243 GetCharacterDisplayName 内部映射一致。
+ * 与 Windows 2243/2155 GetCharacterDisplayName 内部映射一致。
  */
 int GetCounterpartCharacter(int character)
 {

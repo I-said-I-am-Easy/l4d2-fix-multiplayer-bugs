@@ -4,7 +4,7 @@
 
 插件文件：`l4d2_survivor_slot_mirror.smx`　源码：`l4d2_survivor_slot_mirror.sp`　gamedata：`l4d2_survivor_slot_mirror.txt`
 
-当前版本：**1.2.17**
+当前版本：**1.2.18**
 
 > **1.2.x 更新重点：更可靠的守卫者客串判据。** 守卫者是否占用某角色，改为直接检查实际在线的 team 4 守卫者客户端及其 `m_survivorCharacter`，不再根据地图世代、实体名字或出生点配置猜测；守卫者占用的角色不会被反向槽位/镜头/站位逻辑改写，team 2 的 L4D1 生还者也不会被误当成守卫者。
 
@@ -19,6 +19,8 @@
 > **1.2.16 修正清理日志计数。** 1.2.15 在 `ReleaseSurvivorPositions` 时会把“槽位列表 + 本场出现过的相机列表”重复计数，并在 0.35 秒兜底再次打印清理数量，造成类似 `清理 8 个` 后又 `兜底清理 4 个` 的误导日志；实际恢复行为正常。1.2.16 改为按实际被移出相机的观看者计数并去重，已经清理完的兜底不再打印。
 >
 > **1.2.17 收尾审计。** 清理死代码与过期注释（移除未使用的 `g_iCameraPendingExtra` 与重复的 `g_iCameraExtraPlayer`，修正反向相机/开场交接/SetViewEntity/清理说明）；相机 cvar 门控补齐：开场补绑统一由 `dual_targets` + `borrow_positions` 控制（含交接与下一帧应用阶段），反向相机会话统一由 `dual_targets` + `camera` 控制（含 `SetViewEntity` 保持、下一帧应用、断开/实体销毁兜底）；开场窗口内的 `!role` 相机不再回落到反向相机路径；关闭开关时先清理插件会话/取消 pending，再放行地图原生 Enable，避免把原生新目标误重置；总开关关闭、开场结束回调或插件卸载时仍会释放观看者与控制锁。开源包保持默认 cfg 路径与中英文分离。
+>
+> **1.2.18 Windows 2155 适配。** gamedata 的 Windows 签名改为 **2243 / 2155 通用**：`SetViewEntity` 与 `InputCancelCurrentScene` 的版本相关成员偏移改为通配符并补足特征，其余 Windows 签名在两版 `server.dll` 中均已做唯一匹配校验；Linux 符号在两版 `server_srv.so` 中均存在。Windows 的 `ShowViewModel` 仍为内联，插件新增按“视图模型对象 vtable 相对 `SetViewEntity` 的固定偏移”识别版本并回退恢复：2243 使用 `player+0x1a44`/`+0x1acc`，2155 使用 `player+0x1a64`/`+0x1aec`，不再在 2155 上误用 2243 偏移。
 
 ---
 
@@ -235,14 +237,22 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_survivor_slot_mirror.sp 
 
 ---
 
-## 六、Windows 适配说明（2243）
+## 六、Windows 适配说明（2243 / 2155）
 
-开源包 gamedata 同时提供 Linux 符号与 Windows 2243 `server.dll` 字节签名。当前覆盖的 14 个 Windows 签名均已与 2243 `server.dll` 做唯一匹配校验；`CBasePlayer::ShowViewModel` 在 Windows 构建中被内联，没有独立函数入口，因此：
+开源包 gamedata 同时提供 Linux 符号与 Windows 字节签名，**Windows 签名兼容 2243 与 2155 版 `server.dll`**：
 
-- Linux 通过符号调用 `ShowViewModel`；
-- Windows 在相机结束时通过同一内联逻辑（视图模型对象位于 `player+0x1a44`，可见标志 `player+0x1acc`）经视图模型对象虚函数恢复，并做模块范围校验，避免误调用。
+- 14 个 Windows 签名均已在 2243 与 2155 `server.dll` 中分别做唯一匹配校验；
+- 版本相关的成员偏移（`CBasePlayer::SetViewEntity`、`CTerrorPlayer::InputCancelCurrentScene`）使用通配符，其余特征保持固定；
+- `CBasePlayer::ShowViewModel` 在 Windows 2243/2155 中都被内联，没有独立函数入口：Linux 通过符号调用 `ShowViewModel`；Windows 在相机结束时按视图模型对象虚函数恢复。
 
-Windows 签名只匹配 **2243** 版 `server.dll`；游戏更新后需要重新生成。静态签名、编译、Linux 服务端与 Windows 客户端（2243）均已实测通过；Windows 服务端未单独实测。
+Windows 视图模型布局由插件运行时识别：
+
+| 版本 | viewmodel 对象 | 可见标志 | 对象 vtable 相对 `SetViewEntity` |
+|---|---|---|---|
+| 2243 | `player+0x1a44` | `player+0x1acc` | `+0x4B2DF4` |
+| 2155 | `player+0x1a64` | `player+0x1aec` | `+0x497708` |
+
+若两套布局都未识别，插件会跳过回退并记录调试日志，避免按错误偏移调用。Windows 签名只匹配 2243/2155；其他游戏版本更新后需要重新生成。Linux 服务端与 Windows 客户端（2243）已实测通过；2155 适配经静态签名匹配与布局校验，Windows 2155 服务端尚未单独实机测试。
 
 测试环境要求：
 
@@ -275,6 +285,7 @@ Windows 签名只匹配 **2243** 版 `server.dll`；游戏更新后需要重新�
 
 ## 更新摘要
 
+- **1.2.18**：适配 Windows 2155：gamedata 的 Windows 签名改为 2243/2155 通用（`SetViewEntity`、`InputCancelCurrentScene` 偏移通配并补足特征，两版均唯一匹配）；Windows 视图模型回退新增 2243/2155 布局识别（2243 `+0x1a44/+0x1acc`，2155 `+0x1a64/+0x1aec`），避免 2155 误用 2243 偏移。
 - **1.2.17**：收尾审计：移除未使用的 `g_iCameraPendingExtra` 与重复的 `g_iCameraExtraPlayer`，修正相机/交接/清理等过期注释；补齐 cvar 门控——开场补绑跟随 `dual_targets` + `borrow_positions`（含交接与下一帧应用），反向相机会话跟随 `dual_targets` + `camera`（含 `SetViewEntity` 保持、下一帧应用、断开/实体销毁兜底）；开场窗口内的 `!role` 相机不再落入反向路径；关闭开关时先移除插件观看者并取消 pending，再放行原生 Enable（避免误重置新目标）；总开关关闭、开场结束回调和插件卸载也会释放观看者与控制锁。
 - **1.2.16**：修正开场结束清理日志的重复计数：按实际被恢复的观看者计数、槽位/已知相机去重，已清理完的兜底不再打印。
 - **1.2.15**：非开场反向 `!role` 相机加入主人/客人会话：主人=地图角色方当前存活、客人=对位方当前存活；客人/主人闲置接管按当前队伍重解析；`Disable` 后一帧无 `Enable` 才结束；主人断开/被踢时提升客人为主人或安全关闭相机；`OnEntityDestroyed` 清理被销毁相机/主人实体；开场相机增加“原主人仍在原站位则不被客人抢走”的粘性，并在主人断开时提升客人/安全结束。
