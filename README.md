@@ -21,14 +21,13 @@ Languages: [English](English/) | [简体中文](简体中文版/)
 | [All-Round-Go-Away](English/All-Round-Go-Away/) | Controls idle/takeover delays and free-look behavior for idle management. |
 | [All-Round-Team-Manager](English/All-Round-Team-Manager/) | Team assignment, player and survivor limits, AFK handling, and equipment distribution. |
 | [Block-Auto-Idle](English/Block-Auto-Idle/) | Blocks engine auto-idle and exposes an API for forced-idle plugins. |
-| [Cameo-Isolation](English/Cameo-Isolation/) | Preserves L4D1 cameo guardian performances while preventing them from affecting survivors. |
 | [Fix-Charger-Collision-With-Duplicate-Survivors](English/Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
+| [Mixed-Characters-Mirroring](English/Mixed-Characters-Mirroring/) | Mirrors mixed-character lookup/display names and multi-survivor cameras by counterpart pairing (based on Forgetest's `l4d2_fix_character_mixed`). |
 | [Fix-Non-ASCII-CFG](English/Fix-Non-ASCII-CFG/) | Fixes cfg lines containing non-ASCII characters being ignored. |
 | [Force-Finale-Start-Fix](English/Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](English/Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](English/Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
 | [rygive](English/rygive/) | Admin item/give menu. |
-| [Survivor-Slot-Mirror](English/Survivor-Slot-Mirror/) | Cross-generation survivor slot mirroring (一代与二代的角色槽位镜像处理): mirrors counterpart survivors across mixed teams for maps using character selectors, survivor cameras, or forced survivor positions, including 8+ characters and named-position borrowing. |
 | [Transition-Wrest-Fix](English/Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](English/Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 

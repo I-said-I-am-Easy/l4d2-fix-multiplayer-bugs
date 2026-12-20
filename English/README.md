@@ -21,14 +21,13 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 | [All-Round-Go-Away](All-Round-Go-Away/) | Controls idle/takeover delays and free-look behavior for idle management. |
 | [All-Round-Team-Manager](All-Round-Team-Manager/) | Team assignment, player and survivor limits, AFK handling, and equipment distribution. |
 | [Block-Auto-Idle](Block-Auto-Idle/) | Blocks engine auto-idle and exposes an API for forced-idle plugins. |
-| [Cameo-Isolation](Cameo-Isolation/) | Preserves L4D1 cameo guardian performances while preventing them from affecting survivors. |
 | [Fix-Charger-Collision-With-Duplicate-Survivors](Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
+| [Mixed-Characters-Mirroring](Mixed-Characters-Mirroring/) | Mirrors mixed-character lookup/display names and multi-survivor cameras by counterpart pairing (based on Forgetest's `l4d2_fix_character_mixed`). |
 | [Fix-Non-ASCII-CFG](Fix-Non-ASCII-CFG/) | Fixes cfg lines containing non-ASCII characters being ignored. |
 | [Force-Finale-Start-Fix](Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
 | [rygive](rygive/) | Admin item/give menu. |
-| [Survivor-Slot-Mirror](Survivor-Slot-Mirror/) | Mirrors L4D2-character survivors when a map teleports the team through the L4D1 character selector. |
 | [Transition-Wrest-Fix](Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 

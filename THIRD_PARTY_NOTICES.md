@@ -25,6 +25,7 @@ and modification notices) apply.
 | Portions of `All-Round-Team-Manager` | DDRKhat, Marcus101RR, Shadowysn, Spirit_12, sorallll — SuperVersus lineage | GPLv3 derivative work / source confirmed. |
 | AFK-kick portions of `All-Round-Team-Manager` | wyxls — `l4d2_kick_afk_player` | GPLv3 derivative work / source confirmed. |
 | `colors.inc` (used by four plugins) | exvel, Popoklopsi, Powerlord, Bara — Multi-Colors | GPLv3 derivative work / source confirmed. |
+| `Mixed-Characters-Mirroring` (`l4d2_fix_character_mixed`) base character search/display-name fixes; camera extension adapted from `l4d2_survivor_slot_mirror` | Forgetest — `l4d2_fix_character_mixed`; camera extension by DeepSeek / Easy | GPLv3-compatible derivative work / source and modification notice included. |
 
 ## Components with separate licenses
 
@@ -46,9 +47,8 @@ by the repository GPL license:
 - `l4d2_survivor_identity_manager`
 - `l4d2_survivor_identity_setleast`
 - `l4d2_survivor_set_manager`
-- `l4d2_cameo_isolation`
 - `All_round_block_auto_idle`
-- `l4d2_survivor_slot_mirror`
+- camera multi-viewer state machine in `Mixed-Characters-Mirroring` (adapted from `l4d2_survivor_slot_mirror`)
 - `l4d2_transition_wrest_fix`
 
 ## Distribution checklist
