@@ -6,8 +6,13 @@
 
 - Plugin: `rygive.smx`
 - Source: `rygive.sp`
-- Version: `1.2.3b`
+- Version: `1.2.6`
 - Author: sorallll
+
+## Fixes (1.2.6)
+
+- **Ghost-state infected switched to survivor**: switching a ghost-state infected player to the survivor team through team control no longer spawns a materialized AI special infected at the player's position.
+- **Idle menu display**: after setting a survivor to idle through team control, the immediately reopened target-player menu now shows that player as idle instead of still showing them as a survivor.
 
 ## Supported Environment
 
@@ -21,7 +26,7 @@
 | Plugin | Purpose | Required |
 |---|---|---|
 | `left4dhooks` | Engine functions and survivor-related natives | Required |
-| `All_round_block_auto_idle` | Temporarily allows one automatic-idle block when giving items | Optional; skipped automatically when missing |
+| `All_round_block_auto_idle` | Allows one plugin-initiated idle when using team-control idle | Optional; skipped automatically when missing |
 
 ## Installation
 

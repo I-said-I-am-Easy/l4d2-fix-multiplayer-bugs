@@ -27,7 +27,7 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 | [Force-Finale-Start-Fix](Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
-| [rygive](rygive/) | Admin item/give menu. |
+| [rygive](rygive/) | Admin item/give menu; fixes ghost-state infected switching to survivor spawning an AI infected, and idle menu display. |
 | [Transition-Wrest-Fix](Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 

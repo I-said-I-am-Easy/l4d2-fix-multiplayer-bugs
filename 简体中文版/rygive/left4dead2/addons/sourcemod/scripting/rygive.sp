@@ -17,7 +17,7 @@ ConVar g_hDebug;
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "多功能物品菜单"
-#define PLUGIN_VERSION     "1.2.3b"
+#define PLUGIN_VERSION     "1.2.6"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -2054,23 +2054,19 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                             if (team == 2)
                             {
                                 // 通知 [L4D2] Block Auto Idle 放行这次"插件主动闲置"。
-                                //   本插件会在 CTerrorPlayer::GoAwayFromKeyboard 入口拦截所有
-                                //   非玩家主动的闲置，所以必须先申请放行，否则下面 GoAFKTimer
-                                //   触发的闲置会被它拦掉，玩家无法进入闲置。
+                                //   它会在 CTerrorPlayer::GoAwayFromKeyboard 入口拦截所有
+                                //   非玩家主动的闲置，所以必须在调用引擎闲置函数前先申请放行一次。
                                 //   未安装该插件时 native 不存在，GetFeatureStatus 会返回不可用，直接跳过。
                                 if (GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce") == FeatureStatus_Available)
                                     BlockAutoIdle_AllowOnce(target);
 
-                                GoAFKTimer(target, 0.0);
+                                // 直接同步执行引擎闲置（CTerrorPlayer::GoAwayFromKeyboard）：
+                                //   目标立即切到旁观者，其原角色交给 AI 生还者 Bot 并建立闲置关联；
+                                //   本次回调末尾立即刷新菜单时，GetBotOfIdlePlayer(target) 已可识别为“闲置”。
+                                L4D_GoAwayFromKeyboard(target);
                             }
                             else
                                 TChat(client, "", "OnlySurvivorIdle");
-                            // 闲置切换较慢，延迟2帧刷新菜单
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(-1);    // 帧计数（-1=多等1帧，共2帧）
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
                         }
 
                         case 1:
@@ -2079,36 +2075,21 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                                 L4D_TakeOverBot(target);
 
                             ChangeClientTeam(target, targetTeam);
-                            // 延迟1帧刷新菜单
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // 帧计数
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
                         }
 
                         case 2:
                         {
-                            ChangeTeamToSurvivor(target, team);
-                            // 切换后延迟1帧刷新菜单
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // 帧计数
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
+                            ChangeTeamToSurvivor(target);
                         }
 
                         case 3:
                         {
-                            ChangeTeamToInfected(target, team);
-                            // 切换后延迟1帧刷新菜单
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // 帧计数
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
+                            ChangeTeamToInfected(target);
                         }
                     }
+
+                    // 切换后立即刷新目标玩家菜单
+                    SwitchTeam(client, g_iSelection[client]);
                 }
                 else {
                     TChat(client, "", "AlreadyInTeam");
@@ -2132,81 +2113,60 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
     return 0;
 }
 
-// 延迟1帧刷新目标玩家菜单（用于切换队伍后，确保目标玩家完全加入目标队伍）
-public void Frame_RefreshSwitchTeamMenu(DataPack pack)
+void ChangeTeamToSurvivor(int client)
 {
-    pack.Reset();
-    int client = GetClientOfUserId(pack.ReadCell());
-    int item   = pack.ReadCell();
-    int frame  = pack.ReadCell();
+    // 灵魂态感染者直接切生还者前，先按引擎的“灵魂态退出”路径进入观察者状态：
+    //   CTerrorPlayer::ChangeTeam() 在换队前先调用 ReplaceWithBot()；对灵魂态/死亡的
+    //   感染者，ReplaceWithBot() 返回 NULL，不会生成实体化 AI 特感。
+    //   State_Transition(STATE_OBSERVER_MODE) 会经过 State_Leave_GHOST → OnLeaveGhostState()
+    //   清除 m_isGhost，并把玩家置为非存活状态；随后直接换队/接管生还者时，
+    //   不会残留灵魂态，也不会在玩家原地生成 AI 感染者。
+    if (GetClientTeam(client) == 3 && GetEntProp(client, Prop_Send, "m_isGhost") == 1)
+        L4D_State_Transition(client, STATE_OBSERVER_MODE);
 
-    frame++;
-    if (frame < 1)
-    {
-        // 还没到1帧，继续等待
-        pack.Reset();
-        pack.WriteCell(GetClientUserId(client));
-        pack.WriteCell(item);
-        pack.WriteCell(frame);
-        RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
-        return;
-    }
-
-    delete pack;
-
-    if (client && IsClientInGame(client))
-        SwitchTeam(client, item);
-}
-
-void ChangeTeamToSurvivor(int client, int team)
-{
-    // 先切换到旁观者（清除特感灵魂状态，避免特感原地复活）
-    if (team != 1)
-        ChangeClientTeam(client, 1);
-
-    // 立即切换到生还者
+    // ① 目标正在闲置：其生还者 Bot 已由其占用，直接接管回来
     if (GetBotOfIdlePlayer(client))
     {
         L4D_TakeOverBot(client);
         return;
     }
 
-    // ① 优先接管【存活】的生还者 Bot（生还者数量不变）
+    // ② 优先接管【存活】的生还者 Bot（生还者数量不变）
     int bot = FindAliveSurBot();
-    if (bot)
+    if (bot && L4D_SetHumanSpec(bot, client))
     {
-        L4D_SetHumanSpec(bot, client);
-        L4D_TakeOverBot(client);
-        return;
+        if (L4D_TakeOverBot(client))
+            return;
+        // 该 Bot 的接管位已成功预留但接管失败（如切图/不允许接管）：
+        // 不再尝试其它 Bot，避免同时占用多个 Bot 的接管位；直接落到最终加入流程
+    }
+    else
+    {
+        // ③ 场上没有可用的存活生还者 Bot（或存活 Bot 的接管位已被占用），
+        //    但存在【已死亡】的生还者 Bot → 接管这个死亡 Bot
+        //
+        //    做法参考 All_round_team_manager.sp 的 TakeOverDeadBot：
+        //      L4D_SetHumanSpec(deadBot, client) 把玩家的旁观目标设为该死亡 Bot，
+        //      L4D_TakeOverBot(client) 再接管它 —— 玩家的角色身份与死亡状态都保持不变，
+        //      因此生还者数量【不会】因为加入而增加。
+        //    只挑没有闲置玩家附着的 Bot（GetIdlePlayerOfBot 为 0），避免抢走别人正在闲置的目标。
+        bot = FindDeadSurBot();
+        if (bot && L4D_SetHumanSpec(bot, client) && L4D_TakeOverBot(client))
+            return;
     }
 
-    // ② 场上没有存活的生还者 Bot，但存在【已死亡】的生还者 Bot → 接管这个死亡 Bot
-    //
-    //    做法参考 All_round_team_manager.sp 的 TakeOverDeadBot：
-    //      L4D_SetHumanSpec(deadBot, client) 把玩家的旁观目标设为该死亡 Bot，
-    //      L4D_TakeOverBot(client) 再接管它 —— 玩家的角色身份与死亡状态都保持不变，
-    //      因此生还者数量【不会】因为加入而增加。
-    //    只挑没有闲置玩家附着的 Bot（GetIdlePlayerOfBot 为 0），避免抢走别人正在闲置的目标。
-    bot = FindDeadSurBot();
-    if (bot)
-    {
-        L4D_SetHumanSpec(bot, client);
-        L4D_TakeOverBot(client);
-        return;
-    }
-
-    // ③ 场上一个生还者 Bot 都没有（存活/死亡都没有）→ 只能直接加入生还者队伍
+    // ④ 没有可用的生还者 Bot（存活/死亡都没有），或 Bot 接管失败 → 直接加入生还者队伍
     ChangeClientTeam(client, 2);
 }
 
-// 切换到感染者队伍：先进旁观者重置存活状态，再立即切换到感染者
-void ChangeTeamToInfected(int client, int team)
+// 切换到感染者队伍：直接换队
+//   - 生还者 → 感染者：CTerrorPlayer::ChangeTeam() 的 ReplaceWithBot() 会为生还者队伍
+//     生成 AI 生还者 Bot 接管原角色；随后 OnTeamChanged() 因新队伍不是生还者而执行
+//     State_Transition(STATE_OBSERVER_MODE)，原有生还者状态被正常清理。
+//   - 旁观者/未分配 → 感染者：直接进入观察者状态，等待正常入鬼/复活流程。
+//   - 感染者 → 感染者：菜单已排除，不会进入。
+void ChangeTeamToInfected(int client)
 {
-    // 先切换到旁观者（重置存活状态，清除生还者状态）
-    if (team != 1)
-        ChangeClientTeam(client, 1);
-
-    // 立即切换到感染者
     ChangeClientTeam(client, 3);
 }
 
@@ -2664,16 +2624,6 @@ void CheatCommand(int client, const char[] command)
         else if (strcmp(command[5], "ammo") == 0)
             ReloadAmmo(client);    //补满主武器弹药
     }
-}
-
-void GoAFKTimer(int client, float flDuration)
-{
-    static int m_GoAFKTimer = -1;
-    if (m_GoAFKTimer == -1)
-        m_GoAFKTimer = FindSendPropInfo("CTerrorPlayer", "m_lookatPlayer") - 12;
-
-    SetEntDataFloat(client, m_GoAFKTimer + 4, flDuration);
-    SetEntDataFloat(client, m_GoAFKTimer + 8, GetGameTime() + flDuration);
 }
 
 void InitData()

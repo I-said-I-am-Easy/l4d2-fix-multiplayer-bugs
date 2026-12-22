@@ -17,7 +17,7 @@ ConVar g_hDebug;
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "Multi-purpose item menu"
-#define PLUGIN_VERSION     "1.2.3b"
+#define PLUGIN_VERSION     "1.2.6"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -2053,24 +2053,21 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                         {
                             if (team == 2)
                             {
-                                // Notify [L4D2] Block Auto Idle to allow this "plugin-initiated idle".
-                                //   At the CTerrorPlayer::GoAwayFromKeyboard entry this plugin intercepts all
-                                //   non-player-initiated idle, so we must request approval first; otherwise the idle
-                                //   triggered by GoAFKTimer below will be blocked by it and the player cannot go idle.
+                                // Notify [L4D2] Block Auto Idle to allow this plugin-initiated idle once.
+                                //   It intercepts all non-player-initiated idle at the CTerrorPlayer::GoAwayFromKeyboard
+                                //   entry, so request one-time approval before calling the engine idle function below.
                                 //   When that plugin is not installed the native does not exist and GetFeatureStatus returns unavailable, so just skip it.
                                 if (GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce") == FeatureStatus_Available)
                                     BlockAutoIdle_AllowOnce(target);
 
-                                GoAFKTimer(target, 0.0);
+                                // Call the engine idle function synchronously:
+                                //   the target switches to spectator immediately, and their survivor character is handed to
+                                //   an AI survivor bot with the human-spectator relation set. The immediate menu refresh below
+                                //   therefore resolves GetBotOfIdlePlayer(target) as idle right away.
+                                L4D_GoAwayFromKeyboard(target);
                             }
                             else
                                 TChat(client, "", "OnlySurvivorIdle");
-                            // Idle switching is slow, so refresh the menu after a 2-frame delay
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(-1);    // frame counter (-1 = wait 1 extra frame, 2 frames total)
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
                         }
 
                         case 1:
@@ -2079,36 +2076,21 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                                 L4D_TakeOverBot(target);
 
                             ChangeClientTeam(target, targetTeam);
-                            // Refresh the menu after a 1-frame delay
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // frame counter
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
                         }
 
                         case 2:
                         {
-                            ChangeTeamToSurvivor(target, team);
-                            // Refresh the menu 1 frame after the switch
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // frame counter
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
+                            ChangeTeamToSurvivor(target);
                         }
 
                         case 3:
                         {
-                            ChangeTeamToInfected(target, team);
-                            // Refresh the menu 1 frame after the switch
-                            DataPack pack = new DataPack();
-                            pack.WriteCell(GetClientUserId(client));
-                            pack.WriteCell(g_iSelection[client]);
-                            pack.WriteCell(0);    // frame counter
-                            RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
+                            ChangeTeamToInfected(target);
                         }
                     }
+
+                    // Refresh the target player menu immediately after the switch
+                    SwitchTeam(client, g_iSelection[client]);
                 }
                 else {
                     TChat(client, "", "AlreadyInTeam");
@@ -2132,81 +2114,62 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
     return 0;
 }
 
-// Refresh the target player menu after a 1-frame delay (after switching teams, to ensure the target player has fully joined the target team)
-public void Frame_RefreshSwitchTeamMenu(DataPack pack)
+void ChangeTeamToSurvivor(int client)
 {
-    pack.Reset();
-    int client = GetClientOfUserId(pack.ReadCell());
-    int item   = pack.ReadCell();
-    int frame  = pack.ReadCell();
+    // Leave the infected ghost state cleanly before switching teams:
+    //   CTerrorPlayer::ChangeTeam() calls ReplaceWithBot() before changing teams. For a ghost
+    //   infected player ReplaceWithBot() returns NULL, so no materialized AI special infected is
+    //   spawned. State_Transition(STATE_OBSERVER_MODE) follows the engine's ghost-exit path
+    //   (State_Leave_GHOST -> OnLeaveGhostState clears m_isGhost) and makes the player non-alive,
+    //   so the subsequent direct team switch leaves no ghost state behind and does not create an
+    //   AI infected at the player's location.
+    if (GetClientTeam(client) == 3 && GetEntProp(client, Prop_Send, "m_isGhost") == 1)
+        L4D_State_Transition(client, STATE_OBSERVER_MODE);
 
-    frame++;
-    if (frame < 1)
-    {
-        // Not yet at frame 1, keep waiting
-        pack.Reset();
-        pack.WriteCell(GetClientUserId(client));
-        pack.WriteCell(item);
-        pack.WriteCell(frame);
-        RequestFrame(Frame_RefreshSwitchTeamMenu, pack);
-        return;
-    }
-
-    delete pack;
-
-    if (client && IsClientInGame(client))
-        SwitchTeam(client, item);
-}
-
-void ChangeTeamToSurvivor(int client, int team)
-{
-    // Switch to spectator first (clear the special infected ghost state so it does not revive in place)
-    if (team != 1)
-        ChangeClientTeam(client, 1);
-
-    // Switch to survivor immediately
+    // ① The target is currently idle: take over their own survivor bot
     if (GetBotOfIdlePlayer(client))
     {
         L4D_TakeOverBot(client);
         return;
     }
 
-    // ① Prefer taking over an [alive] survivor bot (the survivor count stays unchanged)
+    // ② Prefer taking over an [alive] survivor bot (the survivor count stays unchanged)
     int bot = FindAliveSurBot();
-    if (bot)
+    if (bot && L4D_SetHumanSpec(bot, client))
     {
-        L4D_SetHumanSpec(bot, client);
-        L4D_TakeOverBot(client);
-        return;
+        if (L4D_TakeOverBot(client))
+            return;
+        // The takeover slot was reserved but the takeover failed (e.g. map transition / takeover
+        // not allowed). Do not reserve another bot; fall through to the direct join path below.
+    }
+    else
+    {
+        // ③ No usable alive survivor bot (or its takeover slot is already occupied), but a [dead]
+        //    survivor bot exists → take over that dead bot.
+        //
+        //    The approach follows TakeOverDeadBot from All_round_team_manager.sp:
+        //      L4D_SetHumanSpec(deadBot, client) sets the player's spectate target to that dead bot,
+        //      then L4D_TakeOverBot(client) takes it over — the player's character identity and death state both stay unchanged,
+        //      so the survivor count will [not] increase from joining.
+        //    Only pick bots with no idle player attached (GetIdlePlayerOfBot == 0), to avoid taking a target someone else is idling on.
+        bot = FindDeadSurBot();
+        if (bot && L4D_SetHumanSpec(bot, client) && L4D_TakeOverBot(client))
+            return;
     }
 
-    // ② No alive survivor bot on the field, but a [dead] survivor bot exists → take over that dead bot
-    //
-    //    The approach follows TakeOverDeadBot from All_round_team_manager.sp:
-    //      L4D_SetHumanSpec(deadBot, client) sets the player's spectate target to that dead bot,
-    //      then L4D_TakeOverBot(client) takes it over — the player's character identity and death state both stay unchanged,
-    //      so the survivor count will [not] increase from joining.
-    //    Only pick bots with no idle player attached (GetIdlePlayerOfBot == 0), to avoid taking a target someone else is idling on.
-    bot = FindDeadSurBot();
-    if (bot)
-    {
-        L4D_SetHumanSpec(bot, client);
-        L4D_TakeOverBot(client);
-        return;
-    }
-
-    // ③ No survivor bot at all on the field (neither alive nor dead) → can only join the survivor team directly
+    // ④ No usable survivor bot, or the bot takeover failed → join the survivor team directly
     ChangeClientTeam(client, 2);
 }
 
-// Switch to the infected team: go to spectator first to reset the alive state, then switch to infected immediately
-void ChangeTeamToInfected(int client, int team)
+// Switch to the infected team directly
+//   - Survivor -> infected: CTerrorPlayer::ChangeTeam() creates an AI survivor bot to take over the
+//     player's old character (the same engine replacement on team change), then OnTeamChanged()
+//     transitions the player to observer mode because the new team is not survivor.
+//   - Spectator/unassigned -> infected: enters observer mode directly and waits for the normal
+//     ghost/respawn flow.
+//   - Infected -> infected: already excluded by the menu.
+void ChangeTeamToInfected(int client)
 {
-    // Switch to spectator first (reset the alive state, clear the survivor state)
-    if (team != 1)
-        ChangeClientTeam(client, 1);
-
-    // Switch to infected immediately
     ChangeClientTeam(client, 3);
 }
 
@@ -2664,16 +2627,6 @@ void CheatCommand(int client, const char[] command)
         else if (strcmp(command[5], "ammo") == 0)
             ReloadAmmo(client);    // Refill the primary weapon's ammo
     }
-}
-
-void GoAFKTimer(int client, float flDuration)
-{
-    static int m_GoAFKTimer = -1;
-    if (m_GoAFKTimer == -1)
-        m_GoAFKTimer = FindSendPropInfo("CTerrorPlayer", "m_lookatPlayer") - 12;
-
-    SetEntDataFloat(client, m_GoAFKTimer + 4, flDuration);
-    SetEntDataFloat(client, m_GoAFKTimer + 8, GetGameTime() + flDuration);
 }
 
 void InitData()
