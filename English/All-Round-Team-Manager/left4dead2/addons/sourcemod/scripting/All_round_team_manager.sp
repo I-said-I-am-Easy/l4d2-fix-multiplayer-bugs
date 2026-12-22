@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (all-round team manager)
-// Plugin version: 1.0
+// Plugin version: 1.0.1
 // Notice: this plugin integrates features from several plugins. Follow each original author's license when using or redistributing it.
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
@@ -46,7 +46,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll| 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.0"
+#define PLUGIN_VERSION           "1.0.1"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -506,6 +506,26 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
  */
 public void OnPluginStart()
 {
+    // On the server's first plugin load, remove the returning-player persistence file
+    // left over from the previous server lifecycle.
+    // Typical scenario: all players leave during a chapter/map transition, the empty
+    // server auto-crashes/restarts, and the first map reads the pre-crash records;
+    // the first connecting player is then treated as "waiting for returning players".
+    // Notes:
+    //   - Normal chapter/map transitions do not re-run OnPluginStart; the file is still
+    //     read and deleted by LoadOldPlayersFromFile() in OnMapStart, so in-lifecycle
+    //     returning-player restoration is unaffected;
+    //   - g_bLateLoad=true means the plugin was loaded/reloaded while a map was running;
+    //     keep the file to preserve the persistence fallback for transition/reload cases;
+    //   - Only the first load after server startup (late=false) clears the file.
+    if (!g_bLateLoad && FileExists(RESTORE_FILE))
+    {
+        if (DeleteFile(RESTORE_FILE))
+            PrintToServer("[All_round_team_manager] First server load: removed stale returning-player persistence file %s", RESTORE_FILE);
+        else
+            LogError("First server load: failed to delete stale returning-player persistence file %s", RESTORE_FILE);
+    }
+
     LoadTranslations("All_round_team_manager.phrases");
 
     InitData();    // Initialization: read gamedata, set up SDKCalls and memory patches

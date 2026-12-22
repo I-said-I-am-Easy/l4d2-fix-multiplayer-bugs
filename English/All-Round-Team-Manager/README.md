@@ -6,6 +6,8 @@
 > If you run multiple servers on one machine and use hard links for some files to save space, **never** let this persistent file be created in a folder that participates in hard links!
 >
 > If your `data` directory really must use hard links, change the path after `#define RESTORE_FILE` in the source and put the persistent file in a folder that is convenient for you. **That folder itself must never participate in hard links!**
+>
+> **Since 1.0.1:** On the server's first plugin load, any leftover `All_round_team_restore.txt` from the previous server lifecycle is deleted automatically, so a crash/restart cannot reuse stale records and make the first connecting player wait for returning players. Normal chapter/map transitions still read and delete the file to restore returning players, and it is not deleted when the plugin is reloaded late while a map is running.
 
 > **Translator's note:** Because my English is very limited, this English pack was translated entirely by DeepSeek and may differ slightly from the original meaning. Please forgive any inaccuracies.
 
@@ -105,7 +107,7 @@ Compile dependency: `-i left4dead2/addons/sourcemod/scripting/include` (the requ
 
 ## Testing Checklist
 
-- Check automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`.
+- Check automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`; also place a stale `All_round_team_restore.txt` before a fresh server start and verify that the first load removes it so the first player does not wait for old returning players.
 
 ## Notes
 

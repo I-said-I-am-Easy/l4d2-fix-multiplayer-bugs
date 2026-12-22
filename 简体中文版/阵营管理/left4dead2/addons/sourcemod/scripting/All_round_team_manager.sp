@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0
+// 插件版本：1.0.1
 // 注意事项：本插件整合了多个插件的功能，使用和二次分发时请遵守各原插件作者的许可。
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
@@ -46,7 +46,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll| 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.0"
+#define PLUGIN_VERSION           "1.0.1"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -506,6 +506,23 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
  */
 public void OnPluginStart()
 {
+    // 服务器首次加载插件时，清除上一次服务器生命周期遗留的老玩家持久化文件。
+    // 典型场景：过关/换图过程中玩家全部退出，服务器空服自动炸服/重启；首图启动时
+    // 若读取到炸服前的旧记录，首位连接的玩家会被当成"等待老玩家恢复"而空等。
+    // 说明：
+    //   - 正常过关/换图不会重新执行 OnPluginStart，文件仍由 OnMapStart 的
+    //     LoadOldPlayersFromFile() 读取并删除，不影响同一生命周期内的老玩家恢复；
+    //   - g_bLateLoad=true 表示地图运行中延迟加载/重载插件，保留文件，避免破坏
+    //     换图/重载场景下的持久化兜底；
+    //   - 只有服务器启动后的首次加载（late=false）才清理。
+    if (!g_bLateLoad && FileExists(RESTORE_FILE))
+    {
+        if (DeleteFile(RESTORE_FILE))
+            PrintToServer("[All_round_team_manager] 服务器首次加载：已清除上一次生命周期遗留的老玩家持久化文件 %s", RESTORE_FILE);
+        else
+            LogError("服务器首次加载：无法删除遗留的老玩家持久化文件 %s", RESTORE_FILE);
+    }
+
     LoadTranslations("All_round_team_manager.phrases");
 
     InitData();    // 初始化：读取 gamedata，设置 SDKCall 和内存补丁
