@@ -1,37 +1,43 @@
 # l4d2_witch_pursuit_manager
 
-> **硬依赖（4_ 组）**：本插件必须和 `4_actions拓展` 一起安装，否则不会运行。  
-> 原因：本插件通过 actions 扩展 hook NextBot 的 `WitchAttack` / `WitchKillIncapVictim` 行为回调，actions 扩展负责在正确的 ABI 下拦截这些行为；缺少 actions 时插件会拒绝加载或无法接管 Witch 目标。
+> **硬依赖（4_ 组）**：本插件必须和 `4_actions拓展` 一起安装，否则无法正常工作。
+>
+> 原因：本插件通过 actions 扩展 hook NextBot 的 `WitchAttack` / `WitchKillIncapVictim` 行为回调，actions 扩展负责在正确的 ABI 下拦截这些行为；缺少 actions 时插件会在加载时记录依赖错误，`OnActionCreated` / `OnActionDestroyed` 不会触发，无法接管 Witch 目标（GetVictim 补丁仍会尝试应用，但完整功能不可用）。
 
 
 
 > 修复多角色情况下Witch的目标异常
 
-插件文件：`l4d2_witch_pursuit_manager.smx`　源码：`l4d2_witch_pursuit_manager.sp`　gamedata：`l4d2_witch_pursuit_manager.txt`
+插件文件：`l4d2_witch_pursuit_manager.smx`　源码：`l4d2_witch_pursuit_manager.sp`　gamedata：`l4d2_witch_pursuit_manager.txt`　当前版本：**1.1.0**
 
 ## 支持环境
 
 - 游戏：Left 4 Dead 2 专用服务器（Windows / Linux）
-- 版本：**2243** 已验证（Windows 签名基于 2243 `server.dll`）；Linux 使用符号名
+- 版本：**Windows 2243** 已验证（Windows 签名基于 2243 `server.dll`）；**Linux** 使用符号名（测试服已验证）
 - SourceMod：**1.11+**（推荐 1.12；需要 DHooks，SM 1.11+ 通常自带，若 `sm exts list` 中没有 dhooks 请单独安装）
 - MetaMod:Source：**1.11+**
+- actions 扩展：**3.9.2 已验证**；4.x 接口变动较大，需单独测试
 
 ## 依赖插件
 
 | 插件 | 作用 | 是否必须 |
 |---|---|---|
-| `left4dhooks` | `L4D2_OnGetScriptValueInt` 转发；缺少时脚本值入口不触发 | 必须 |
-| `actions` 扩展 | 提供 `OnActionCreated` / `OnActionDestroyed`；**3.9.2 已验证**，4.x 接口变动较大需另测 | 必须 |
+| `actions` 扩展 | 提供 `OnActionCreated` / `OnActionDestroyed`；**3.9.2 已验证**，4.x 接口变动较大需另测 | **必须** |
+| `left4dhooks` | 仅 `safezone` 安全区功能需要 `L4D2_OnGetScriptValueInt` 转发；缺少时目标修复与交接逻辑不受影响，但安全区功能不生效 | 可选 |
 
 ## 加载顺序
 
-先加载依赖：`left4dhooks`，再加载本插件。
+确保 `actions` 扩展已加载（本插件会通过 `actionslib` 自检并在缺失时写 `LogError`）；需要安全区功能时再加载 `left4dhooks`。
 
 ## 安装
 
 | 平台 | 插件 | gamedata |
 |---|---|---|
 | Windows / Linux | `left4dead2/addons/sourcemod/plugins/l4d2_witch_pursuit_manager.smx` | `left4dead2/addons/sourcemod/gamedata/l4d2_witch_pursuit_manager.txt` |
+
+配置文件路径：`left4dead2/cfg/sourcemod/l4d2_witch_pursuit_manager.cfg`。
+
+本开源包使用默认的 `AutoExecConfig(true, "l4d2_witch_pursuit_manager")` 路径（不放在 `All_round_cfg` 子目录）；首次加载时若 cfg 不存在会自动生成。若你使用自定义整合包路径，请以实际源码中的 `AutoExecConfig` 参数为准。
 
 ## 控制台变量
 
@@ -46,6 +52,43 @@
 > `l4d2_witch_pursuit_manager_enable 0` 现在会同时停用：
 > GetVictim 补丁、WitchAttack / WitchKillIncapVictim 对象改写、脚本值覆写、交接与目标切换回调。
 > 运行时从 1 改为 0 会还原 GetVictim 补丁；已经存在的 WitchAction 对象中的角色字段不会自动回滚，下一次创建对象时会按新的开关状态处理。
+
+## v1.1.0 更新与优化
+
+> 本版本保持原有“跟随承接者”的目标同步语义不变，重点补强交接返回值、目标有效性和状态生命周期。
+
+### 1. 交接入口校验引擎返回值
+
+- `ReplaceWithBot` 按返回值确认实际创建的承接 Bot；返回空或非生还者 Bot 时不猜测、不改指，仅在返回值不可用时回退 `userid` 反查 + 快照差集。
+- `TakeOverBot` 检查 bool 返回值：失败时不改指（避免把女巫目标交给未成功接管的玩家）；成功且玩家在生还者阵营时才改指。
+- `ChangeTeam` 按引擎实际返回 `void` 声明；嵌套 Bot 入队等非生还者 `ChangeTeam` 调用不触碰交接快照。
+
+### 2. DHook 返回类型 / 回调签名规范化
+
+- `ReplaceWithBot`：`ReturnType_CBaseEntity`；
+- `TakeOverBot`：`ReturnType_Bool`；
+- `ChangeTeam`：`ReturnType_Void`；
+- 有返回值的 Pre 回调补齐 `hReturn` 参数，避免 `hParams` 实际收到 `hReturn` 的隐式错位。
+
+### 3. 目标有效性校验
+
+- Kill 动作创建时，只有 `WitchAttack` 当前句柄指向在场客户端且索引/序列号匹配时才同步；否则回退交接别名；
+- 多个 `WitchAttack` 对象并存时取最新创建的那个；
+- `ApplyAlias` 对“有效生还者 Bot”的保护增加序列号校验，索引复用后的旧句柄不再被误判为有效；
+- `RetargetObjects` 只允许改指到当前在场的生还者，避免失败交接/丧尸 Bot 替换误写旁观者或感染者。
+
+### 4. 状态隔离与生命周期
+
+- `ReplaceWithBot` / `ChangeTeam` 快照按客户端隔离，嵌套调用不覆盖外层快照；
+- 新增 `OnMapStart` 清理对象列表、别名表与快照，避免跨图误改指；`OnClientDisconnect` 清理按客户端临时状态；
+- `OnPluginEnd` 显式关闭 detour、释放 `g_aObj`、复位补丁标记；
+- 总开关停用时同时清理残留交接状态。
+
+### 5. 依赖自检与配置
+
+- `OnAllPluginsLoaded` 使用 `LibraryExists("actionslib")` 判断 actions 扩展，并以 `GetFeatureStatus(...) == Unavailable` 作为兼容兜底；只在确认缺失时写 `LogError` 并附带 `GetExtensionFileStatus` 诊断；
+- 修正早期 v1.1.0 构建中仅用 `GetFeatureStatus(...) != Available` 导致“actions 已加载仍误报缺失”的问题；如你使用过 17,456 字节的早期 smx，请更新为本版本 smx；
+- 开源包 cfg 使用默认路径，调试输出统一为 0/1。
 
 ## 编译（可选）
 
@@ -168,11 +211,148 @@ jnz character_path
 ## 最终交接策略
 
 - **站立追击**：`WitchAttack::GetVictim` 强制走 `+0x34` 实体句柄；
-- **玩家离开生还者**：派生 `CTerrorPlayer::ChangeTeam` Post 用快照找到承接 Bot，改指 Witch 目标；
-- **玩家接管 Bot**：`TakeOverBot` Post 把被接管 Bot 改指到玩家；
-- **倒地攻击开始**：`WitchKillIncapVictim` 创建时优先直接同步同 actor 的 `WitchAttack` 当前 `+0x34` 句柄；
-  `WitchAttack` 不存在时才退回交接别名；
-- **目标有效性由插件决定**：旧玩家句柄优先走别名；已经指向有效生还者 Bot 的句柄不被旧别名反向覆盖。
+- **玩家离开生还者**：Linux 由 `ReplaceWithBot` / `ChangeTeam` 双入口处理，Windows 由内联的 `ChangeTeam` 处理；`ReplaceWithBot` 优先使用返回值确认承接 Bot（失败则不猜测），`ChangeTeam` 用客户端快照差集兜底；
+- **玩家接管 Bot**：`TakeOverBot` 返回成功且玩家已在生还者阵营后，把被接管 Bot 及绑定候选改指到玩家；失败则跳过；
+- **倒地攻击开始**：`WitchKillIncapVictim` 创建时优先直接同步同 actor 的 `WitchAttack` 当前 `+0x34` 句柄；没有可用 `WitchAttack` 或目标句柄已失效时才退回交接别名；
+- **目标有效性由插件决定**：句柄校验索引、序列号与阵营；旧玩家句柄优先走别名；已经指向有效生还者 Bot 的句柄不被旧别名反向覆盖。
+
+---
+
+## 调试日志解读：哪些看似异常、实际正常
+
+将 `l4d2_witch_pursuit_manager_debug` 设为 `1` 后，插件会输出 `[WitchTarget]` 前缀日志。以下现象在 Windows 2243 与 Linux 的实机测试中反复出现，均属于设计内行为，不代表目标错误。
+
+日志中的 `handle` 是引擎 `CBaseHandle`：低 12 位为实体索引（`handle & 0xFFF`），高 20 位为序列号。例如：
+
+- `0xF26002` → 实体索引 `2`（承接 Bot2）；
+- `0x16C001` → 实体索引 `1`（玩家实体）；
+- `0x12A3004` → 实体索引 `4`（Bot4）；
+- `0x71B4003` → 实体索引 `3`（Bot3）；
+- `0x518B001` → 实体索引 `1`（玩家实体）。
+
+### 1. Linux 上 `改指` 后紧跟一条 `改指未命中`
+
+```text
+ReplaceWithBot：player=1 → 承接Bot=2（快照 3）
+改指：1 → 2（1 个对象）
+改指未命中：1 → 2（无对象持有旧实体）
+ChangeTeam：player=1 team 2→1，承接Bot=2
+```
+
+原因：Linux 上 `ReplaceWithBot` 没有被内联，`ChangeTeam` 外层又执行一次交接处理：
+
+- 第一次由 `ReplaceWithBot` Post 改指成功；
+- 第二次由 `ChangeTeam` Post 再试一次，此时对象已经指向 Bot2，没有对象再持有旧实体 1，所以打印 `改指未命中`。
+
+这是 **Linux 双入口的正常现象**。Windows 上 `ReplaceWithBot` 被内联进 `ChangeTeam`，通常只出现一条 `改指` 或 `改指未命中`：
+
+```text
+改指：1 → 4（1 个对象）
+ChangeTeam：player=1 team 2→1，承接Bot=4
+```
+
+### 2. 新 Bot / 旁观者 / 内部清理调用：`oldTeam=0`、`oldTeam=1`、`承接Bot=0`、`ret=-1`
+
+```text
+ReplaceWithBot：player=2 oldTeam=0，非生还者交接，跳过
+ReplaceWithBot：player=1 oldTeam=1，非生还者交接，跳过
+ReplaceWithBot：player=2 未创建承接 Bot（ret=-1）
+ChangeTeam：player=2 team 2→1，承接Bot=0
+```
+
+- `player=` 会打印任意客户端实体，**包括 Bot**，不只是真人玩家；
+- `oldTeam=0`：新生成的 Bot 在 `ChangeTeam(0→2)` 内部再次触发 `ReplaceWithBot`，这不是生还者交接，跳过；
+- `oldTeam=1`：玩家从旁观者（team 1）恢复到生还者时，引擎内部触发 `ReplaceWithBot`，跳过；
+- `ret=-1`：Bot 被接管或移出队伍时，引擎的 `ReplaceWithBot` 返回 `NULL`（Bot 默认不可被替换），插件不猜测新 Bot；
+- `ChangeTeam ... team 2→1，承接Bot=0`：`TakeOverBot` 内部把被接管的 Bot 切到旁观者，这是一次没有承接 Bot 的离队，真正的改指由 `TakeOverBot` Post 完成。
+
+这些日志说明“非生还者交接 / 未创建 Bot”的保护分支正在正常工作。
+
+### 3. `TakeOverBot 未成功：... 跳过改指`
+
+```text
+TakeOverBot：player=4 → 候选Bot=[]
+TakeOverBot 未成功：player=4，跳过改指
+```
+
+引擎会在过渡阶段或试探性流程中调用 `TakeOverBot`；若玩家当时没有绑定候选 Bot，或 `AllowBotTakeover()` 不允许接管，引擎返回 `false`。
+
+此时插件**不把女巫目标改到未成功接管的玩家**。后续真正的交接通常由 `ChangeTeam` 的 `改指 1 → 4` 完成；如果确实没有接管发生，女巫目标保持不变。候选非空但返回 `false` 的过渡期场景也走同一跳过逻辑。
+
+### 4. `改指未命中`：当时没有对象持有旧实体
+
+```text
+改指未命中：1 → 4（无对象持有旧实体）
+改指未命中：4 → 2（无对象持有旧实体）
+```
+
+`RetargetObjects` 只修改当前确实持有 `oldEnt` 的 `WitchAttack` / `WitchKillIncapVictim` 对象。出现未命中通常是因为：
+
+- 女巫目标已经先一步改到别的实体（例如先 `2 → 3`，此时再处理 `1 → 4` 自然无对象可改）；
+- 某个候选 Bot 从来不是当前目标（例如玩家2接管 Bot4 时，女巫目标已经是玩家1）；
+- Linux 上 `ReplaceWithBot` 与 `ChangeTeam` 双入口的第二次尝试。
+
+只有 `改指：X → Y（N 个对象）` 才代表目标真的发生变化；`改指未命中` 是诊断信息，不是错误。
+
+### 5. `改指` 出现在 `ChangeTeam` / `接管成功` 之前
+
+```text
+改指：4 → 1（1 个对象）
+TakeOverBot：player=1 接管成功，改指候选 1 台
+```
+
+代码顺序就是先在 `Post` 中执行 `RetargetObjects`，再打印处理结果摘要，因此顺序正常；`TakeOverBot` 内部的 Bot `ChangeTeam` 日志又会早于外层的 `改指` / `接管成功`。
+
+### 6. `Incap目标同步` 的句柄应当与最近一次有效改指一致
+
+```text
+对象登记：WitchKillIncapVictim actor=121 addr=...
+Incap目标同步：actor=121 handle=0x71B4003
+```
+
+- 玩家倒地后离开、原位置由 Bot 承接：同步目标应为 **承接 Bot**，例如 `0xF26002` / `0xF27002` → Bot2，`0x12A3004` → Bot4；
+- 玩家离开后自己接管到另一台 Bot：女巫仍应追原位置的承接 Bot（例如 Windows `0x71B4003` → Bot3），而不是追到玩家在新 Bot 上的实体；
+- 玩家接管恰好是“即将被女巫攻击的 Bot”：目标改为该玩家，例如 `0x16C001` / `0x518B001` → 实体 1。
+
+如果 `Incap目标同步` 与前面最后一次 `改指` 的目标不一致，才需要进一步排查；日志中出现的这些句柄都与前面改指一致。
+
+### 7. `对象注销` 的出现时机
+
+`对象注销：WitchAttack ...` / `对象注销：WitchKillIncapVictim ...` 只在动作对象真正销毁时出现，例如：
+
+- Witch 死亡或消失；
+- 倒地攻击动作被中断（例如把倒地生还者传送到远处后，Witch 回到普通追击）。
+
+不是每个测试片段都会出现 `对象注销`，属于正常现象。如果完整 debug 日志中完全没有该日志，才需要检查 actions 扩展的 `OnActionDestroyed` 是否漏发。
+
+### 8. 别名回退日志不出现也正常
+
+常规场景下 `WitchAttack` 一直存在且目标有效，`Incap目标同步` 会直接成功，不会出现：
+
+```text
+WitchAttack 目标句柄已失效（0x...），改用交接别名
+别名改指：...
+```
+
+这两条是 `WitchAttack` 不存在或目标句柄失效时的回退路径，不属于错误。反过来，只有在这两条也失败、且 `Incap目标同步` 仍指向旧实体时，才需要排查别名表。
+
+### 9. `未检测到 actions 扩展`
+
+这条 `LogError` 现在只在 `actions` 扩展确实未加载/加载失败时出现（同时会带上 `actions.ext 状态=...` 和错误文本），按“依赖插件”安装 `actions.ext.2.l4d2.so` 与 `actions.games.txt` 后重载即可。
+
+> 早期 v1.1.0 构建（17,456 字节 smx）曾因直接用 `GetFeatureStatus(..., "ActionsManager.Create") != Available` 判断而误报；当前版本已改用 `LibraryExists("actionslib")` 优先判断。如仍在使用旧 smx 请更新。
+
+### 10. 已验证场景（v1.1.0）
+
+在 Windows 2243 与 Linux 测试服上已验证以下场景，最终 Witch 目标均正确：
+
+- 玩家 → Bot（玩家离开/闲置，Bot 承接）；
+- Bot → 玩家（玩家接管 Bot）；
+- 玩家倒地、Witch 即将发动倒地攻击时，玩家接管进旁观者；
+- 上述窗口内玩家继续接管到其他生还者；
+- 两名玩家同时互相接管，其中一名接管“即将被女巫攻击的 Bot”；
+- 玩家掉线/被踢出，另一名玩家接管即将被攻击的 Bot；
+- Witch 死亡/消失/倒地攻击中断时的对象注销。
 
 ---
 
@@ -193,9 +373,9 @@ jnz character_path
 1. **安装 Windows 服务端**：SteamCMD 下载 L4D2 Dedicated Server（AppID `222860`），`app_update 222860 validate`。
 2. **安装 MetaMod:Source**：Windows 版 `mmsource-1.11.x`，解压到 `left4dead2/addons/metamod`，并配置 `left4dead2/addons/metamod.vdf`。
 3. **安装 SourceMod**：Windows 版 SourceMod（建议 **1.11 / 1.12**），解压到 `left4dead2/addons/sourcemod`；启动后控制台 `meta list`、`sm version` 确认。
-4. **确认 DHooks**：`sm exts list` 中应有 `dhooks`（SM 1.11+ 通常自带；若没有请单独安装 DHooks 扩展）。
+4. **确认扩展**：`sm exts list` 中应有 `dhooks` 与 `actions`（`actions` 为本插件硬依赖；SM 1.11+ 通常自带 DHooks，若没有请单独安装）。
 5. **放置本插件**：将本插件目录中的 `left4dead2` 合并到服务器根目录（覆盖同名目录）。
-6. **放置依赖**：按上文“依赖插件”安装；`sm plugins list` 确认依赖为 `running`。
+6. **放置依赖**：按上文“依赖插件”安装（`actions` 必须；`left4dhooks` 仅安全区功能需要）；`sm plugins list` / `sm exts list` 确认依赖为 `running`。
 7. **加载/重载**：控制台 `sm plugins load <插件名>`（或换图），再 `sm plugins list` 检查状态。
 8. **看日志**：gamedata 加载失败会 `SetFailState`，错误在 `left4dead2/addons/sourcemod/logs/errors_*.log`。
 
@@ -203,11 +383,18 @@ jnz character_path
 
 ## 测试要点
 
-- 多角色时 Witch 目标应正确；测试 `switch_survivor` / `switch_infected` / `safezone`。
+- 多角色时 Witch 目标应正确；测试 `switch_survivor` / `switch_infected` / `safezone`；
+- 玩家 → Bot（闲置/旁观/离开）与 Bot → 玩家（接管）；
+- 倒地攻击窗口内：目标切旁观、接管其他生还者、双玩家互接、目标掉线/被踢后另一玩家接管被攻击的 Bot；
+- 换图、重载插件、断线重连；
+- 开启 `l4d2_witch_pursuit_manager_debug 1` 时，对照上文“调试日志解读”确认 `Incap目标同步` 与最近一次有效 `改指` 一致；
+- 对象注销可在 Witch 死亡/消失/倒地攻击中断（例如将倒地生还者传送至远处后 Witch 恢复普通追击）时观察。
 
 ## 备注
 
-- 依赖 left4dhooks 的脚本值转发；缺少时插件仍可加载，但目标修复不生效。
+- `actions` 扩展是硬依赖；缺少时插件会记录依赖错误，`WitchAttack` / `WitchKillIncapVictim` 回调无法接管。
+- `left4dhooks` 只影响 `safezone` 的脚本值转发；缺少时目标修复与交接逻辑不受影响，仅安全区功能不生效。
+- Windows 签名只匹配 2243 `server.dll`；Linux 使用符号名。
 
 ## 女巫目标接管说明
 

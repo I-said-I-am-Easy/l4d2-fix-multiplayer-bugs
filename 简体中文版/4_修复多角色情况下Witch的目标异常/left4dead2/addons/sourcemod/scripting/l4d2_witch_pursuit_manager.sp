@@ -32,6 +32,8 @@
  *   不使用角色索引推断目标；所有实体都来自引擎自身的交接信号。
  *   目标是否仍然有效由插件自己决定：旧玩家句柄必须先走交接别名；
  *   已经指向有效生还者 Bot 的句柄则不能被旧别名反向覆盖。
+ *   交接入口优先校验引擎返回值（ReplaceWithBot 返回承接 Bot，
+ *   TakeOverBot 返回是否接管成功）；目标句柄同时校验索引、序列号与阵营。
  *
  * ---------------------------------------------------------------------------
  * 触发点
@@ -57,7 +59,7 @@
 #include <actions>
 #include <dhooks>
 
-#define PLUGIN_VERSION       "1.0.0"
+#define PLUGIN_VERSION       "1.1.0"
 
 #define OFF_VICTIM_ENTINDEX  52    // 0x34 受害者 CBaseHandle
 #define OFF_VICTIM_CHARACTER 56    // 0x38 受害者角色（8 = 走实体句柄分支）
@@ -98,17 +100,19 @@ int       g_iAliasOld[MAX_ALIAS];
 int       g_iAliasNew[MAX_ALIAS];
 int       g_iAliasCount;
 
-// ReplaceWithBot 的前后快照
-int       g_iSnapBot[MAXPLAYERS + 1];
-int       g_iSnapCount;
+// ReplaceWithBot 的前后快照（按发起者隔离，避免嵌套交接互相覆盖）
+int       g_iSnapBot[MAXPLAYERS + 1][MAXPLAYERS + 1];
+int       g_iSnapCount[MAXPLAYERS + 1];
+int       g_iReplaceOldTeam[MAXPLAYERS + 1];
 
 // TakeOverBot 前记录的"绑定到该玩家的 Bot"（可能有多台）
 int       g_iTakeOverList[MAXPLAYERS + 1][MAX_TAKEOVER];
 int       g_iTakeOverCount[MAXPLAYERS + 1];
 
 // ChangeTeam 前后快照：Windows 的 ReplaceWithBot 被内联进 ChangeTeam
-int       g_iChangeSnapBot[MAXPLAYERS + 1];
-int       g_iChangeSnapCount;
+// 按发起者隔离；嵌套的新 Bot 入队 ChangeTeam 不会覆盖生还者交接快照
+int       g_iChangeSnapBot[MAXPLAYERS + 1][MAXPLAYERS + 1];
+int       g_iChangeSnapCount[MAXPLAYERS + 1];
 int       g_iChangeOldTeam[MAXPLAYERS + 1];
 
 /**
@@ -173,6 +177,28 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    if (g_hDH_ReplaceWithBot != null)
+    {
+        DHookDisableDetour(g_hDH_ReplaceWithBot, false, Hook_ReplaceWithBot_Pre);
+        DHookDisableDetour(g_hDH_ReplaceWithBot, true, Hook_ReplaceWithBot_Post);
+    }
+    if (g_hDH_TakeOverBot != null)
+    {
+        DHookDisableDetour(g_hDH_TakeOverBot, false, Hook_TakeOverBot_Pre);
+        DHookDisableDetour(g_hDH_TakeOverBot, true, Hook_TakeOverBot_Post);
+    }
+    if (g_hDH_ChangeTeam != null)
+    {
+        DHookDisableDetour(g_hDH_ChangeTeam, false, Hook_ChangeTeam_Pre);
+        DHookDisableDetour(g_hDH_ChangeTeam, true, Hook_ChangeTeam_Post);
+    }
+    if (g_hDH_SetVictim != null)
+    {
+        DHookDisableDetour(g_hDH_SetVictim, false, Hook_SetVictim_Pre);
+        DHookDisableDetour(g_hDH_SetVictim, true, Hook_SetVictim_Post);
+    }
+
+    delete g_aObj;
     delete g_hObjActor;
     delete g_hObjIsAttack;
 
@@ -186,7 +212,62 @@ public void OnPluginEnd()
         if (g_iGetVictimOrig2 != -1)
             StoreToAddress(g_pGetVictim + view_as<Address>(g_iGetVictimOff + 1),
                            g_iGetVictimOrig2, NumberType_Int8);
+
+        g_bGetVictimPatched = false;
     }
+}
+
+public void OnAllPluginsLoaded()
+{
+    // 本插件只使用 actions 的 forward，没有直接引用 ActionsManager.Create。
+    // SourceMod 的 GetFeatureStatus(FeatureType_Native) 会先找当前插件绑定表：
+    //   · 扩展已加载但插件未引用该 native → Unavailable（容易误判为缺失）
+    //   · 扩展确实不存在                  → Unknown
+    // 所以优先用扩展注册的库名判断，再以 Unavailable 作为兼容兜底。
+    if (LibraryExists("actionslib"))
+        return;
+
+    if (GetFeatureStatus(FeatureType_Native, "ActionsManager.Create") == FeatureStatus_Unavailable)
+        return;
+
+    char err[160];
+    int  status = GetExtensionFileStatus("actions.ext", err, sizeof(err));
+    LogError("[WitchTarget] 未检测到 actions 扩展（actions.ext 状态=%d，错误=%s）。请安装 4_actions拓展 中的 actions.ext.2.l4d2.so 与 actions.games.txt；缺少它 WitchAttack / WitchKillIncapVictim 回调无法接管。",
+             status, err);
+}
+
+/**
+ * 换图时清空所有按旧实体索引建立的状态，避免跨图误改指。
+ * 动作对象的注销事件即使晚于本回调到达，也会因找不到对象而安全跳过。
+ */
+public void OnMapStart()
+{
+    g_aObj.Clear();
+    g_hObjActor.Clear();
+    g_hObjIsAttack.Clear();
+
+    g_iAliasCount = 0;
+
+    for (int i = 0; i <= MaxClients; i++)
+    {
+        g_iSnapCount[i]        = 0;
+        g_iReplaceOldTeam[i]   = 0;
+        g_iChangeSnapCount[i]  = 0;
+        g_iChangeOldTeam[i]    = 0;
+        g_iTakeOverCount[i]    = 0;
+    }
+}
+
+public void OnClientDisconnect(int client)
+{
+    if (client <= 0 || client > MaxClients)
+        return;
+
+    g_iSnapCount[client]      = 0;
+    g_iReplaceOldTeam[client] = 0;
+    g_iChangeSnapCount[client] = 0;
+    g_iChangeOldTeam[client]  = 0;
+    g_iTakeOverCount[client]  = 0;
 }
 
 /**
@@ -223,6 +304,17 @@ public void OnEnableChanged(ConVar convar, const char[] oldValue, const char[] n
         }
 
         g_iAliasCount = 0;
+
+        // 清掉可能残留的交接快照/计数，避免停用期间状态错位
+        for (int i = 0; i <= MaxClients; i++)
+        {
+            g_iSnapCount[i]       = 0;
+            g_iReplaceOldTeam[i]  = 0;
+            g_iChangeSnapCount[i] = 0;
+            g_iChangeOldTeam[i]   = 0;
+            g_iTakeOverCount[i]   = 0;
+        }
+
         WLog("已停用（GetVictim 补丁已还原）");
     }
 }
@@ -379,8 +471,8 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
         WLog("对象登记：%s actor=%d addr=%d", name, actor, view_as<int>(addr));
     }
 
-    g_hObjActor.SetValue(key, actor, false);
-    g_hObjIsAttack.SetValue(key, isAttack, false);
+    g_hObjActor.SetValue(key, actor);
+    g_hObjIsAttack.SetValue(key, isAttack);
 
     // Windows 的 WitchAttack 在 Update 里会直接按 +0x38 的角色索引调用
     // GetPlayerByCharacter，不经过 GetVictim。把角色字段固定为 8，
@@ -401,20 +493,44 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
 
     if (isKill)
     {
-        // WitchKillIncapVictim 没有 Update 回调，创建时就直接同步
-        // WitchAttack 当前锁定的实体句柄，避免拿到交接前的旧句柄。
+        // actions 扩展只提供 OnActionCreated / OnActionDestroyed，没有动作 Update 回调；
+        // 因此在创建时直接同步 WitchAttack 当前锁定的实体句柄，避免拿到交接前的旧句柄。
         int current = GetWitchAttackTarget(actor);
-        if (current != 0)
+        if (IsValidTargetHandle(current))
         {
             StoreToAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), current, NumberType_Int32);
             WLog("Incap目标同步：actor=%d handle=0x%X", actor, current);
         }
         else
         {
-            // 没有存活的 WitchAttack 时才退回别名表
+            // 没有存活的 WitchAttack，或它的目标句柄已失效（旧玩家已离场/索引复用）
+            // 时，退回交接别名表按旧索引修正目标。
+            if (current != 0)
+                WLog("WitchAttack 目标句柄已失效（0x%X），改用交接别名", current);
             ApplyAlias(addr);
         }
     }
+}
+
+/**
+ * 校验目标句柄是否仍指向一个在场、可被女巫追击的客户端实体。
+ * 索引被复用导致序列号不匹配的旧句柄视为失效。
+ */
+bool IsValidTargetHandle(int handle)
+{
+    int idx = handle & 0xFFF;
+    if (idx <= 0 || idx > MaxClients || !IsClientInGame(idx))
+        return false;
+
+    int team = GetClientTeam(idx);
+    if (team != 2 && team != 3)
+        return false;
+
+    int live = GetHandle(idx);
+    if (live != 0 && live != handle)
+        return false;
+
+    return true;
 }
 
 int GetWitchAttackTarget(int actor)
@@ -423,7 +539,9 @@ int GetWitchAttackTarget(int actor)
     int  objActor;
     int  isAttack;
 
-    for (int i = 0; i < g_aObj.Length; i++)
+    // 后进先出：同一女巫若同时存在多个 WitchAttack，
+    // 最新创建的那个才是当前生效的追击目标。
+    for (int i = g_aObj.Length - 1; i >= 0; i--)
     {
         Address addr = g_aObj.Get(i);
         if (addr == Address_Null)
@@ -468,13 +586,14 @@ public void OnActionDestroyed(BehaviorAction action, int actor, const char[] nam
 void SetupHandoverDetours(GameData hGd)
 {
     g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                             ReturnType_Int, ThisPointer_CBaseEntity);
+                                             ReturnType_CBaseEntity, ThisPointer_CBaseEntity);
     if (g_hDH_ReplaceWithBot != null
         && DHookSetFromConf(g_hDH_ReplaceWithBot, hGd, SDKConf_Signature, "CTerrorPlayer::ReplaceWithBot"))
     {
         DHookAddParam(g_hDH_ReplaceWithBot, HookParamType_Bool);
         DHookEnableDetour(g_hDH_ReplaceWithBot, false, Hook_ReplaceWithBot_Pre);
         DHookEnableDetour(g_hDH_ReplaceWithBot, true, Hook_ReplaceWithBot_Post);
+        WLog("交接 detour 就绪：CTerrorPlayer::ReplaceWithBot");
     }
     else
     {
@@ -483,14 +602,14 @@ void SetupHandoverDetours(GameData hGd)
     }
 
     g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                          ReturnType_Int, ThisPointer_CBaseEntity);
+                                          ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_TakeOverBot != null
         && DHookSetFromConf(g_hDH_TakeOverBot, hGd, SDKConf_Signature, "CTerrorPlayer::TakeOverBot"))
     {
         DHookAddParam(g_hDH_TakeOverBot, HookParamType_Bool);
         DHookEnableDetour(g_hDH_TakeOverBot, false, Hook_TakeOverBot_Pre);
         DHookEnableDetour(g_hDH_TakeOverBot, true, Hook_TakeOverBot_Post);
-        WLog("交接 detour 就绪：ReplaceWithBot / TakeOverBot");
+        WLog("交接 detour 就绪：CTerrorPlayer::TakeOverBot");
     }
     else
     {
@@ -498,9 +617,9 @@ void SetupHandoverDetours(GameData hGd)
         g_hDH_TakeOverBot = null;
     }
 
-    // CTerrorPlayer::ChangeTeam 返回 int，不能声明成 Void
+    // CTerrorPlayer::ChangeTeam 在引擎中返回 void（terrorplayer.h: virtual void ChangeTeam(int)）
     g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                         ReturnType_Int, ThisPointer_CBaseEntity);
+                                         ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_ChangeTeam != null
         && DHookSetFromConf(g_hDH_ChangeTeam, hGd, SDKConf_Signature, "CTerrorPlayer::ChangeTeam"))
     {
@@ -551,35 +670,57 @@ int FindBotsBoundTo(int client, int[] list, int maxCount)
 
 public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue || pThis <= 0 || pThis > MaxClients)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    g_iChangeOldTeam[pThis] = GetClientTeam(pThis);
+    g_iChangeOldTeam[pThis]   = 0;
+    g_iChangeSnapCount[pThis] = 0;
 
-    g_iChangeSnapCount      = 0;
+    if (!g_cEnable.BoolValue)
+        return MRES_Ignored;
+
+    int oldTeam = GetClientTeam(pThis);
+    g_iChangeOldTeam[pThis] = oldTeam;
+
+    // 只在“生还者离开生还者阵营”时准备快照；
+    // 非生还者调用（尤其 ReplaceWithBot 内部新 Bot 入队的嵌套 ChangeTeam）
+    // 不触碰快照，避免覆盖外层生还者交接。
+    if (oldTeam != 2)
+        return MRES_Ignored;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != 2)
             continue;
-        if (g_iChangeSnapCount < MAXPLAYERS)
-            g_iChangeSnapBot[g_iChangeSnapCount++] = i;
+        if (g_iChangeSnapCount[pThis] < MAXPLAYERS)
+            g_iChangeSnapBot[pThis][g_iChangeSnapCount[pThis]++] = i;
     }
 
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue || pThis <= 0 || pThis > MaxClients || hParams == null)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    int oldTeam             = g_iChangeOldTeam[pThis];
-    int newTeam             = hParams.Get(1);
+    int oldTeam = g_iChangeOldTeam[pThis];
     g_iChangeOldTeam[pThis] = 0;
+
+    if (!g_cEnable.BoolValue || hParams == null)
+    {
+        g_iChangeSnapCount[pThis] = 0;
+        return MRES_Ignored;
+    }
+
+    int newTeam = hParams.Get(1);
 
     // 只处理“生还者离开生还者队伍”：Windows 在该 ChangeTeam 内联块里创建承接 Bot
     if (oldTeam != 2 || newTeam == 2)
+    {
+        g_iChangeSnapCount[pThis] = 0;
         return MRES_Ignored;
+    }
 
     int list[MAX_TAKEOVER];
     int n = FindBotsBoundTo(pThis, list, MAX_TAKEOVER);
@@ -592,8 +733,8 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
                 continue;
 
             bool existed = false;
-            for (int k = 0; k < g_iChangeSnapCount; k++)
-                if (g_iChangeSnapBot[k] == i)
+            for (int k = 0; k < g_iChangeSnapCount[pThis]; k++)
+                if (g_iChangeSnapBot[pThis][k] == i)
                 {
                     existed = true;
                     break;
@@ -608,6 +749,8 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
         }
     }
 
+    g_iChangeSnapCount[pThis] = 0;
+
     for (int i = 0; i < n; i++)
         RetargetObjects(pThis, list[i]);
 
@@ -615,19 +758,31 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookParam hParams)
+public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    g_iReplaceOldTeam[pThis] = 0;
+    g_iSnapCount[pThis]      = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
-    // 快照：Post 时用差集找出新生成的承接 Bot
-    g_iSnapCount = 0;
+    int oldTeam = GetClientTeam(pThis);
+    g_iReplaceOldTeam[pThis] = oldTeam;
+
+    // 只有生还者交接才需要记录承接 Bot；丧尸/坦克路径直接跳过。
+    // 同时避免内部新 Bot 入队的嵌套 ReplaceWithBot 覆盖外层快照。
+    if (oldTeam != 2)
+        return MRES_Ignored;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
             continue;
-        if (g_iSnapCount < MAXPLAYERS)
-            g_iSnapBot[g_iSnapCount++] = i;
+        if (g_iSnapCount[pThis] < MAXPLAYERS)
+            g_iSnapBot[pThis][g_iSnapCount[pThis]++] = i;
     }
 
     return MRES_Ignored;
@@ -635,37 +790,87 @@ public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookParam hParams)
 
 public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    // 优先 userid 反查，其次快照差集
-    int list[1];
-    int newBot = (FindBotsBoundTo(pThis, list, 1) > 0) ? list[0] : 0;
+    int oldTeam = g_iReplaceOldTeam[pThis];
+    g_iReplaceOldTeam[pThis] = 0;
 
+    if (!g_cEnable.BoolValue)
+    {
+        g_iSnapCount[pThis] = 0;
+        return MRES_Ignored;
+    }
+
+    if (oldTeam != 2)
+    {
+        g_iSnapCount[pThis] = 0;
+        WLog("ReplaceWithBot：player=%d oldTeam=%d，非生还者交接，跳过", pThis, oldTeam);
+        return MRES_Ignored;
+    }
+
+    int newBot = 0;
+
+    // 优先使用引擎返回值：避免快照差集把并发创建的其他 Bot 误判为承接者，
+    // 也避免 ReplaceWithBot 失败（返回 NULL）时误改指不相关 Bot。
+    if (hReturn != null)
+    {
+        int ret = hReturn.Value;
+        if (ret > 0 && ret <= MaxClients)
+        {
+            if (IsClientInGame(ret) && IsFakeClient(ret) && GetClientTeam(ret) == 2)
+            {
+                newBot = ret;
+            }
+            else
+            {
+                WLog("ReplaceWithBot：player=%d 返回实体=%d，不是生还者 Bot，跳过", pThis, ret);
+                g_iSnapCount[pThis] = 0;
+                return MRES_Ignored;
+            }
+        }
+        else if (ret <= 0)
+        {
+            WLog("ReplaceWithBot：player=%d 未创建承接 Bot（ret=%d）", pThis, ret);
+            g_iSnapCount[pThis] = 0;
+            return MRES_Ignored;
+        }
+    }
+
+    // 兼容兜底：返回值不可用（如旧版 DHooks 或返回非网络实体引用）时，
+    // 仍按 userid 反查 + 快照差集查找承接 Bot。
     if (newBot <= 0)
     {
-        for (int i = 1; i <= MaxClients; i++)
-        {
-            if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
-                continue;
+        int list[1];
+        newBot = (FindBotsBoundTo(pThis, list, 1) > 0) ? list[0] : 0;
 
-            bool existed = false;
-            for (int k = 0; k < g_iSnapCount; k++)
-                if (g_iSnapBot[k] == i)
+        if (newBot <= 0)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
+                    continue;
+
+                bool existed = false;
+                for (int k = 0; k < g_iSnapCount[pThis]; k++)
+                    if (g_iSnapBot[pThis][k] == i)
+                    {
+                        existed = true;
+                        break;
+                    }
+
+                if (!existed)
                 {
-                    existed = true;
+                    newBot = i;
                     break;
                 }
-
-            if (!existed)
-            {
-                newBot = i;
-                break;
             }
         }
     }
 
-    WLog("ReplaceWithBot：player=%d → 承接Bot=%d（快照 %d）", pThis, newBot, g_iSnapCount);
+    WLog("ReplaceWithBot：player=%d → 承接Bot=%d（快照 %d）", pThis, newBot, g_iSnapCount[pThis]);
+
+    g_iSnapCount[pThis] = 0;
 
     if (newBot > 0)
         RetargetObjects(pThis, newBot);
@@ -673,8 +878,13 @@ public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHook
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookParam hParams)
+public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    g_iTakeOverCount[pThis] = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
@@ -695,14 +905,34 @@ public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookParam hParams)
 
 public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    int n = g_iTakeOverCount[pThis];
+    g_iTakeOverCount[pThis] = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
+    // TakeOverBot 失败时玩家没有接管任何 Bot：
+    // 此时不能把女巫目标改到玩家，否则会指向仍处旁观/未接管的玩家。
+    if (hReturn == null || hReturn.Value == 0)
+    {
+        WLog("TakeOverBot 未成功：player=%d，跳过改指", pThis);
+        return MRES_Ignored;
+    }
+
+    if (GetClientTeam(pThis) != 2)
+    {
+        WLog("TakeOverBot：player=%d 接管后不在生还者阵营，跳过改指", pThis);
+        return MRES_Ignored;
+    }
+
     // 接管后：目标 Bot 与该玩家原来闲置绑定的 Bot 都会失效，全部改指到玩家
-    for (int k = 0; k < g_iTakeOverCount[pThis]; k++)
+    for (int k = 0; k < n; k++)
         RetargetObjects(g_iTakeOverList[pThis][k], pThis);
 
-    g_iTakeOverCount[pThis] = 0;
+    WLog("TakeOverBot：player=%d 接管成功，改指候选 %d 台", pThis, n);
     return MRES_Ignored;
 }
 
@@ -745,8 +975,8 @@ void RememberAlias(int oldEnt, int newEnt)
  * 每次 WitchKillIncapVictim 创建都可能拿到旧玩家实体句柄，
  * 别名必须在本图内保持可复用。
  *
- * ApplyAlias 会先检查旧实体是否仍是有效生还者，
- * 因此不会把已经正确的 Bot 目标覆盖掉。
+ * 套用别名时（ApplyAlias）会先检查当前目标是否已经是有效生还者 Bot，
+ * 是则保留；旧玩家句柄即使仍有效，也会按别名改指到承接者。
  */
 int FindAlias(int oldEnt)
 {
@@ -767,6 +997,14 @@ void RetargetObjects(int oldEnt, int newEnt)
     if (!g_cEnable.BoolValue || oldEnt <= 0 || newEnt <= 0 || oldEnt == newEnt)
         return;
 
+    // 只允许改指到当前仍在生还者阵营的客户端；
+    // 避免失败交接/丧尸 Bot 替换把女巫目标写到旁观者或感染者身上。
+    if (!IsClientInGame(newEnt) || GetClientTeam(newEnt) != 2)
+    {
+        WLog("改指目标无效：%d → %d（目标不在生还者阵营/不在场）", oldEnt, newEnt);
+        return;
+    }
+
     int newHandle = GetHandle(newEnt);
     if (newHandle == 0)
     {
@@ -774,7 +1012,7 @@ void RetargetObjects(int oldEnt, int newEnt)
         return;
     }
 
-    int moved;
+    int moved = 0;
 
     for (int i = 0; i < g_aObj.Length; i++)
     {
@@ -812,17 +1050,23 @@ void ApplyAlias(Address addr)
 
     int handle = LoadFromAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), NumberType_Int32);
     int idx    = handle & 0xFFF;
-    if (idx <= 0)
+    if (idx <= 0 || idx > MaxClients)
         return;
 
     // 当前句柄已经指向一台有效的生还者 Bot：不要再把它改回玩家。
     // 否则玩家接管另一台 Bot 后，Bot 4 → 玩家 1 的别名会把
     // 已经正确的 Bot 目标覆盖掉。
+    // 同时确认序列号仍匹配：索引被新 Bot 复用时，旧句柄已经失效，
+    // 不能再把它当成“有效的 Bot 目标”而跳过别名修复。
     if (IsClientInGame(idx) && IsFakeClient(idx) && GetClientTeam(idx) == 2)
-        return;
+    {
+        int live = GetHandle(idx);
+        if (live == 0 || live == handle)
+            return;
+    }
 
-    // 旧玩家句柄则必须优先走交接别名，否则 WitchKillIncapVictim
-    // 会先锁定旧玩家，再因目标不匹配而立即注销。
+    // 旧玩家句柄则优先走交接别名，让倒地击杀目标落到承接者，
+    // 而不是继续攻击旧玩家实体（旧玩家可能仍然有效）。
     int newEnt = FindAlias(idx);
     if (newEnt <= 0 || newEnt == idx)
         return;

@@ -32,6 +32,8 @@
  *   Targets are never inferred from the character index; every entity comes from the handover signals emitted by the engine itself.
  *   Whether a target is still valid is up to the plugin: an old player handle must first go through the handover alias;
  *   a handle that already points at a valid survivor Bot must not be overwritten by a stale alias.
+ *   Handover entry points verify the engine return values first (ReplaceWithBot returns the inheriting Bot,
+ *   TakeOverBot reports whether the takeover succeeded); target handles are also checked for index, serial and team.
  *
  * ---------------------------------------------------------------------------
  * Trigger points
@@ -57,7 +59,7 @@
 #include <actions>
 #include <dhooks>
 
-#define PLUGIN_VERSION       "1.0.0"
+#define PLUGIN_VERSION       "1.1.0"
 
 #define OFF_VICTIM_ENTINDEX  52    // 0x34 victim CBaseHandle
 #define OFF_VICTIM_CHARACTER 56    // 0x38 victim character (8 = take the entity handle branch)
@@ -98,17 +100,19 @@ int       g_iAliasOld[MAX_ALIAS];
 int       g_iAliasNew[MAX_ALIAS];
 int       g_iAliasCount;
 
-// Pre/Post snapshot of ReplaceWithBot
-int       g_iSnapBot[MAXPLAYERS + 1];
-int       g_iSnapCount;
+// Pre/Post snapshot of ReplaceWithBot (isolated per caller so nested handovers do not overwrite each other)
+int       g_iSnapBot[MAXPLAYERS + 1][MAXPLAYERS + 1];
+int       g_iSnapCount[MAXPLAYERS + 1];
+int       g_iReplaceOldTeam[MAXPLAYERS + 1];
 
 // Bots bound to this player recorded before TakeOverBot (there may be several)
 int       g_iTakeOverList[MAXPLAYERS + 1][MAX_TAKEOVER];
 int       g_iTakeOverCount[MAXPLAYERS + 1];
 
 // ChangeTeam pre/post snapshot: on Windows ReplaceWithBot is inlined into ChangeTeam
-int       g_iChangeSnapBot[MAXPLAYERS + 1];
-int       g_iChangeSnapCount;
+// Isolated per caller; a nested ChangeTeam for a newly joining Bot cannot overwrite the survivor handover snapshot
+int       g_iChangeSnapBot[MAXPLAYERS + 1][MAXPLAYERS + 1];
+int       g_iChangeSnapCount[MAXPLAYERS + 1];
 int       g_iChangeOldTeam[MAXPLAYERS + 1];
 
 /**
@@ -173,6 +177,28 @@ public void OnPluginStart()
 
 public void OnPluginEnd()
 {
+    if (g_hDH_ReplaceWithBot != null)
+    {
+        DHookDisableDetour(g_hDH_ReplaceWithBot, false, Hook_ReplaceWithBot_Pre);
+        DHookDisableDetour(g_hDH_ReplaceWithBot, true, Hook_ReplaceWithBot_Post);
+    }
+    if (g_hDH_TakeOverBot != null)
+    {
+        DHookDisableDetour(g_hDH_TakeOverBot, false, Hook_TakeOverBot_Pre);
+        DHookDisableDetour(g_hDH_TakeOverBot, true, Hook_TakeOverBot_Post);
+    }
+    if (g_hDH_ChangeTeam != null)
+    {
+        DHookDisableDetour(g_hDH_ChangeTeam, false, Hook_ChangeTeam_Pre);
+        DHookDisableDetour(g_hDH_ChangeTeam, true, Hook_ChangeTeam_Post);
+    }
+    if (g_hDH_SetVictim != null)
+    {
+        DHookDisableDetour(g_hDH_SetVictim, false, Hook_SetVictim_Pre);
+        DHookDisableDetour(g_hDH_SetVictim, true, Hook_SetVictim_Post);
+    }
+
+    delete g_aObj;
     delete g_hObjActor;
     delete g_hObjIsAttack;
 
@@ -186,7 +212,62 @@ public void OnPluginEnd()
         if (g_iGetVictimOrig2 != -1)
             StoreToAddress(g_pGetVictim + view_as<Address>(g_iGetVictimOff + 1),
                            g_iGetVictimOrig2, NumberType_Int8);
+
+        g_bGetVictimPatched = false;
     }
+}
+
+public void OnAllPluginsLoaded()
+{
+    // This plugin only uses the actions forwards and never references ActionsManager.Create directly.
+    // SourceMod's GetFeatureStatus(FeatureType_Native) looks in the current plugin's binding table first:
+    //   · extension loaded but the plugin does not reference that native → Unavailable (easy to misread as missing)
+    //   · extension really missing                                     → Unknown
+    // So check the library registered by the extension first, then use Unavailable as a compatibility fallback.
+    if (LibraryExists("actionslib"))
+        return;
+
+    if (GetFeatureStatus(FeatureType_Native, "ActionsManager.Create") == FeatureStatus_Unavailable)
+        return;
+
+    char err[160];
+    int  status = GetExtensionFileStatus("actions.ext", err, sizeof(err));
+    LogError("[WitchTarget] actions extension not detected (actions.ext status=%d, error=%s). Install actions.ext.2.l4d2.so and actions.games.txt from 4_Actions-Extension; without it the WitchAttack / WitchKillIncapVictim callbacks cannot take over.",
+             status, err);
+}
+
+/**
+ * Clears all state built from old entity indexes on map change, preventing cross-map retargeting.
+ * Even if an action's destroy event arrives after this callback, it safely skips because the object is no longer found.
+ */
+public void OnMapStart()
+{
+    g_aObj.Clear();
+    g_hObjActor.Clear();
+    g_hObjIsAttack.Clear();
+
+    g_iAliasCount = 0;
+
+    for (int i = 0; i <= MaxClients; i++)
+    {
+        g_iSnapCount[i]        = 0;
+        g_iReplaceOldTeam[i]   = 0;
+        g_iChangeSnapCount[i]  = 0;
+        g_iChangeOldTeam[i]    = 0;
+        g_iTakeOverCount[i]    = 0;
+    }
+}
+
+public void OnClientDisconnect(int client)
+{
+    if (client <= 0 || client > MaxClients)
+        return;
+
+    g_iSnapCount[client]       = 0;
+    g_iReplaceOldTeam[client]  = 0;
+    g_iChangeSnapCount[client] = 0;
+    g_iChangeOldTeam[client]   = 0;
+    g_iTakeOverCount[client]   = 0;
 }
 
 /**
@@ -223,6 +304,17 @@ public void OnEnableChanged(ConVar convar, const char[] oldValue, const char[] n
         }
 
         g_iAliasCount = 0;
+
+        // Clear any leftover handover snapshots/counters so stale state cannot survive while disabled
+        for (int i = 0; i <= MaxClients; i++)
+        {
+            g_iSnapCount[i]       = 0;
+            g_iReplaceOldTeam[i]  = 0;
+            g_iChangeSnapCount[i] = 0;
+            g_iChangeOldTeam[i]   = 0;
+            g_iTakeOverCount[i]   = 0;
+        }
+
         WLog("Disabled (GetVictim patch restored)");
     }
 }
@@ -380,8 +472,8 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
         WLog("Object registered: %s actor=%d addr=%d", name, actor, view_as<int>(addr));
     }
 
-    g_hObjActor.SetValue(key, actor, false);
-    g_hObjIsAttack.SetValue(key, isAttack, false);
+    g_hObjActor.SetValue(key, actor);
+    g_hObjIsAttack.SetValue(key, isAttack);
 
     // On Windows, WitchAttack calls GetPlayerByCharacter directly from Update using the +0x38 character index
     // without going through GetVictim. Pinning the character field to 8 makes the engine take
@@ -402,20 +494,44 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
 
     if (isKill)
     {
-        // WitchKillIncapVictim has no Update callback, so at creation time sync it straight to the
-        // entity handle currently locked by WitchAttack, avoiding the stale pre-handover handle.
+        // The actions extension only exposes OnActionCreated / OnActionDestroyed and has no action Update callback;
+        // so at creation time sync straight to the entity handle currently locked by WitchAttack, avoiding the stale pre-handover handle.
         int current = GetWitchAttackTarget(actor);
-        if (current != 0)
+        if (IsValidTargetHandle(current))
         {
             StoreToAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), current, NumberType_Int32);
             WLog("Incap target synced: actor=%d handle=0x%X", actor, current);
         }
         else
         {
-            // Fall back to the alias table only when there is no live WitchAttack
+            // When there is no live WitchAttack, or its target handle is stale (old player left / index reused),
+            // fall back to the handover alias table to fix the target by old index.
+            if (current != 0)
+                WLog("WitchAttack target handle is stale (0x%X), falling back to the handover alias", current);
             ApplyAlias(addr);
         }
     }
+}
+
+/**
+ * Checks whether a target handle still points to a client entity in game that the Witch can pursue.
+ * A stale handle whose serial number does not match after index reuse is treated as invalid.
+ */
+bool IsValidTargetHandle(int handle)
+{
+    int idx = handle & 0xFFF;
+    if (idx <= 0 || idx > MaxClients || !IsClientInGame(idx))
+        return false;
+
+    int team = GetClientTeam(idx);
+    if (team != 2 && team != 3)
+        return false;
+
+    int live = GetHandle(idx);
+    if (live != 0 && live != handle)
+        return false;
+
+    return true;
 }
 
 int GetWitchAttackTarget(int actor)
@@ -424,7 +540,9 @@ int GetWitchAttackTarget(int actor)
     int  objActor;
     int  isAttack;
 
-    for (int i = 0; i < g_aObj.Length; i++)
+    // Last in, first out: if the same Witch has multiple WitchAttack objects at once,
+    // the most recently created one is the currently effective pursuit target.
+    for (int i = g_aObj.Length - 1; i >= 0; i--)
     {
         Address addr = g_aObj.Get(i);
         if (addr == Address_Null)
@@ -469,13 +587,14 @@ public void OnActionDestroyed(BehaviorAction action, int actor, const char[] nam
 void SetupHandoverDetours(GameData hGd)
 {
     g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                             ReturnType_Int, ThisPointer_CBaseEntity);
+                                             ReturnType_CBaseEntity, ThisPointer_CBaseEntity);
     if (g_hDH_ReplaceWithBot != null
         && DHookSetFromConf(g_hDH_ReplaceWithBot, hGd, SDKConf_Signature, "CTerrorPlayer::ReplaceWithBot"))
     {
         DHookAddParam(g_hDH_ReplaceWithBot, HookParamType_Bool);
         DHookEnableDetour(g_hDH_ReplaceWithBot, false, Hook_ReplaceWithBot_Pre);
         DHookEnableDetour(g_hDH_ReplaceWithBot, true, Hook_ReplaceWithBot_Post);
+        WLog("Handover detour ready: CTerrorPlayer::ReplaceWithBot");
     }
     else
     {
@@ -484,14 +603,14 @@ void SetupHandoverDetours(GameData hGd)
     }
 
     g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                          ReturnType_Int, ThisPointer_CBaseEntity);
+                                          ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_TakeOverBot != null
         && DHookSetFromConf(g_hDH_TakeOverBot, hGd, SDKConf_Signature, "CTerrorPlayer::TakeOverBot"))
     {
         DHookAddParam(g_hDH_TakeOverBot, HookParamType_Bool);
         DHookEnableDetour(g_hDH_TakeOverBot, false, Hook_TakeOverBot_Pre);
         DHookEnableDetour(g_hDH_TakeOverBot, true, Hook_TakeOverBot_Post);
-        WLog("Handover detours ready: ReplaceWithBot / TakeOverBot");
+        WLog("Handover detour ready: CTerrorPlayer::TakeOverBot");
     }
     else
     {
@@ -499,9 +618,9 @@ void SetupHandoverDetours(GameData hGd)
         g_hDH_TakeOverBot = null;
     }
 
-    // CTerrorPlayer::ChangeTeam returns int, so it must not be declared as Void
+    // CTerrorPlayer::ChangeTeam returns void in the engine (terrorplayer.h: virtual void ChangeTeam(int))
     g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL,
-                                         ReturnType_Int, ThisPointer_CBaseEntity);
+                                         ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_ChangeTeam != null
         && DHookSetFromConf(g_hDH_ChangeTeam, hGd, SDKConf_Signature, "CTerrorPlayer::ChangeTeam"))
     {
@@ -552,35 +671,57 @@ int FindBotsBoundTo(int client, int[] list, int maxCount)
 
 public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue || pThis <= 0 || pThis > MaxClients)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    g_iChangeOldTeam[pThis] = GetClientTeam(pThis);
+    g_iChangeOldTeam[pThis]   = 0;
+    g_iChangeSnapCount[pThis] = 0;
 
-    g_iChangeSnapCount      = 0;
+    if (!g_cEnable.BoolValue)
+        return MRES_Ignored;
+
+    int oldTeam = GetClientTeam(pThis);
+    g_iChangeOldTeam[pThis] = oldTeam;
+
+    // Only prepare a snapshot when a survivor leaves the survivor team;
+    // non-survivor calls (especially the nested ChangeTeam of a newly joining Bot inside ReplaceWithBot)
+    // do not touch the snapshot, so they cannot overwrite an outer survivor handover.
+    if (oldTeam != 2)
+        return MRES_Ignored;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || !IsFakeClient(i) || GetClientTeam(i) != 2)
             continue;
-        if (g_iChangeSnapCount < MAXPLAYERS)
-            g_iChangeSnapBot[g_iChangeSnapCount++] = i;
+        if (g_iChangeSnapCount[pThis] < MAXPLAYERS)
+            g_iChangeSnapBot[pThis][g_iChangeSnapCount[pThis]++] = i;
     }
 
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue || pThis <= 0 || pThis > MaxClients || hParams == null)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    int oldTeam             = g_iChangeOldTeam[pThis];
-    int newTeam             = hParams.Get(1);
+    int oldTeam = g_iChangeOldTeam[pThis];
     g_iChangeOldTeam[pThis] = 0;
+
+    if (!g_cEnable.BoolValue || hParams == null)
+    {
+        g_iChangeSnapCount[pThis] = 0;
+        return MRES_Ignored;
+    }
+
+    int newTeam = hParams.Get(1);
 
     // Only handle “survivor leaves the survivor team”: Windows creates the inheriting bot inside that ChangeTeam inline block
     if (oldTeam != 2 || newTeam == 2)
+    {
+        g_iChangeSnapCount[pThis] = 0;
         return MRES_Ignored;
+    }
 
     int list[MAX_TAKEOVER];
     int n = FindBotsBoundTo(pThis, list, MAX_TAKEOVER);
@@ -593,8 +734,8 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
                 continue;
 
             bool existed = false;
-            for (int k = 0; k < g_iChangeSnapCount; k++)
-                if (g_iChangeSnapBot[k] == i)
+            for (int k = 0; k < g_iChangeSnapCount[pThis]; k++)
+                if (g_iChangeSnapBot[pThis][k] == i)
                 {
                     existed = true;
                     break;
@@ -609,6 +750,8 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
         }
     }
 
+    g_iChangeSnapCount[pThis] = 0;
+
     for (int i = 0; i < n; i++)
         RetargetObjects(pThis, list[i]);
 
@@ -616,19 +759,31 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookParam hParams)
+public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    g_iReplaceOldTeam[pThis] = 0;
+    g_iSnapCount[pThis]      = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
-    // Snapshot: in Post use the set difference to find the newly created inheriting bot
-    g_iSnapCount = 0;
+    int oldTeam = GetClientTeam(pThis);
+    g_iReplaceOldTeam[pThis] = oldTeam;
+
+    // Only survivor handovers need a snapshot of the inheriting bot; zombie/tank paths are skipped directly.
+    // This also prevents a nested ReplaceWithBot for a newly joining Bot from overwriting the outer snapshot.
+    if (oldTeam != 2)
+        return MRES_Ignored;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
             continue;
-        if (g_iSnapCount < MAXPLAYERS)
-            g_iSnapBot[g_iSnapCount++] = i;
+        if (g_iSnapCount[pThis] < MAXPLAYERS)
+            g_iSnapBot[pThis][g_iSnapCount[pThis]++] = i;
     }
 
     return MRES_Ignored;
@@ -636,37 +791,87 @@ public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookParam hParams)
 
 public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
-    if (!g_cEnable.BoolValue)
+    if (pThis <= 0 || pThis > MaxClients)
         return MRES_Ignored;
 
-    // Prefer the userid reverse lookup, then fall back to the snapshot difference
-    int list[1];
-    int newBot = (FindBotsBoundTo(pThis, list, 1) > 0) ? list[0] : 0;
+    int oldTeam = g_iReplaceOldTeam[pThis];
+    g_iReplaceOldTeam[pThis] = 0;
 
+    if (!g_cEnable.BoolValue)
+    {
+        g_iSnapCount[pThis] = 0;
+        return MRES_Ignored;
+    }
+
+    if (oldTeam != 2)
+    {
+        g_iSnapCount[pThis] = 0;
+        WLog("ReplaceWithBot: player=%d oldTeam=%d, not a survivor handover, skipped", pThis, oldTeam);
+        return MRES_Ignored;
+    }
+
+    int newBot = 0;
+
+    // Prefer the engine return value: avoid the snapshot difference mistaking another concurrently created bot for the inheriting one,
+    // and avoid retargeting an unrelated bot when ReplaceWithBot fails (returns NULL).
+    if (hReturn != null)
+    {
+        int ret = hReturn.Value;
+        if (ret > 0 && ret <= MaxClients)
+        {
+            if (IsClientInGame(ret) && IsFakeClient(ret) && GetClientTeam(ret) == 2)
+            {
+                newBot = ret;
+            }
+            else
+            {
+                WLog("ReplaceWithBot: player=%d returned entity=%d, not a survivor bot, skipped", pThis, ret);
+                g_iSnapCount[pThis] = 0;
+                return MRES_Ignored;
+            }
+        }
+        else if (ret <= 0)
+        {
+            WLog("ReplaceWithBot: player=%d did not create an inheriting bot (ret=%d)", pThis, ret);
+            g_iSnapCount[pThis] = 0;
+            return MRES_Ignored;
+        }
+    }
+
+    // Compatibility fallback: when the return value is unavailable (e.g. old DHooks or a non-networked entity reference),
+    // still find the inheriting bot by userid reverse lookup + snapshot difference.
     if (newBot <= 0)
     {
-        for (int i = 1; i <= MaxClients; i++)
-        {
-            if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
-                continue;
+        int list[1];
+        newBot = (FindBotsBoundTo(pThis, list, 1) > 0) ? list[0] : 0;
 
-            bool existed = false;
-            for (int k = 0; k < g_iSnapCount; k++)
-                if (g_iSnapBot[k] == i)
+        if (newBot <= 0)
+        {
+            for (int i = 1; i <= MaxClients; i++)
+            {
+                if (!IsClientInGame(i) || GetClientTeam(i) != 2 || !IsFakeClient(i))
+                    continue;
+
+                bool existed = false;
+                for (int k = 0; k < g_iSnapCount[pThis]; k++)
+                    if (g_iSnapBot[pThis][k] == i)
+                    {
+                        existed = true;
+                        break;
+                    }
+
+                if (!existed)
                 {
-                    existed = true;
+                    newBot = i;
                     break;
                 }
-
-            if (!existed)
-            {
-                newBot = i;
-                break;
             }
         }
     }
 
-    WLog("ReplaceWithBot: player=%d → inheriting bot=%d (snapshot %d)", pThis, newBot, g_iSnapCount);
+    WLog("ReplaceWithBot: player=%d → inheriting bot=%d (snapshot %d)", pThis, newBot, g_iSnapCount[pThis]);
+
+    g_iSnapCount[pThis] = 0;
 
     if (newBot > 0)
         RetargetObjects(pThis, newBot);
@@ -674,8 +879,13 @@ public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHook
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookParam hParams)
+public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    g_iTakeOverCount[pThis] = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
@@ -696,14 +906,34 @@ public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookParam hParams)
 
 public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (pThis <= 0 || pThis > MaxClients)
+        return MRES_Ignored;
+
+    int n = g_iTakeOverCount[pThis];
+    g_iTakeOverCount[pThis] = 0;
+
     if (!g_cEnable.BoolValue)
         return MRES_Ignored;
 
+    // TakeOverBot failed: the player did not take over any bot.
+    // Retargeting the Witch to the player here would point at a spectator / un-taken-over player.
+    if (hReturn == null || hReturn.Value == 0)
+    {
+        WLog("TakeOverBot failed: player=%d, skipping retarget", pThis);
+        return MRES_Ignored;
+    }
+
+    if (GetClientTeam(pThis) != 2)
+    {
+        WLog("TakeOverBot: player=%d is not on the survivor team after takeover, skipping retarget", pThis);
+        return MRES_Ignored;
+    }
+
     // After takeover: both the target bot and the bot this player was previously bound to while idle become invalid; retarget them all to the player
-    for (int k = 0; k < g_iTakeOverCount[pThis]; k++)
+    for (int k = 0; k < n; k++)
         RetargetObjects(g_iTakeOverList[pThis][k], pThis);
 
-    g_iTakeOverCount[pThis] = 0;
+    WLog("TakeOverBot: player=%d takeover succeeded, retargeting %d candidate bot(s)", pThis, n);
     return MRES_Ignored;
 }
 
@@ -746,8 +976,8 @@ void RememberAlias(int oldEnt, int newEnt)
  * every WitchKillIncapVictim creation may get the old player entity handle,
  * so the alias must stay reusable for the whole map.
  *
- * ApplyAlias first checks whether the old entity is still a valid survivor,
- * so it will not overwrite an already-correct bot target.
+ * When applying an alias (ApplyAlias), it first checks whether the current target is already a valid survivor Bot;
+ * if so, it keeps it. An old player handle is redirected to the inheriting entity through the alias even if it is still valid.
  */
 int FindAlias(int oldEnt)
 {
@@ -768,6 +998,14 @@ void RetargetObjects(int oldEnt, int newEnt)
     if (!g_cEnable.BoolValue || oldEnt <= 0 || newEnt <= 0 || oldEnt == newEnt)
         return;
 
+    // Only allow retargeting to a client that is currently on the survivor team;
+    // this prevents failed handovers / zombie Bot replacements from pointing the Witch at a spectator or infected.
+    if (!IsClientInGame(newEnt) || GetClientTeam(newEnt) != 2)
+    {
+        WLog("Invalid retarget target: %d → %d (target is not a survivor / not in game)", oldEnt, newEnt);
+        return;
+    }
+
     int newHandle = GetHandle(newEnt);
     if (newHandle == 0)
     {
@@ -775,7 +1013,7 @@ void RetargetObjects(int oldEnt, int newEnt)
         return;
     }
 
-    int moved;
+    int moved = 0;
 
     for (int i = 0; i < g_aObj.Length; i++)
     {
@@ -813,17 +1051,23 @@ void ApplyAlias(Address addr)
 
     int handle = LoadFromAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), NumberType_Int32);
     int idx    = handle & 0xFFF;
-    if (idx <= 0)
+    if (idx <= 0 || idx > MaxClients)
         return;
 
     // The current handle already points to a valid survivor bot: do not change it back to the player.
     // Otherwise, after the player takes over another bot, the Bot 4 → player 1 alias would
     // overwrite an already-correct bot target.
+    // Also confirm the serial number still matches: when an index is reused by a new Bot, the old handle is stale
+    // and must not be treated as a "valid Bot target" that skips alias repair.
     if (IsClientInGame(idx) && IsFakeClient(idx) && GetClientTeam(idx) == 2)
-        return;
+    {
+        int live = GetHandle(idx);
+        if (live == 0 || live == handle)
+            return;
+    }
 
-    // An old player handle must go through the handover alias first, otherwise WitchKillIncapVictim
-    // would lock onto the old player first, then immediately deregister because the target does not match.
+    // An old player handle should go through the handover alias first so the incap-kill target lands on the inheriting entity,
+    // rather than continuing to attack the old player entity (which may still be valid).
     int newEnt = FindAlias(idx);
     if (newEnt <= 0 || newEnt == idx)
         return;
