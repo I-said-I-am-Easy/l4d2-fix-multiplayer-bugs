@@ -7,7 +7,6 @@
 // ====================================================================================================
 // Plugin name: All_round_team_manager (all-round team manager)
 // Plugin version: 1.0.1
-// Notice: this plugin integrates features from several plugins. Follow each original author's license when using or redistributing it.
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away (spectate) / sm_join (auto-assign) / sm_join2 (survivor) / sm_join3 (infected)
