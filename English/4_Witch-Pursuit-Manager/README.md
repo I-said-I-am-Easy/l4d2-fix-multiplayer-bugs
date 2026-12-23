@@ -10,7 +10,7 @@
 
 > Fixes the Witch's abnormal target behavior when multiple characters are present
 
-Plugin file: `l4d2_witch_pursuit_manager.smx` Source: `l4d2_witch_pursuit_manager.sp` gamedata: `l4d2_witch_pursuit_manager.txt` Current version: **1.1.0**
+Plugin file: `l4d2_witch_pursuit_manager.smx` Source: `l4d2_witch_pursuit_manager.sp` gamedata: `l4d2_witch_pursuit_manager.txt` Current version: **1.1.1**
 
 ## Supported Environment
 
@@ -91,6 +91,14 @@ This open-source package uses the default `AutoExecConfig(true, "l4d2_witch_purs
 - `OnAllPluginsLoaded` checks the actions extension via `LibraryExists("actionslib")`, with `GetFeatureStatus(...) == Unavailable` as a compatibility fallback; it only writes `LogError` with `GetExtensionFileStatus` diagnostics when the extension is truly missing;
 - Fixed the early v1.1.0 build's false positive where `GetFeatureStatus(...) != Available` reported actions as missing even when it was loaded; if you used the early 17,456-byte smx, update to this release's smx;
 - The open-source cfg uses the default path, and the debug output level is consistently 0/1.
+
+## v1.1.1 Update: Head Lookat Sync (Visual Only)
+
+- When a handover retargets `WitchAttack` / `WitchKillIncapVictim` `+0x34`, the plugin also syncs `Infected::m_clientLookatTarget` to the new target;
+- It writes the EHANDLE via `FindSendPropInfo("Witch", "m_clientLookatTarget")` + `SetEntPropEnt`, affecting only the client-side `C_Infected::UpdateBody()` head/upper-body pose — AI, target selection and damage are unchanged;
+- Fixes the problem where the logical target had already changed during the incapped-attack display (`ACT_TERROR_WITCH_KILL_DISPLAY`) while the head still looked at the old target;
+- New debug log: `Head lookat sync: actor=... → ...`; if the netprop is unavailable it logs `Witch netprop m_clientLookatTarget not found (...), head lookat sync unavailable` once and degrades silently;
+- Limitations: only the head/upper-body lookat is synced; `ACT_TERROR_WITCH_KILL_DISPLAY/LOOP` are `MOTION_CONTROLLED_XY`, so the full-body animation root orientation is still animation-driven; server-side `m_viewVector` / pose are not synced, so head hitboxes may briefly lag until the Kill action calls `AimHeadTowards`.
 
 ## Compilation (Optional)
 
@@ -217,6 +225,7 @@ Otherwise, after a server update or on a different build it may match the wrong 
 - **Player takes over a bot**: only after `TakeOverBot` reports success and the player is on the survivor team does the plugin retarget the taken-over bot and bound candidates to the player; failure skips retargeting;
 - **Incapped attack starts**: when `WitchKillIncapVictim` is created, it first directly synchronizes with the current `+0x34` handle of the same actor's `WitchAttack`; only when `WitchAttack` is unavailable or its target handle is stale does it fall back to the handover alias;
 - **Target validity is decided by the plugin**: handles are checked for index, serial and team; old player handles go through the alias first; handles that already point to a valid survivor bot are not overwritten in reverse by the old alias.
+- **Head lookat (visual only)**: on handover retargets and Kill action creation, sync `Infected::m_clientLookatTarget` to the current target; gameplay logic is unchanged.
 
 ---
 
@@ -318,7 +327,30 @@ Incap target synced: actor=121 handle=0x71B4003
 
 Only if `Incap target synced` disagrees with the last effective `Retarget` should you investigate further; in the tested logs the handles always matched the preceding retarget.
 
-### 7. When `Object unregistered` appears
+### 7. Head lookat sync logs (v1.1.1)
+
+```text
+TakeOverBot: player=4 → candidate bots=[]
+TakeOverBot failed: player=4, skipping retarget
+Head lookat sync: actor=283 → 4
+Retarget: 2 → 4 (1 objects)
+ChangeTeam: player=2 team 2→1, inheriting bot=4
+...
+TakeOverBot: player=1 → candidate bots=[ 4]
+ChangeTeam: player=4 team 2→1, inheriting bot=0
+Head lookat sync: actor=283 → 1
+Retarget: 4 → 1 (1 objects)
+TakeOverBot: player=1 takeover succeeded, retargeting 1 candidate bot(s)
+```
+
+- `actor=283` is the Witch entity; the number after the arrow is the new client target;
+- `Head lookat sync` appears before the `Retarget` summary because `RetargetObjects` syncs the lookat target inside the loop and prints the retarget count afterwards;
+- Skipped `TakeOverBot failed` calls and `Retarget missed` lines (e.g. the later `3 → 2`) produce no `Head lookat sync` because no object actually moved;
+- The absence of `Head lookat sync` after `Incap target synced` is also normal: the lookat target already equals that target, so the deduplicated write is skipped; the final `Incap target synced handle=0x518B001` (entity index 1) matches the earlier `Head lookat sync ... → 1` / `Retarget: 4 → 1`;
+- If a successful retarget produces no `Head lookat sync`, or debug logging contains `Witch netprop m_clientLookatTarget not found`, please report it;
+- This feature is visual only and does not change the target or damage; `Object unregistered` immediately after `Incap target synced` can occur when the Kill action ends or is interrupted right away (e.g. the new target is beyond 60 units and the stock `Done` runs), which is vanilla behavior.
+
+### 8. When `Object unregistered` appears
 
 `Object unregistered: WitchAttack ...` / `Object unregistered: WitchKillIncapVictim ...` appears only when the action object is really destroyed, for example:
 
@@ -327,7 +359,7 @@ Only if `Incap target synced` disagrees with the last effective `Retarget` shoul
 
 Not every test snippet contains `Object unregistered`; that is normal. Only if the complete debug log never contains it should you check whether the actions extension fails to send `OnActionDestroyed`.
 
-### 8. Absence of alias fallback logs is also normal
+### 9. Absence of alias fallback logs is also normal
 
 In routine scenarios `WitchAttack` exists and its target is valid, so `Incap target synced` succeeds directly and these lines do not appear:
 
@@ -338,13 +370,13 @@ Alias retarget: ...
 
 They are the fallback path used when `WitchAttack` is missing or its target handle is stale, not an error. Only if these also fail and `Incap target synced` still points at the old entity should you investigate the alias table.
 
-### 9. `actions extension not detected`
+### 10. `actions extension not detected`
 
 This `LogError` now appears only when the `actions` extension is truly missing or failed to load (the log includes `actions.ext status=...` and the error text). Install `actions.ext.2.l4d2.so` and `actions.games.txt` as described in "Dependent Plugins", then reload.
 
 > The early v1.1.0 build (17,456-byte smx) produced a false positive by checking `GetFeatureStatus(..., "ActionsManager.Create") != Available`; this release checks `LibraryExists("actionslib")` first. If you still use the old smx, update it.
 
-### 10. Verified scenarios (v1.1.0)
+### 11. Verified scenarios (v1.1.1)
 
 The following scenarios were verified on Windows 2243 and the Linux test server, with the final Witch target correct in every case:
 
@@ -355,6 +387,7 @@ The following scenarios were verified on Windows 2243 and the Linux test server,
 - two players hand over to each other at the same time, one of them taking over the Bot that is about to be attacked;
 - a player disconnects/is kicked and another player takes over the Bot that is about to be attacked;
 - object unregistration when the Witch dies/disappears or the incapped attack is interrupted.
+- During two-player handovers / a player taking over the attacked Bot, logs show `Head lookat sync` matching the retarget target and the head turns toward the new inheritor.
 
 ---
 
@@ -390,6 +423,7 @@ Without these Windows-side locators, this plugin could not have been brought fro
 - inside the incapped-attack window: target goes to spectator, takes over another survivor, two players hand over to each other, target disconnects/is kicked and another player takes over the attacked Bot;
 - map change, plugin reload, disconnect/reconnect;
 - with `l4d2_witch_pursuit_manager_debug 1`, compare against "Debug Log Guide" above and confirm `Incap target synced` matches the latest effective `Retarget`;
+- check that `Head lookat sync` targets match the corresponding `Retarget` targets; if they do not appear, check whether debug logging reports `Witch netprop m_clientLookatTarget not found`;
 - object unregistration can be observed when the Witch dies/disappears or the incapped attack is interrupted (e.g. teleporting the incapped survivor far away so the Witch resumes normal pursuit).
 
 ## Notes

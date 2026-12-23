@@ -34,6 +34,7 @@
  *   a handle that already points at a valid survivor Bot must not be overwritten by a stale alias.
  *   Handover entry points verify the engine return values first (ReplaceWithBot returns the inheriting Bot,
  *   TakeOverBot reports whether the takeover succeeded); target handles are also checked for index, serial and team.
+ *   Also synchronizes the Witch's Infected::m_clientLookatTarget so the head animation turns toward the new inheritor (visual only).
  *
  * ---------------------------------------------------------------------------
  * Trigger points
@@ -59,7 +60,7 @@
 #include <actions>
 #include <dhooks>
 
-#define PLUGIN_VERSION       "1.1.0"
+#define PLUGIN_VERSION       "1.1.1"
 
 #define OFF_VICTIM_ENTINDEX  52    // 0x34 victim CBaseHandle
 #define OFF_VICTIM_CHARACTER 56    // 0x38 victim character (8 = take the entity handle branch)
@@ -88,6 +89,7 @@ int       g_iGetVictimOrig  = -1;    // original conditional-jump opcode
 int       g_iGetVictimOrig2 = -1;    // second byte (displacement) of the Windows jnz; -1 on Linux
 int       g_iGetVictimOff   = -1;    // conditional-jump offset found by the scan (-1 = not found)
 bool      g_bGetVictimPatched;       // whether the GetVictim patch is actually applied
+int       g_iLookatPropOffset = -2;  // Witch m_clientLookatTarget netprop offset (-2 = not checked yet)
 
 // Known Witch action objects (object addresses of WitchAttack / WitchKillIncapVictim)
 ArrayList g_aObj;
@@ -511,6 +513,40 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
             ApplyAlias(addr);
         }
     }
+
+    // Visual only: make the client's head look-at track the final target immediately instead of waiting for the next action Update.
+    int finalHandle = LoadFromAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), NumberType_Int32);
+    if (IsValidTargetHandle(finalHandle))
+        SyncLookatTarget(actor, finalHandle & 0xFFF);
+}
+
+/**
+ * Visual only: synchronizes Infected::m_clientLookatTarget so the client-side head animation turns toward the new target.
+ *
+ * Only changes the networked head look-at variable used by client animation; it does not affect AI or damage.
+ * If the netprop is unavailable it degrades silently and no gameplay logic is affected.
+ */
+void SyncLookatTarget(int actor, int target)
+{
+    if (actor <= 0 || actor > MAX_EDICTS || !IsValidEntity(actor))
+        return;
+    if (target <= 0 || target > MaxClients || !IsClientInGame(target))
+        return;
+
+    if (g_iLookatPropOffset == -2)
+    {
+        g_iLookatPropOffset = FindSendPropInfo("Witch", "m_clientLookatTarget");
+        if (g_iLookatPropOffset <= 0)
+            WLog("Witch netprop m_clientLookatTarget not found (%d), head lookat sync unavailable", g_iLookatPropOffset);
+    }
+    if (g_iLookatPropOffset <= 0)
+        return;
+
+    if (GetEntPropEnt(actor, Prop_Send, "m_clientLookatTarget") == target)
+        return;
+
+    SetEntPropEnt(actor, Prop_Send, "m_clientLookatTarget", target);
+    WLog("Head lookat sync: actor=%d → %d", actor, target);
 }
 
 /**
@@ -1027,6 +1063,13 @@ void RetargetObjects(int oldEnt, int newEnt)
 
         StoreToAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), newHandle, NumberType_Int32);
         moved++;
+
+        // Sync the owning Witch's client head look-at target.
+        char key[16];
+        IntToString(view_as<int>(addr), key, sizeof(key));
+        int actor;
+        if (g_hObjActor.GetValue(key, actor))
+            SyncLookatTarget(actor, newEnt);
     }
 
     if (moved > 0)

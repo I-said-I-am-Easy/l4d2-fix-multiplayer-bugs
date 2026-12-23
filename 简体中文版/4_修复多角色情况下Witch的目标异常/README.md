@@ -8,7 +8,7 @@
 
 > 修复多角色情况下Witch的目标异常
 
-插件文件：`l4d2_witch_pursuit_manager.smx`　源码：`l4d2_witch_pursuit_manager.sp`　gamedata：`l4d2_witch_pursuit_manager.txt`　当前版本：**1.1.0**
+插件文件：`l4d2_witch_pursuit_manager.smx`　源码：`l4d2_witch_pursuit_manager.sp`　gamedata：`l4d2_witch_pursuit_manager.txt`　当前版本：**1.1.1**
 
 ## 支持环境
 
@@ -89,6 +89,14 @@
 - `OnAllPluginsLoaded` 使用 `LibraryExists("actionslib")` 判断 actions 扩展，并以 `GetFeatureStatus(...) == Unavailable` 作为兼容兜底；只在确认缺失时写 `LogError` 并附带 `GetExtensionFileStatus` 诊断；
 - 修正早期 v1.1.0 构建中仅用 `GetFeatureStatus(...) != Available` 导致“actions 已加载仍误报缺失”的问题；如你使用过 17,456 字节的早期 smx，请更新为本版本 smx；
 - 开源包 cfg 使用默认路径，调试输出统一为 0/1。
+
+## v1.1.1 更新：头部朝向同步（纯视觉）
+
+- 交接改指 `WitchAttack` / `WitchKillIncapVictim` 的 `+0x34` 时，同时同步 `Infected::m_clientLookatTarget` 到新目标；
+- 通过 `FindSendPropInfo("Witch", "m_clientLookatTarget")` + `SetEntPropEnt` 写入 EHANDLE，只影响客户端 `C_Infected::UpdateBody()` 的头部/上身 pose，不改变 AI、目标或伤害；
+- 解决倒地展示阶段（`ACT_TERROR_WITCH_KILL_DISPLAY`）逻辑目标已更换、头部仍盯着旧目标的问题；
+- debug 新增日志 `头部朝向同步：actor=... → ...`；网络属性不可用时仅输出一次 `找不到 Witch 的 m_clientLookatTarget 网络属性（...），头部朝向同步不可用` 并静默降级；
+- 限制：只同步头部/上身 lookat；`ACT_TERROR_WITCH_KILL_DISPLAY/LOOP` 是 `MOTION_CONTROLLED_XY`，全身动画根朝向仍由动画决定；服务器端 `m_viewVector` / pose 未同步，头部 hitbox 可能短暂滞后到 Kill 动作调用 `AimHeadTowards` 后对齐。
 
 ## 编译（可选）
 
@@ -215,6 +223,7 @@ jnz character_path
 - **玩家接管 Bot**：`TakeOverBot` 返回成功且玩家已在生还者阵营后，把被接管 Bot 及绑定候选改指到玩家；失败则跳过；
 - **倒地攻击开始**：`WitchKillIncapVictim` 创建时优先直接同步同 actor 的 `WitchAttack` 当前 `+0x34` 句柄；没有可用 `WitchAttack` 或目标句柄已失效时才退回交接别名；
 - **目标有效性由插件决定**：句柄校验索引、序列号与阵营；旧玩家句柄优先走别名；已经指向有效生还者 Bot 的句柄不被旧别名反向覆盖。
+- **头部朝向（纯视觉）**：交接改指对象与 Kill 动作创建时，同步 `Infected::m_clientLookatTarget` 到当前目标；不改动游戏逻辑。
 
 ---
 
@@ -316,7 +325,30 @@ Incap目标同步：actor=121 handle=0x71B4003
 
 如果 `Incap目标同步` 与前面最后一次 `改指` 的目标不一致，才需要进一步排查；日志中出现的这些句柄都与前面改指一致。
 
-### 7. `对象注销` 的出现时机
+### 7. 头部朝向同步日志（v1.1.1）
+
+```text
+TakeOverBot：player=4 → 候选Bot=[]
+TakeOverBot 未成功：player=4，跳过改指
+头部朝向同步：actor=283 → 4
+改指：2 → 4（1 个对象）
+ChangeTeam：player=2 team 2→1，承接Bot=4
+...
+TakeOverBot：player=1 → 候选Bot=[ 4]
+ChangeTeam：player=4 team 2→1，承接Bot=0
+头部朝向同步：actor=283 → 1
+改指：4 → 1（1 个对象）
+TakeOverBot：player=1 接管成功，改指候选 1 台
+```
+
+- `actor=283` 是 Witch 实体，箭头右侧为新的客户端目标；
+- `头部朝向同步` 出现在 `改指` 摘要之前，因为 `RetargetObjects` 在循环内先同步 lookat target、最后才打印改指数量；
+- `TakeOverBot 未成功` 的跳过、`改指未命中`（例如后续 `3 → 2`）都不会出现 `头部朝向同步`，因为没有对象真正改指；
+- Kill 动作激活时 `Incap目标同步` 之后没有 `头部朝向同步` 也正常：此时 lookat target 已经等于该目标，去重后不重复写入；最终 `Incap目标同步 handle=0x518B001` 的实体索引 `1` 与前面的 `头部朝向同步 ... → 1` / `改指 4 → 1` 一致；
+- 若某次成功改指后没有出现 `头部朝向同步`，或 debug 日志出现 `找不到 Witch 的 m_clientLookatTarget 网络属性`，请反馈；
+- 本功能只影响视觉朝向，不改变目标/伤害；`对象注销` 紧随 `Incap目标同步` 出现可能是 Kill 动作立即结束/中断（例如新目标超过 60 单位导致原版 `Done`），属于原版行为。
+
+### 8. `对象注销` 的出现时机
 
 `对象注销：WitchAttack ...` / `对象注销：WitchKillIncapVictim ...` 只在动作对象真正销毁时出现，例如：
 
@@ -325,7 +357,7 @@ Incap目标同步：actor=121 handle=0x71B4003
 
 不是每个测试片段都会出现 `对象注销`，属于正常现象。如果完整 debug 日志中完全没有该日志，才需要检查 actions 扩展的 `OnActionDestroyed` 是否漏发。
 
-### 8. 别名回退日志不出现也正常
+### 9. 别名回退日志不出现也正常
 
 常规场景下 `WitchAttack` 一直存在且目标有效，`Incap目标同步` 会直接成功，不会出现：
 
@@ -336,13 +368,13 @@ WitchAttack 目标句柄已失效（0x...），改用交接别名
 
 这两条是 `WitchAttack` 不存在或目标句柄失效时的回退路径，不属于错误。反过来，只有在这两条也失败、且 `Incap目标同步` 仍指向旧实体时，才需要排查别名表。
 
-### 9. `未检测到 actions 扩展`
+### 10. `未检测到 actions 扩展`
 
 这条 `LogError` 现在只在 `actions` 扩展确实未加载/加载失败时出现（同时会带上 `actions.ext 状态=...` 和错误文本），按“依赖插件”安装 `actions.ext.2.l4d2.so` 与 `actions.games.txt` 后重载即可。
 
 > 早期 v1.1.0 构建（17,456 字节 smx）曾因直接用 `GetFeatureStatus(..., "ActionsManager.Create") != Available` 判断而误报；当前版本已改用 `LibraryExists("actionslib")` 优先判断。如仍在使用旧 smx 请更新。
 
-### 10. 已验证场景（v1.1.0）
+### 11. 已验证场景（v1.1.1）
 
 在 Windows 2243 与 Linux 测试服上已验证以下场景，最终 Witch 目标均正确：
 
@@ -353,6 +385,7 @@ WitchAttack 目标句柄已失效（0x...），改用交接别名
 - 两名玩家同时互相接管，其中一名接管“即将被女巫攻击的 Bot”；
 - 玩家掉线/被踢出，另一名玩家接管即将被攻击的 Bot；
 - Witch 死亡/消失/倒地攻击中断时的对象注销。
+- 双玩家互接 / 玩家接管被攻击 Bot 时，日志出现与改指目标一致的 `头部朝向同步`，头部转向新承接者。
 
 ---
 
@@ -388,6 +421,7 @@ WitchAttack 目标句柄已失效（0x...），改用交接别名
 - 倒地攻击窗口内：目标切旁观、接管其他生还者、双玩家互接、目标掉线/被踢后另一玩家接管被攻击的 Bot；
 - 换图、重载插件、断线重连；
 - 开启 `l4d2_witch_pursuit_manager_debug 1` 时，对照上文“调试日志解读”确认 `Incap目标同步` 与最近一次有效 `改指` 一致；
+- 观察 `头部朝向同步` 的目标应与对应 `改指` 的目标一致；若未出现，检查 debug 日志是否提示 `找不到 Witch 的 m_clientLookatTarget 网络属性`；
 - 对象注销可在 Witch 死亡/消失/倒地攻击中断（例如将倒地生还者传送至远处后 Witch 恢复普通追击）时观察。
 
 ## 备注

@@ -34,6 +34,7 @@
  *   已经指向有效生还者 Bot 的句柄则不能被旧别名反向覆盖。
  *   交接入口优先校验引擎返回值（ReplaceWithBot 返回承接 Bot，
  *   TakeOverBot 返回是否接管成功）；目标句柄同时校验索引、序列号与阵营。
+ *   另同步 Witch 的 Infected::m_clientLookatTarget，纯视觉地让头部动画转向新承接者。
  *
  * ---------------------------------------------------------------------------
  * 触发点
@@ -59,7 +60,7 @@
 #include <actions>
 #include <dhooks>
 
-#define PLUGIN_VERSION       "1.1.0"
+#define PLUGIN_VERSION       "1.1.1"
 
 #define OFF_VICTIM_ENTINDEX  52    // 0x34 受害者 CBaseHandle
 #define OFF_VICTIM_CHARACTER 56    // 0x38 受害者角色（8 = 走实体句柄分支）
@@ -88,6 +89,7 @@ int       g_iGetVictimOrig  = -1;    // 原条件跳转 opcode
 int       g_iGetVictimOrig2 = -1;    // Windows jnz 的第二字节（位移），Linux 为 -1
 int       g_iGetVictimOff   = -1;    // 扫描到的条件跳转偏移（-1 = 未找到）
 bool      g_bGetVictimPatched;       // 当前是否真正写入了 GetVictim 补丁
+int       g_iLookatPropOffset = -2;  // Witch 的 m_clientLookatTarget 网络属性偏移（-2 = 未检测）
 
 // 已知的女巫动作对象（WitchAttack / WitchKillIncapVictim 的对象地址）
 ArrayList g_aObj;
@@ -510,6 +512,40 @@ public void OnActionCreated(BehaviorAction action, int actor, const char[] name,
             ApplyAlias(addr);
         }
     }
+
+    // 纯视觉同步：让客户端头部朝向立刻跟随最终目标，而不是等动作下一次 Update。
+    int finalHandle = LoadFromAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), NumberType_Int32);
+    if (IsValidTargetHandle(finalHandle))
+        SyncLookatTarget(actor, finalHandle & 0xFFF);
+}
+
+/**
+ * 纯视觉：同步 Infected::m_clientLookatTarget，让客户端头部动画转向新目标。
+ *
+ * 只改客户端 head lookat 用的网络变量，不参与 AI/伤害判定；
+ * 找不到该网络属性时静默降级，不影响任何游戏逻辑。
+ */
+void SyncLookatTarget(int actor, int target)
+{
+    if (actor <= 0 || actor > MAX_EDICTS || !IsValidEntity(actor))
+        return;
+    if (target <= 0 || target > MaxClients || !IsClientInGame(target))
+        return;
+
+    if (g_iLookatPropOffset == -2)
+    {
+        g_iLookatPropOffset = FindSendPropInfo("Witch", "m_clientLookatTarget");
+        if (g_iLookatPropOffset <= 0)
+            WLog("找不到 Witch 的 m_clientLookatTarget 网络属性（%d），头部朝向同步不可用", g_iLookatPropOffset);
+    }
+    if (g_iLookatPropOffset <= 0)
+        return;
+
+    if (GetEntPropEnt(actor, Prop_Send, "m_clientLookatTarget") == target)
+        return;
+
+    SetEntPropEnt(actor, Prop_Send, "m_clientLookatTarget", target);
+    WLog("头部朝向同步：actor=%d → %d", actor, target);
 }
 
 /**
@@ -1026,6 +1062,13 @@ void RetargetObjects(int oldEnt, int newEnt)
 
         StoreToAddress(addr + view_as<Address>(OFF_VICTIM_ENTINDEX), newHandle, NumberType_Int32);
         moved++;
+
+        // 同步该对象所属女巫的客户端头部朝向目标。
+        char key[16];
+        IntToString(view_as<int>(addr), key, sizeof(key));
+        int actor;
+        if (g_hObjActor.GetValue(key, actor))
+            SyncLookatTarget(actor, newEnt);
     }
 
     if (moved > 0)
