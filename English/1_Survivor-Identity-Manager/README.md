@@ -2,545 +2,210 @@
 
 > **Translator's note:** Because my English is very limited, this English pack was translated entirely by DeepSeek and may differ slightly from the original meaning. Please forgive any inaccuracies.
 
-> **Hard dependencies (group 1_)**: This plugin must be installed together with the other three plugins in the same group, otherwise it will not run or will report `Native not found`.  
-> Reason: `l4d2_survivor_set_manager` must provide the `L4D2_SurvivorSet_GetEffective()` and other natives for the current map's real character index pool; `l4d2_survivor_identity_setleast` provides `L4D2_SetLeast_Run()` / `L4D2_SetLeast_IsAvailable()`, and the two are hard dependencies of each other; both `l4d2_survivor_identity_manager` and `All_round_survivor_identity_select` depend on these natives. Compilation also depends on the `l4d2_survivor_set.inc` provided by the same group.
+> Injects survivor identity and models at spawn time, preserving character, model and animations through player idle/takeover, jointeam 3, rescue closets, defibrillators, command revivals, wipe restarts and map-change transitions, with custom model support for all 8 characters.
 
-## Problems in Other Open-Source Plugins
+- Plugin: `l4d2_survivor_identity_manager.smx`
+- Source: `l4d2_survivor_identity_manager.sp`
+- Version: `1.1.1` (2026-12-23)
+- Author: DeepSeek | Easy
+- License: GPL-3.0-or-later (see the repository root `LICENSE`)
 
-`l4d_survivor_identity_fix` and `survivor_chat_select` both modify the identity one frame after the survivor character is created, which causes a series of problems:
-
-1. Writing the model makes the animation disappear (for example, when revived by a defibrillator, or when idling while controlled by a special infected).
-2. In rare cases, survivors with indices 4-7 cannot leave the camera state (for example, c7m1).
-3. When a player respawns from the survivor room, the survivor plays a voice line from before the identity change.
-4. When taking over the identity of a newly spawned survivor, to exclude the idle-takeover case, `survivor_chat_select` uses a "mark and skip while idle" method. However, for unknown reasons, when a player's idle takeover is very fast, the mark is applied too late, so the survivor that appears after the idle takeover is treated as a newly spawned survivor and has its identity modified.
-
-## Console Variables
-
-| cvar | default | description |
-|---|---|---|
-| `l4d2_survivor_identity_manager_enabled` | `1` | Master switch for the plugin |
-| `l4d2_survivor_identity_manager_debug` | `0` | Debug logging (0: off; 1: on) |
-
-> Changing the master switch from `0` back to `1` resets identity runtime state (context stack, queue flags, engine identity flags), preventing stale state from making later idle-takeover bots miss identity and model assignment.
-
-## 1. Plugin Positioning
-
-Injects the survivor identity before spawn, guaranteeing that:
-
-- the character and model are determined before spawn;
-- the model is not rewritten after spawn, avoiding a rebuild of the animation state machine;
-- the identity is preserved through player idle, taking over a Bot, jointeam 3, rescue closets, defibrillators, rygive revival, wipe restart, and map-change transitions;
-- fake clients created by `All_round_team_manager` on Windows also receive a proper identity;
-- a player joining the survivor team directly on Windows also receives a proper identity;
-- Bot names follow the final character, preventing duplicate Ellis names or `(2)Ellis` actually being Coach;
-- genuinely new survivors are still assigned a character by "fewest repetitions".
-
-Compilation:
-
-```text
-Windows: 0 warnings
-Linux:   0 warnings
-```
+> **Dependencies (group 1_)**: At runtime, `l4d2_survivor_set_manager` is required; it provides `L4D2_SurvivorSet_GetEffective()`, which reports the character index pool actually in effect on the current map. Compiling also requires `l4d2_survivor_set.inc` from the same group.
+>
+> `l4d2_survivor_identity_setleast` is independent of this plugin: this plugin neither reads its cvars nor calls its natives, and `sm_setleast` is still executed independently by setleast. Installing the whole 1_ group together is still recommended because other plugins in the group depend on each other.
+>
+> Also requires SourceMod 1.11+ (1.12 recommended) and DHooks (usually bundled with 1.11+). Compiling needs `left4dhooks.inc`; at runtime `L4D_GetServerOS` is only a platform fallback, and the plugin falls back to the `Offsets.OS` entry in gamedata when left4dhooks is not installed.
 
 ---
 
-## 2. Files
+## Updates and Fixes in This Release (v1.1.1)
 
-```text
-l4d2_survivor_identity_manager.sp
-gamedata/l4d2_survivor_identity_manager.txt
-l4d2_survivor_identity_manager.smx
-```
+### 1. Windows wipe restart turned identities back into L4D2 characters
 
-Deployment:
+- **Symptom:** after a Windows wipe restart, Bill/Zoey/Francis/Louis became Rochelle/Coach/Ellis after `RoundRespawn`.
+- **Cause:** the previous spawn's `g_iNewChar` was not cleared on round restart. `RoundRespawn` saved and preserved the current identity, but the following `SetCharacter Post` new-survivor fallback overwrote it again with the stale `g_iNewChar`.
+- **Fix:**
+  - Added `round_start_pre_entity` cleanup for the previous round's `g_iNewChar`, pending models, context stack, jointeam 3 records and bot-name sync flags;
+  - `RoundRespawn Pre` now clears the current entity's old bindings and saves the current identity/model; `RoundRespawn Post` clears pending;
+  - The `SetCharacter Post` new-survivor fallback now has complete guards: it never rewrites during RoundRespawn, rescue closet, defibrillator, ptr restore, transition, handover context, jointeam 3 record or save restoration;
+  - Rescue closet, defibrillator and `Frame_ApplyIdentityAssignment` paths also clear state and add guards.
+
+### 2. Windows defibrillator crash (and the same latent crash in the rescue closet)
+
+- **Symptom:** using a defibrillator on Windows crashed the server. The end of the crash dump was:
+  `[DHOOKS] FATAL: Failed to find return address of original function. Check the arguments and return type of your detour setup.`
+  followed by `EIP=0x00000000`.
+- **Cause:** while cleaning up DHook code in `v1.1.0`, the `DHookAddParam` calls for `CTerrorPlayer::OnRevivedByDefibrillator` (2 parameters) and `CSurvivorRescue::InputRescue` (1 parameter) were mistakenly removed. DHooks installs a post return bridge even for pre-only hooks, and on Windows `thiscall` the stack cleanup size (`GetPopSize`) comes from the registered parameter total (`ret 8` / `ret 4`). With missing registrations the ESP was off, `GetReturnAddress` failed and returned NULL, and execution jumped to NULL. On Linux the caller cleans the stack (`GetPopSize=0`), so the bug only showed on Windows.
+- **Fix:**
+  - Restored the 2-parameter and 1-parameter registrations, and added the `hParams` parameter to the callbacks;
+  - Audited all 14 DHooks against the L4D2 source signatures and callback arities;
+  - Verified against the installed Windows 2.2.4.3 `server.dll`: the defibrillator function ends with `ret 8`, and the rescue function ends with `ret 4`;
+  - Added a hard rule at the top of `SetupDetours()`: `DHookAddParam` is required to compute stack cleanup and **must not be deleted as dead code**.
+
+### 3. Bot name sync coalescing
+
+- **Cause:** the engine calls `SetCharacter` multiple times per spawn and may temporarily reset a bot's name to the previous character, causing repeated renames or wrong names.
+- **Fix:** `SetCharacter Post` and `player_spawn` now schedule a single "next-frame name check" (`RequestBotNameSync` → `Frame_SyncBotName`). Next frame reads the final `m_survivorCharacter` and renames only when the actual name differs, while suppressing the rename notification.
+
+### 4. Earlier character injection
+
+- Added `TryEarlyInjectJoinTeam()`: during `CTerrorPlayer::HandleCommand_JoinTeam` Pre it rewrites the `character` argument so the engine's `ChooseSurvivorCharacter → SetModel → SetCharacter` picks the target character on the first try.
+- Covers new bots, ReplaceWithBot, TakeOverBot and ptr-restore takeover; on Windows it was observed working for fresh-map bots (`early least-duplicated character decision` → `early injection (HandleCommand_JoinTeam)`).
+- Direct human joins still go through `SetCharacter Pre`, preserving the engine's full-team fallback behavior.
+- On team 2 the engine's `ChooseSurvivorCharacter` candidate pool only enumerates 0-3; L4D1 characters that need 4-7 are still force-injected by `SetCharacter Pre` (for example `2(Coach) -> 4(Bill)` in the Windows log). In L4D1 home mode `g_iNewChar` is kept for `SetCharacter Pre` to apply.
+
+### 5. Unified `survivor_set` source
+
+- `GetSurvivorSetNow()` now uniformly calls `L4D2_SurvivorSet_GetEffective()` from `l4d2_survivor_set_manager`;
+- `ReadMissionSurvivorSet()` only caches the map mission's raw value for the `l4d1_home` rule and logging; the plugin no longer maintains a second index-pool implementation.
+
+### 6. Custom survivor models
+
+- Added 8 cvars: `l4d2_survivor_identity_manager_model_0..7` (0=Nick … 7=Louis);
+- Empty = auto/default; automatically learns and preserves the actual model seen on survivors, and recognizes L4D1 `_light` models;
+- Priority: explicit config > handover pending > model already belonging to the target character > learned model > map default model;
+- Preserved through save restoration, non-first-map wipe restarts, defibrillator revival, rescue closets and handovers;
+- Validates `models/...mdl`, rejects infected models and conflicts with other characters' standard/light/configured models; falls back to default if `EnsureModelPrecached` fails, never setting an uncached model directly.
+
+### 7. Other robustness fixes
+
+- `Frame_ApplyIdentityAssignment`: added transition, handover, jointeam 3, RoundRespawn, rescue and defibrillator guards; when `g_iNewChar` was already decided early, only fills the model/name and clears `g_bNeedModel`; passes the client index to avoid losing frames when `userid=0`; uses `EnsureModelPrecached` before setting models.
+- Copies nested context for Windows `ChangeTeam` / `ReplaceWithBot`; preserves model handover for the bot replaced when leaving via jointeam 3; non-inlined `ReplaceWithBot` no longer pushes `CTX_NONE` and swallows the handover.
+- Save restoration also restores custom models (`g_sRestoreModel` / `g_iRestoreDisplay` / `ApplyRestoredModel`).
+- Defibrillator Pre captures the current model and seeds pending; the next frame clears `g_bReviveSkip` as a fallback.
+- `LeastCharFor` uses `counted[]` so one player is not counted twice; `LearnKnownModel` no longer clears a learned custom mapping because of a temporary default model.
+- Resets the context stack in `OnMapStart` / `round_start_pre_entity`; added `RoundRespawn Post` boundary; unified `SetEntProp` default size; added `Enabled()` checks to `InputRescue` / `ChangeTeam Post` / `TakeOverBot Post`.
+
+### 8. Dead code and orphan comment cleanup
+
+- Removed the obsolete normal-recovery hook `CTerrorPlayer::OnRevived` (handle, Setup, OnPluginEnd, callback and gamedata signature); normal incapacitation recovery no longer sets any skip flag.
+- Corrected misplaced/outdated comments: the old "1-frame validity" description of pending records, "inline path TODO" in `OnMapStart`, the `SeedPendingModel` doc wrongly attached to `ClearContextPendingModel`, the swapped docs for `EnsureModelPrecached` and `RefreshConfiguredModels`, the old observation-cache description of `GetSurvivorSetNow`, the old `ChangeTeamPost` log name, and others.
+- Static audit: none of the 86 functions is an unreferenced private function; all globals, macros, enums and locals are used; no commented-out code remains; `spcomp64.exe -E` compiles with 0 warnings.
+
+---
+
+## 1. Plugin Positioning
+
+Injects identity before spawn, avoiding "change identity after the entity is alive via SetProp/SetEntityModel" which decouples the animation state machine from the model (making all character animations disappear). Preserved scenarios include:
+
+- Player idles (leaves the survivor team) → the new bot inherits the player's identity and model;
+- Player takes over a bot → the player inherits the taken-over bot's identity and model;
+- Returning via `jointeam 3`, taking over after spectating a bot that dies;
+- Rescue closets, defibrillator revival, rygive / command revival;
+- Wipe restarts, save restoration (ptr), chapter transitions;
+- Windows fake clients created by `All_round_team_manager` and direct human joins;
+- Genuinely new survivors are assigned the least-repeated character;
+- Bot names stay in sync with the final character;
+- Custom/light models for all 8 characters are preserved.
+
+## 2. Files and Installation
+
+Merge the `left4dead2` folder from this directory into the server root, resulting in:
 
 ```text
 left4dead2/addons/sourcemod/plugins/l4d2_survivor_identity_manager.smx
 left4dead2/addons/sourcemod/gamedata/l4d2_survivor_identity_manager.txt
+left4dead2/addons/sourcemod/translations/l4d2_survivor_identity_manager.phrases.txt
+left4dead2/cfg/sourcemod/l4d2_survivor_identity_manager.cfg
 ```
 
-Disable before testing:
+Source and compile-time files:
 
 ```text
-l4d2_survivor_identity_manager
-l4d2_survivor_identity_core
+left4dead2/addons/sourcemod/scripting/l4d2_survivor_identity_manager.sp
+left4dead2/addons/sourcemod/scripting/include/l4d2_survivor_set.inc
 ```
 
----
+> **cfg path**: The open-source package uses the SourceMod default path `left4dead2/cfg/sourcemod/` (`AutoExecConfig(true, "l4d2_survivor_identity_manager")`). If your server uses a custom cfg directory, adjust `AutoExecConfig` in the source or move the cfg accordingly.
 
-## 3. Identity Write Points
-
-Normal spawn identity decisions are made in:
+Compilation:
 
 ```text
-CTerrorPlayer::SetCharacter Pre
+spcomp64.exe -E -i include -o l4d2_survivor_identity_manager.smx l4d2_survivor_identity_manager.sp
 ```
 
-The post-spawn model is completed by:
-
-```text
-CTerrorPlayer::SetCharacter Post
-```
-
-Windows has one additional fallback:
-
-```text
-All_round_team_manager NextBotCreatePlayerBot fake client
-→ goes directly through CCSPlayer::ChangeTeam
-→ bypasses the SetCharacter new-survivor path
-```
-
-Therefore the plugin also hooks:
-
-```text
-CCSPlayer::ChangeTeam Pre
-```
-
-and checks one frame later:
-
-```text
-no g_iNewChar
-and
-SetCharacter was never entered
-→ assign a character via LeastCharFor and set the standard model
-```
-
-Player takeover, idle replacement, normal Linux spawns, transition restores and
-ptr restores have already entered SetCharacter and are skipped, so this fallback
-does not overwrite them.
-
----
-
-## 4. Scenarios That Skip New-Survivor Identity Modification
-
-### 4.1 Map Change / Level Transition
-
-Enter:
-
-```text
-InfoChangelevel::ChangeLevelNow Post
-    → g_bPendingTransition = true
-
-New map OnMapStart
-    → g_bInTransition = g_bPendingTransition
-    → Already in effect before the first player spawns
-```
-
-Additional confirmation:
-
-```text
-CreateInfoTransitioningPlayers Post
-RestoreTransitionedSurvivorBots Pre
-    → Enter is confirmed when IsInTransition() == true
-```
-
-Exit:
-
-```text
-FillRemainingSurvivorTeamSlotsWithBots Post
-RestoreTransitionedSurvivorBots Post
-```
-
-Behavior:
-
-- during a transition, normal `SetCharacter Pre` calls are skipped;
-- exception: when a player takes over a placeholder Bot during ptr restoration, the taken-over identity wins and is not skipped;
-- no reassignment as a new survivor is performed;
-- the engine restores the transitioning survivor's identity and model;
-- every skip is logged.
-
-Key logs:
-
-```text
-[IdentityManager] Transition pre-mark: InfoChangelevel::ChangeLevelNow
-[IdentityManager] Transition enter: InfoChangelevel::ChangeLevelNow (cross-map pre-mark)
-[IdentityManager] Survivor appeared during transition: ent=..., skipping identity modification
-[IdentityManager] Transition exit: RestoreTransitionedSurvivorBots
-```
-
-### 4.2 Restoring PlayerSaveData (ptr) from the Previous Level
-
-Enter:
-
-```text
-PlayerSaveData::Restore Pre
-```
-
-Behavior:
-
-- marks `g_bSaveDataRestore[player]`;
-- cancels the `g_iNewChar`/pending/jointeam records that may already have been made;
-- for normal ptr restoration, `SetCharacter Pre` is skipped;
-- exception: if a placeholder Bot was taken over during ptr restoration, the taken-over identity is used instead of skipping;
-- for normal ptr restoration, `SetCharacter Post` is skipped as well, so that Post does not fall back to `g_iNewChar`;
-- the engine restores according to the ptr's character/ModelName.
-
-Logs:
-
-```text
-[IdentityManager] PlayerSaveData::Restore Pre: player=1 ptr=... current char=... ptr.char=... ptr.model=...
-[IdentityManager] ptr restore in progress: ent=1 skipping new-survivor identity modification
-[IdentityManager] ptr restore in progress: ent=1 skipping SetCharacter Post identity/model handling
-[IdentityManager] PlayerSaveData::Restore Post: player=1 current char=... current model=...
-```
-
-### 4.3 Taking Over a Placeholder Bot During ptr Restoration
-
-If a player takes over a placeholder Bot during ptr restoration:
-
-```text
-TakeOverBot Pre
-    → Record the character/model of the Bot being taken over
-```
-
-`SetCharacter Pre` prefers the taken-over identity instead of skipping outright:
-
-```text
-[IdentityManager] Taking over Bot during ptr restore: ent=... keeping taken-over identity=5(Zoey)
-[IdentityManager] Taking over during ptr restore: ent=... using taken-over identity=5(Zoey)
-```
-
-**Important when `l4d2_transition_wrest_fix` is not installed:**
-
-The engine lets the first connecting player take over a placeholder Bot only inside
-`RestoreTransitionedSurvivorBots`, while `g_bInTransition` is still true. If the
-"skip during transition" check runs first, the recorded `g_bPtrHandoff` is discarded
-and the player falls back to the engine's default character.
-
-The current order is therefore:
-
-```text
-handle g_bSaveDataRestore + g_bPtrHandoff first
-then handle g_bInTransition
-```
-
-`SetCharacter Post` also has a final fallback that writes the taken-over identity back,
-covering the case where the takeover happens after the last `SetCharacter` call.
-
-This is to avoid:
-
-```text
-ptr restore turning the player into the default Nick
-    → The placeholder Bot's Zoey identity is lost
-```
-
-### 4.4 Rescue Closet
-
-Enter:
-
-```text
-CSurvivorRescue::InputRescue Pre
-```
-
-Via:
-
-```text
-CSurvivorRescue::GetSurvivor
-```
-
-obtain the target survivor and save its character/model.
-
-`SetCharacter Pre` uses the saved identity inside `InputRescue`.
-
-Logs:
-
-```text
-[IdentityManager] InputRescue Pre: rescueEnt=... target=... alive=0 char=...
-[IdentityManager] Rescue closet: ent=... keeping identity=... model=...
-[IdentityManager] InputRescue Post: ...
-```
-
-The pending state for this operation is cleared on exit.
-
-### 4.5 rygive / RoundRespawn
-
-Enter:
-
-```text
-CTerrorPlayer::RoundRespawn Pre
-```
-
-Save the current character/model.
-
-`SetCharacter Pre` restores the saved identity inside RoundRespawn.
-
-Logs:
-
-```text
-[IdentityManager] RoundRespawn Pre: ent=... saved identity=...
-[IdentityManager] RoundRespawn keeping identity: ent=... identity=... model=...
-[IdentityManager] RoundRespawn Post: ent=...
-```
-
-### 4.6 Defibrillator
-
-Enter:
-
-```text
-CTerrorPlayer::OnRevivedByDefibrillator Pre
-```
-
-Set:
-
-```text
-g_bReviveSkip[client] = true
-```
-
-to skip the identity modification in this `SetCharacter` call.
-
-Logs:
-
-```text
-[IdentityManager] Defibrillator revival: ent=..., skipping the next identity modification
-[IdentityManager] During revival: ent=..., skipping this identity modification
-```
-
-### 4.7 Normal Incapacitation Recovery: Do Not Skip
-
-`CTerrorPlayer::OnRevived` is the state transition from incapacitated → helped up.
-It does not respawn the player and does not trigger a new spawn.
-
-Therefore an identity skip must never be set here:
-
-```text
-[IdentityManager] Normal revival: ent=... no player spawn, not setting an identity skip
-```
-
-Setting `g_bReviveSkip` here would pollute the next real spawn; that has been removed.
-
----
-
-## 5. Genuinely New Survivors
-
-Only when the spawn is not intercepted by any of the above contexts is the following executed:
-
-```text
-DecideNewSurvivor
-    → LeastCharFor
-    → SetCharacter Pre writes
-```
-
-Rules:
-
-- the current `survivor_set` index pool;
-- count repetitions currently in the game;
-- prefer the character with the fewest repetitions;
-- ties are broken by index pool order;
-- the new survivor's default model is filled in by `DefaultModelForIndex`.
-
-The new-survivor path no longer pre-seeds a default pending:
-`SetCharacter Post` fills in the default model when needed,
-avoiding a pending entry that nobody consumes.
-
----
-
-## 6. pending Model Lifecycle
-
-pending serves exactly one handover/spawn:
-
-```text
-jointeam 3
-player/Bot handover
-rescue closet
-RoundRespawn
-```
-
-Cleanup points:
-
-- `PopCtx` handover ends;
-- `RoundRespawn Post`;
-- `InputRescue Post`;
-- `PlayerSaveData::Restore` cancellation;
-- expiry cleanup (event-driven, no timers used).
-
-Logs:
-
-```text
-[IdentityManager] Context ended, clearing pending: ...
-[IdentityManager] ptr restore clearing pending: ...
-[IdentityManager] Clearing expired pending model: ...
-```
-
----
-
-## 7. Reverse-Engineering Conclusions from This Round
-
-### 7.1 The ptr Concept
-
-`ptr` is a `PlayerSaveData*`
-that points to the previous level's survivor data saved by the engine:
-
-```text
-character
-ModelName
-teamNumber
-userID
-last weapon/ammo
-```
-
-The engine executes the following on wipe restart/transition:
-
-```text
-PlayerSaveData::Restore(PlayerSaveData* this, CTerrorPlayer* player)
-```
-
-writing the identity/equipment stored in the ptr back to the player.
-
-Players that have a ptr trigger an additional restore/spawn;
-extra survivors without a ptr do not trigger this path,
-so they should normally go through the new-survivor least-repetition logic.
-
-### 7.2 Four Precise Paths
+Requires `l4d2_survivor_set.inc` provided by `l4d2_survivor_set_manager`, plus the `left4dhooks`, `dhooks`, `sourcemod` and `sdktools` includes.
+
+## 3. Console Variables
+
+| cvar | Default | Description |
+|---|---|---|
+| `l4d2_survivor_identity_manager_enabled` | `1` | Master switch (resets runtime state when changed from 0 back to 1) |
+| `l4d2_survivor_identity_manager_debug` | `0` | Debug logging (0: off; 1: on) |
+| `l4d2_survivor_identity_manager_setleast` | `1` | New survivors prefer the least-repeated character; requires `l4d2_survivor_set_manager` |
+| `l4d2_survivor_identity_manager_setleast_l4d1_home` | `1` | On L4D1 maps whose pool was changed to L4D2, still let L4D1 characters take priority; requires the previous cvar to be 1; use with care (see below) |
+| `l4d2_survivor_identity_manager_model_0` | `""` | 0=Nick custom model; empty = auto/default; `models/...mdl`; takes effect after map change |
+| `l4d2_survivor_identity_manager_model_1` | `""` | 1=Rochelle |
+| `l4d2_survivor_identity_manager_model_2` | `""` | 2=Coach |
+| `l4d2_survivor_identity_manager_model_3` | `""` | 3=Ellis |
+| `l4d2_survivor_identity_manager_model_4` | `""` | 4=Bill |
+| `l4d2_survivor_identity_manager_model_5` | `""` | 5=Zoey |
+| `l4d2_survivor_identity_manager_model_6` | `""` | 6=Francis |
+| `l4d2_survivor_identity_manager_model_7` | `""` | 7=Louis |
+
+`sm_survivor_identity_status` (`ADMFLAG_ROOT`): prints enabled/debug state, context depth, total injections and key detour status to the console/chat.
+
+## 4. Identity Write Points and Key Paths
 
 | Scenario | Precise entry point |
 |---|---|
-| Map-change transition | `InfoChangelevel::ChangeLevelNow` / `RestoreTransitionedSurvivorBots` |
-| Previous-level save restore | `PlayerSaveData::Restore` |
-| Rescue closet | `CSurvivorRescue::InputRescue` |
-| rygive / round respawn | `CTerrorPlayer::RoundRespawn` |
-| Defibrillator | `CTerrorPlayer::OnRevivedByDefibrillator` |
-| Normal incapacitation recovery | `CTerrorPlayer::OnRevived` (no skip) |
-| Unified identity write | `CTerrorPlayer::SetCharacter` |
+| Unified identity write / model fill / rename | `CTerrorPlayer::SetCharacter` Pre / Post |
+| Player idle → new bot | `CTerrorPlayer::ReplaceWithBot` (Linux); Windows inlined path inside `CTerrorPlayer::ChangeTeam` |
+| Player takes over a bot / dead-bot takeover while spectating | `CTerrorPlayer::TakeOverBot`; dead-bot takeover recognition for `SurvivorBot::Event_Killed` calling `HandleCommand_JoinTeam` directly |
+| Earlier injection | `CTerrorPlayer::HandleCommand_JoinTeam` Pre |
+| Team-change fallback (Windows fake clients etc.) | `CCSPlayer::ChangeTeam` Pre → next-frame `Frame_ApplyIdentityAssignment` |
+| Map-change transition | `InfoChangelevel::ChangeLevelNow` Post pre-mark; `CreateInfoTransitioningPlayers` / `RestoreTransitionedSurvivorBots` / `FillRemainingSurvivorTeamSlotsWithBots` |
+| Previous-level save restoration (ptr) | `PlayerSaveData::Restore` Pre / Post |
+| Rescue closet | `CSurvivorRescue::InputRescue` Pre / Post |
+| Command revival / round respawn | `CTerrorPlayer::RoundRespawn` Pre / Post |
+| Defibrillator revival | `CTerrorPlayer::OnRevivedByDefibrillator` Pre |
+| Normal incapacitation recovery | No longer hooks `CTerrorPlayer::OnRevived` (it does not respawn, so no skip is needed) |
 
-### 7.3 When the ptr Is the Same
+## 5. Skipped / Dedicated Scenarios
 
-If the log shows:
+- **Map-change transition**: the `ChangeLevelNow` pre-mark takes effect at the new map's `OnMapStart`; during a transition normal survivor spawns skip identity changes because the engine restores transitioning survivors; if a placeholder bot is taken over during ptr restoration, the taken-over identity takes priority.
+- **ptr restoration**: `PlayerSaveData::Restore` marks `g_bSaveDataRestore` and cancels old new-survivor/handover records; normal restore skips Pre/Post; if a placeholder bot is taken over during restoration, the takeover identity is recorded and preferred; models are restored from the save/custom model afterwards.
+- **Rescue closet**: `InputRescue Pre` saves the target character/model, `SetCharacter Pre` keeps that identity; Post/next frame clears pending.
+- **RoundRespawn / command revival**: Pre saves the current character/model, `SetCharacter Pre` keeps it; Post clears pending.
+- **Defibrillator**: `OnRevivedByDefibrillator Pre` clears old new-survivor bindings, records the current character/model and seeds pending, and sets `g_bReviveSkip` to skip identity rewriting for this spawn; `player_spawn`/next frame clears the skip flag. On repeated defibrillator revivals, a previous pending that was not immediately cleared is cleaned up by `CleanupExpiredPendingModels` after the `PENDING_SAFE_TICKS=132` tick safety window (log `cleanup expired pending injection model`, a normal fallback).
+- **Normal incapacitation recovery**: the `OnRevived` hook was removed; this state change does not respawn the player, so no `g_bReviveSkip` is set.
 
-```text
-PlayerSaveData::Restore Pre: player=4 ptr=247494432
-PlayerSaveData::Restore Pre: player=5 ptr=247494432
-```
+## 6. Earlier Injection and Genuinely New Survivors
 
-it means two players received the same ptr.
+- `TryEarlyInjectJoinTeam()` rewrites the `character` argument directly in `HandleCommand_JoinTeam` Pre; it only applies to fake clients or `ignoreTeamLimit=true` (takeover/restore), and does not pre-modify direct human joins, preserving the engine's full-team fallback.
+- Early injection **does not guarantee** effect for characters 4-7: the engine's team 2 candidate pool only enumerates 0-3. If the target character is outside that pool (L4D1 characters, L4D1 home, etc.), `SetCharacter Pre` still force-writes the final identity.
+- Genuinely new survivors are decided by `DecideNewSurvivor → LeastCharFor`: count current repetitions (including in-progress reservations), prefer the least-repeated character; ties follow the current index-pool order.
+- After removing `OnRevived`, the normal new-survivor path no longer has any "normal revival skip" branch.
 
-This is not something the SetCharacter logic can fix;
-you need to look at the `character` / `ModelName` inside the ptr:
+## 7. Custom Survivor Models
 
-- if `ptr.char` itself is the wrong character, the ptr must be corrected;
-- if `ptr.char` is correct but the final character differs, there is still a post-write path.
+- Configuration cvars have highest priority; values must be `models/...mdl`, non-`models/infected/`, and may not conflict with other characters' standard/light/configured models;
+- Models are preserved through spawn, handover, rescue, wipe restart, ptr and defibrillator paths when possible; when left empty, the plugin learns the actual model seen on survivors, and standard/light models are not stored as custom mappings;
+- Runtime priority: explicit config > handover pending > current model already belonging to the target character > learned model > map default model;
+- If precaching fails, the plugin falls back to the default model and logs an error; it never calls `SetEntityModel` with an uncached model.
 
-### 7.4 Two Francises
+## 8. In-Game Verification (Windows 2026-12-23)
 
-Per the final decision:
+- Defibrillator revival: no `[DHOOKS] FATAL`, no crash; repeated revival of Louis (ent=8) ended with the correct character/model; `cleanup expired pending injection model` is normal expiry cleanup.
+- Rescue closet: `InputRescue Pre/Post` normal; Zoey/Francis/Louis identities and models preserved; no crash.
+- Player→Bot, Bot→Player, `jointeam 3`: Bill identity/model inherited correctly; two `filling in model` lines in one spawn are normal remediation for the engine calling `SetCharacter` multiple times.
+- Command revival and wipe restart (with/without ptr): Bill/Zoey/Francis/Louis preserved, no `Post safety-net rewrite`; ptr clearing normal.
+- Fresh map (c3m1, not a transition): early injection took effect (ent=2/3 original argument=3 → Rochelle/Coach), assigned Nick/Rochelle/Coach/Ellis.
+- Chapter transition (c3m2): ptr restored Bill/Zoey/Francis/Louis and correctly restored placeholder bots; `Transition already completed, ignoring late CreateInfoTransitioningPlayers` is a normal guard.
+- `TakeOverBot: ... no taken-over Bot found, not injecting` during map change/safe room is a harmless fallback when no matching spectator bot exists.
 
-```text
-Never change the player's identity
-```
+## 9. Known Limitations and Notes
 
-So if the previous round had two Francises, two Francises are kept after the restore,
-and no de-duplication is performed at the ptr/RoundRespawn/SetCharacter stage.
-
----
-
-## 8. Known Caveats
-
-1. **Do not set a skip in the normal `OnRevived`**; it has no player spawn.
-2. **Do not let Post fall back to writing `g_iNewChar` during ptr restoration**.
-3. **When taking over a placeholder Bot during ptr restoration, the taken-over identity takes priority over the ptr**.
-4. **During a transition, normal SetCharacter calls are skipped**; however, **taking over a placeholder Bot during ptr restoration is an exception: the taken-over identity wins**.
-5. **Do not use timers for self-healing**; cleanup is attached to precise events and context end points.
-6. **Models are written only before spawn / within a context**, never rewritten after spawn.
-
----
-
-
----
-
-### 8.5 Inlined ReplaceWithBot on Windows
-
-Windows' `CTerrorPlayer::ChangeTeam` does not call `ReplaceWithBot`,
-but inlines the code of `ReplaceWithBot` directly into `ChangeTeam`.
-
-Therefore, on Windows, hooking only `ReplaceWithBot` will not catch the player idle flow,
-so the plugin additionally creates:
-
-```text
-CTerrorPlayer::ChangeTeam Pre
-CTerrorPlayer::ChangeTeam Post
-```
-
-Created on Windows only; not created on Linux.
-
-Behavior:
-
-- the player is currently on the survivor team;
-- the target team is not survivor;
-- there is no jointeam3 record;
-- there is no nested context;
-- record the current character/model and push it onto the handover stack.
-
-Logs:
-
-```text
-[IdentityManager] ChangeTeam(Windows): client=... team=... identity=... → the new bot will use this identity
-```
-
-2243 Windows signature:
-
-```text
-\x55\x8B\xEC\x81\xEC\xA4\x03\x00\x00
-```
-
----
-
-### 8.6 Windows Signatures
-
-The 2243 gamedata has been completed:
-
-- `CTerrorPlayer::ChangeTeam`
-- `CTerrorPlayer::ReplaceWithBot`
-- `CTerrorPlayer::TakeOverBot`
-- `CTerrorPlayer::HandleCommand_JoinTeam`
-- `CSurvivorRescue::InputRescue`
-- `CSurvivorRescue::GetSurvivor`
-- `CTerrorPlayer::RoundRespawn`
-- `CTerrorPlayer::OnRevived`
-- `CTerrorPlayer::OnRevivedByDefibrillator`
-- `PlayerSaveData::Restore`
-- `InfoChangelevel::ChangeLevelNow`
-- `CreateInfoTransitioningPlayers`
-- `FillRemainingSurvivorTeamSlotsWithBots`
-- `RestoreTransitionedSurvivorBots`
-- `CDirectorMusicBanks::OnRoundStart`
-- `CDirector::IsInTransition`
-- `CTerrorGameRules::GetMissionInfo`
-- `KeyValues::GetInt`
-- `KeyValues::GetString`
-
-`CSurvivorRescue::GetSurvivor` uses SDKCall on Windows;
-the source also keeps the `m_survivor` netprop fallback.
-
----
-
-## 9. Backup
-
-Current version:
-
-```text
-compiled/l4d2_survivor_identity_manager/full-feature-version/
-```
-
-Contains:
-
-```text
-l4d2_survivor_identity_manager.sp
-l4d2_survivor_identity_manager.txt
-l4d2_survivor_identity_manager.smx
-README.md
-```
+- The plugin mainly manages team 2 survivors; the source's `TEAM_L4D1_SURVIVOR` (team 4) L4D1 bot path is outside the current scope.
+- Client Tab display for L4D1 characters on team 2, arm models, and some third-party map scripts (assigning skills by index 0-3) are client/map limitations that a server plugin cannot fully solve.
+- Use `l4d2_survivor_identity_manager_setleast_l4d1_home` with care: setting it to 1 on official L4D1 maps preserves the L4D1 presentation; changing it to 0 elsewhere is not recommended casually.
+- Custom model paths are capped at 128 characters; after first writing the cfg, change the map/reload to test.
+- If an old/mismatched environment lacks the `CTerrorPlayer::ChangeTeam` signature, the Windows inline hook is skipped without affecting other paths.
+- This plugin remains independent of `l4d2_survivor_identity_setleast`; `l4d2_survivor_set_manager`'s existing calls into setleast are not part of this plugin.
 
 ## Translations
 
-left4dead2/addons/sourcemod/translations/l4d2_survivor_identity_manager.phrases.txt
-
-Supports Simplified Chinese (chi), Traditional Chinese (zho), English (en), and Japanese (jp).
-
-## Client Limitations and `l4d2_survivor_identity_manager_setleast_l4d1_home`
-
-- On the client the map is still L4D1, which means L4D1 characters whose index has become 4-7 will not be displayed in the client's Tab bar (because indices 4-7 were originally reserved for the DLC1 Guardian team, and the Guardians are prevented from occupying the client's Tab display).
-- On L4D1 maps, the client's arm model can only be an L4D1 character model; only the server has modified the character read, and the client does not know about it — these are all client-side limitations that a server plugin cannot solve.
-- At the same time, some third-party map scripts use the character index as a criterion. For example, Contra assigns skills to players whose index is 0-3; if the server has modified the character read, the skills that were meant for L4D1 characters would be given to L4D2 characters.
-- Therefore, the `l4d2_survivor_identity_manager_setleast_l4d1_home` cvar must be used with care: if you care about the presentation experience and do not want L4D2 characters to steal the home turf of L4D1 characters on L4D1 maps, you can set `l4d2_survivor_identity_manager_setleast_l4d1_home` to `1` on official maps; in all other cases, setting it to `0` is not recommended.
+`left4dead2/addons/sourcemod/translations/l4d2_survivor_identity_manager.phrases.txt` supports Simplified Chinese (chi), Traditional Chinese (zho), English (en) and Japanese (jp).
 
 ## Video Demo
 

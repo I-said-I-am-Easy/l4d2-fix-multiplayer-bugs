@@ -22,6 +22,18 @@
 
 		}
 
+		"Offsets"
+		{
+			/* 服务器平台：0=Windows，1=Linux。
+			 * 插件直接读取该偏移判断平台，避免部分 Left4DHooks 版本
+			 * L4D_GetServerOS() 返回值异常导致 Linux 误走 Windows 专用签名。 */
+			"OS"
+			{
+				"linux"		"1"
+				"windows"	"0"
+			}
+		}
+
 "Signatures"
 		{
 			/* CTerrorPlayer::SetCharacter(SurvivorCharacterType)
@@ -68,7 +80,8 @@
 			/* CTerrorPlayer::HandleCommand_JoinTeam(int team, SurvivorCharacterType ch, bool)
 			 * 引擎**真正处理** jointeam 的位置（ClientCommand 里通过虚函数调到它）。
 			 * Coop 下尝试 team=3 时，引擎在这里决定最终队伍并可能重选角色。
-			 * 本插件只挂 Pre 做"身份记录"，从不拦截。 */
+			 * 本插件 Pre 用于记录 jointeam 3 身份；需要时提前改写 character 参数
+			 * （返回 ChangedHandled，仍执行原函数），不阻止 jointeam 本身。 */
 			"CTerrorPlayer::HandleCommand_JoinTeam"
 			{
 				"library"	"server"
@@ -190,13 +203,6 @@
 			}
 
 
-			"CTerrorPlayer::OnRevived"
-			{
-				"library"	"server"
-				"linux"		"@_ZN13CTerrorPlayer9OnRevivedEv"
-				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\x57\xFF\xD2\x84\xC0\x0F\x84\x2A\x2A\x2A\x2A\x8B\xCE"
-			}
-
 			"CTerrorPlayer::OnRevivedByDefibrillator"
 			{
 				"library"	"server"
@@ -205,7 +211,7 @@
 			}
 
 			/* CCSPlayer::ChangeTeam(int team)
-			 * 所有队伍变更最终都会经过这里；All_round 也用它拦截玩家分配。
+			 * 所有队伍变更最终都会经过这里。
 			 * Windows 的 CTerrorPlayer::ChangeTeam 内联 ReplaceWithBot，
 			 * 但 NextBotCreatePlayerBot 的 fake client 直接走 CCSPlayer::ChangeTeam。
 			 */

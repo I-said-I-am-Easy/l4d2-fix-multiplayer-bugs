@@ -13,8 +13,7 @@
 //  [Semantics]
 //    1. Player idles (leaves the survivor team) → the newly created bot inherits [that player]'s identity
 //    2. Player takes over a bot → that player inherits [the taken-over bot]'s identity
-//    3. When the engine already set the character correctly, do not change the
-//       character/model, but still sync the Bot name
+//    3. When the engine already set the character correctly, do not change the character/model, but still sync the Bot name
 //
 //  [Why it must be handled "at spawn time"]
 //    A survivor's animation state CTerrorPlayerAnimState is created in the entity constructor from
@@ -32,8 +31,8 @@
 //  [Model record semantics (one-shot)]
 //    ① Player takes over a Bot      → record the taken-over Bot's model → inject it to that player → delete when the handoff ends
 //    ② Player leaves survivor team  → record the player's model        → inject it to the taking-over Bot → delete when the handoff ends
-//    The record is valid for 1 tick: if the server does not create a taking-over Bot (behavior of some multiplayer servers),
-//    the record expires after 1 tick and will not pollute survivors created later.
+//    The record is cleaned up by PopCtx at the end of the handoff/spawn; paths that do not reach PopCtx (such as the defibrillator)
+//    are cleaned up by the PENDING_SAFE_TICKS (ticks) safety window, and never pollute survivors created later.
 //
 //  [Scope binding]
 //    No "validity period/time window" is used. ReplaceWithBot / TakeOverBot internally
@@ -54,7 +53,7 @@
 
 // Safety window (in ticks) for the pending model: only a leak fallback for "a record not consumed by any spawn".
 // The normal path is cleaned up by PopCtx (end of handoff), so allow plenty of time here to accommodate multiple SetCharacter calls.
-#define PENDING_SAFE_TICKS 132    // ≈2 seconds
+#define PENDING_SAFE_TICKS 132    // safety window (ticks, ≈2-4 seconds depending on tickrate)
 
 // jointeam3 record lifetime (in ticks): the engine completes the whole handling within 1 tick
 #define SAVED_VALID_TICKS  1
@@ -78,6 +77,18 @@ static const char g_sCharModels[CHAR_COUNT][] = {
     "models/survivors/survivor_manager.mdl"
 };
 
+// L4D1 lightweight character models (survivor_*_light.mdl); not custom models: recognized/kept, but not learned as custom.
+static const char g_sLightModels[CHAR_COUNT][] = {
+    "",
+    "",
+    "",
+    "",
+    "models/survivors/survivor_namvet_light.mdl",
+    "models/survivors/survivor_teenangst_light.mdl",
+    "models/survivors/survivor_biker_light.mdl",
+    "models/survivors/survivor_manager_light.mdl"
+};
+
 // Detour handles
 Handle            g_hDH_SetCharacterPre      = null;
 Handle            g_hDH_SetCharacterPost     = null;
@@ -99,6 +110,8 @@ bool              g_bSaveDataRestore[MAXPLAYERS + 1];
 bool              g_bPtrHandoff[MAXPLAYERS + 1];
 int               g_iPtrHandoffChar[MAXPLAYERS + 1] = { -1, ... };
 char              g_sPtrHandoffModel[MAXPLAYERS + 1][128];
+char              g_sRestoreModel[MAXPLAYERS + 1][128];   // ModelName from the PlayerSaveData save
+int               g_iRestoreDisplay[MAXPLAYERS + 1] = { -1, ... };
 Handle            g_hSDK_GetRescueSurvivor      = null;    // CSurvivorRescue::GetSurvivor
 int               g_iRescueTarget               = 0;
 int               g_iRescueChar[MAXPLAYERS + 1] = { -1, ... };
@@ -107,17 +120,18 @@ int               g_iRoundRespawnChar[MAXPLAYERS + 1] = { -1, ... };
 char              g_sRoundRespawnModel[MAXPLAYERS + 1][128];
 bool              g_bInputRescue         = false;
 bool              g_bInRoundRespawn      = false;
-Handle            g_hDH_OnRevived        = null;    // CTerrorPlayer::OnRevived
 Handle            g_hDH_OnRevivedByDefib = null;    // OnRevivedByDefibrillator
 
 // ConVars
 ConVar            g_cvEnabled;
 ConVar            g_cvDebug;
 
-// ---- Character index pool: bound directly to the toggle cvar of l4d2_survivor_set_manager ----
-//   Identity_of_l4d2_in_l4d1_map = 1 → the engine uses the L4D2 index pool (0-7)
-//                                               = 0 → use the map mission's survivor_set
+// ---- Character index pool ----
+//   The effective index pool is provided uniformly by the l4d2_survivor_set_manager native;
+//   the mission's raw survivor_set is only used for the l4d1_home rule and logging, and is cached locally per map.
+//   Note: this plugin does not depend on l4d2_survivor_identity_setleast.
 Handle            g_hSDK_GetMissionInfo = null;
+int               g_iMissionSetCache   = 0;    // 0=not read; 1=L4D1; 2=L4D2. Cleared on map change
 
 bool              g_bInTransition       = false;
 bool              g_bPendingTransition  = false;
@@ -144,6 +158,7 @@ int               g_iInjectTotal               = 0;
 // Identity recorded when the player uses jointeam 3 (-1 means no record).
 // The next time this player spawns as a survivor, reuse this character instead of the one the engine gives.
 int               g_iSavedChar[MAXPLAYERS + 1] = { -1, ... };
+bool              g_bBotNameSyncQueued[MAXPLAYERS + 1];   // Bot name sync deferred (merges multiple SetCharacter calls per frame)
 
 // Same as above, records the actual model at that time (empty string = no record)
 char              g_sSavedModel[MAXPLAYERS + 1][128];
@@ -155,16 +170,16 @@ int               g_iSavedTick[MAXPLAYERS + 1];
 float             g_fTakeOverLogAt[MAXPLAYERS + 1];
 float             g_fNoChangeLogAt[MAXPLAYERS + 1];
 
-// Windows CCSPlayer::ChangeTeam fallback.
+// Windows CCSPlayer::ChangeTeam identity fallback.
 // CTerrorPlayer::ChangeTeam only records identities when a player leaves the survivor team;
 // joining survivors is queued from CCSPlayer::ChangeTeam instead.
 bool              g_bIdentityAssignQueued[MAXPLAYERS + 1];
-bool              g_bDirectJoinPending[MAXPLAYERS + 1];    // joining survivors from a non-survivor team
+bool              g_bDirectJoinPending[MAXPLAYERS + 1];    // player/Bot is joining survivors from a non-survivor team
 bool              g_bSkipCTChangeTeamCtx[MAXPLAYERS + 1];  // direct join: do not PushCtx
 
 // Whether the engine has entered the SetCharacter spawn path for this client.
 // Player takeover / replacement Bot / normal Linux spawn set this to true.
-// Windows fake-client creation can bypass the usable SetCharacter new-survivor path.
+// Windows fake-client creation path may skip SetCharacter completely.
 bool              g_bEngineIdentitySet[MAXPLAYERS + 1];
 
 // ★ Pending model (**one-shot**).
@@ -176,7 +191,7 @@ bool              g_bEngineIdentitySet[MAXPLAYERS + 1];
 //   · The record is **not deleted on first use**: the engine calls SetCharacter multiple times within one spawn,
 //     so deletion must wait until the whole spawn sequence ends (PopCtx), otherwise later calls fall back to the default model.
 //   · g_iPendingOwner records "the entity that has consumed this record", ensuring one record is injected only to the target survivor.
-//   · PENDING_SAFE_TICKS is only a leak fallback: if the handoff never reaches PopCtx, the record survives at most about 2 seconds.
+//   · PENDING_SAFE_TICKS is only a leak fallback: if the handoff never reaches PopCtx, the record survives at most about 2-4 seconds (depending on tickrate).
 char              g_sPendingModel[CHAR_COUNT][128];
 int               g_iPendingTick[CHAR_COUNT];
 int               g_iPendingOwner[CHAR_COUNT];
@@ -195,14 +210,19 @@ static const char g_sCharNames[CHAR_COUNT][]        = {
     "Nick", "Rochelle", "Coach", "Ellis", "Bill", "Zoey", "Francis", "Louis"
 };
 
-// Characters already renamed (renamed once per spawn)
-int    g_iRenamedChar[MAXPLAYERS + 1] = { -1, ... };
 bool   g_bBlockUserMsg                = false;
 
 // ---- setleast: new survivor identity decision ----
 ConVar g_cvSetLeast;                                // l4d2_survivor_identity_manager_setleast
 ConVar g_cvSetLeastHome;                            // ..._setleast_l4d1_home
-int    g_iNewChar[MAXPLAYERS + 1] = { -1, ... };    // character decided for this spawn
+
+// ---- Custom survivor models ----
+// g_cvCustomModel[i] is explicit configuration; g_sKnownModels[i] is learned automatically at runtime from actual survivor models.
+// Indices match the display characters: 0=Nick 1=Rochelle 2=Coach 3=Ellis 4=Bill 5=Zoey 6=Francis 7=Louis.
+ConVar g_cvCustomModel[CHAR_COUNT];
+char   g_sConfiguredModels[CHAR_COUNT][128];
+char   g_sKnownModels[CHAR_COUNT][128];
+int    g_iNewChar[MAXPLAYERS + 1] = { -1, ... };    // character already decided for this spawn
 float  g_fNewCharAt[MAXPLAYERS + 1];                // time of decision (seconds)
 
 // Bind timeout: release the reservation when spawning fails, to avoid a permanent lock
@@ -219,7 +239,7 @@ public Plugin myinfo =
     name        = "[L4D2] Survivor Identity Manager",
     author      = "DeepSeek | Easy",
     description = "Survivor identity manager: injects the target identity during spawn, preserving character and model without breaking animations",
-    version     = "1.0.0",
+    version     = "1.1.1",
     url         = ""
 };
 
@@ -248,19 +268,32 @@ public void OnPluginStart()
     // Meanwhile, some third-party map scripts use the character index as a criterion; for example Contra assigns skills to players with indexes 0-3, so if the server changes the character reading, skills meant for L4D1 characters would go to L4D2 characters;
     // So be careful with the l4d2_survivor_identity_manager_setleast_l4d1_home cvar! If you care about the presentation experience and do not want L4D2 characters to take over the home ground of L4D1 characters on L4D1 maps, you can set l4d2_survivor_identity_manager_setleast_l4d1_home to 1 on official maps; in all other cases it is not recommended to set it to 0!
 
+    // Custom model cvars for the 8 characters (empty = auto/default; takes effect after a map change)
+    char cvarName[64];
+    char cvarDesc[256];
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        FormatEx(cvarName, sizeof(cvarName), "l4d2_survivor_identity_manager_model_%d", i);
+        FormatEx(cvarDesc, sizeof(cvarDesc),
+                 "=== Custom survivor model path for character %d(%s) (empty=auto/default, takes effect after a map change) === ",
+                 i, g_sCharNames[i]);
+        g_cvCustomModel[i] = CreateConVar(cvarName, "", cvarDesc, FCVAR_NONE);
+    }
+
     AutoExecConfig(true, "l4d2_survivor_identity_manager");
 
     RegAdminCmd("sm_survivor_identity_status", Cmd_Status, ADMFLAG_ROOT,
-                "View the current status of the survivor identity keeper plugin");
+                "View the current status of the survivor identity manager plugin");
 
     // ★ jointeam identity recording is now done in the Pre of CTerrorPlayer::HandleCommand_JoinTeam:
     //   the command may be rate-limited/dropped outright, so only the moment the engine really handles it is worth recording.
 
     SetupDetours();
 
-    // The "least-repeated character" binding of new survivors is released on death / leaving the survivor team
+    // The "least-duplicated character" binding of new survivors is released on death / leaving the survivor team
     HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
+    HookEvent("round_start_pre_entity", Event_RoundStartPre, EventHookMode_PostNoCopy);
     HookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
     HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
     HookEvent("player_team", Event_PlayerTeam, EventHookMode_PostNoCopy);
@@ -270,10 +303,9 @@ public void OnPluginStart()
 
 public void OnEnabledChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    // Some detours still run while the plugin is disabled but do not record
-    // identity. Before re-enabling, clear the context depth, queue flags, and
-    // engine flags left behind while disabled. Otherwise g_iCtxDepth keeps
-    // growing and later ReplaceWithBot calls are treated as nested and skipped.
+    // Some detours still run while the plugin is disabled but do not record identity;
+    // before re-enabling, clear the context depth, queue flags, and engine flags left behind while disabled,
+    // otherwise g_iCtxDepth keeps growing and later ReplaceWithBot calls are treated as nested and skipped.
     ResetIdentityRuntimeState();
 
     DebugPrint("[IdentityManager] master switch=%d, runtime identity state reset", g_cvEnabled.IntValue);
@@ -292,6 +324,12 @@ void ResetIdentityRuntimeState()
         g_iCtxPendingChar[i] = -1;
     }
 
+    g_bInRoundRespawn = false;
+    g_bInputRescue    = false;
+    g_bInModelSet     = false;
+    g_bBlockUserMsg   = false;
+    g_iRescueTarget   = 0;
+
     for (int i = 0; i <= MaxClients; i++)
     {
         g_bEngineIdentitySet[i]     = false;
@@ -300,6 +338,22 @@ void ResetIdentityRuntimeState()
         g_bSkipCTChangeTeamCtx[i]   = false;
         g_iNewChar[i]               = -1;
         g_fNewCharAt[i]             = 0.0;
+        g_bNeedModel[i]             = false;
+        g_bBotNameSyncQueued[i]     = false;
+        g_bReviveSkip[i]            = false;
+        g_bSaveDataRestore[i]       = false;
+        g_bPtrHandoff[i]            = false;
+        g_iPtrHandoffChar[i]        = -1;
+        g_sPtrHandoffModel[i][0]    = '\0';
+        g_iRescueChar[i]            = -1;
+        g_sRescueModel[i][0]        = '\0';
+        g_iRoundRespawnChar[i]      = -1;
+        g_sRoundRespawnModel[i][0]  = '\0';
+        g_iSavedChar[i]             = -1;
+        g_sSavedModel[i][0]         = '\0';
+        g_iSavedTick[i]             = 0;
+        g_sRestoreModel[i][0]       = '\0';
+        g_iRestoreDisplay[i]        = -1;
     }
 
     for (int i = 0; i < CHAR_COUNT; i++)
@@ -312,7 +366,25 @@ void ResetIdentityRuntimeState()
 
 public void OnMapStart()
 {
-    // Print the character index pool once (each later use re-queries the engine)
+    // Re-read the mission's survivor_set after a map change (cached per map)
+    g_iMissionSetCache = 0;
+
+    // Map change: reset the scope stack that may have unpaired entries, so old contexts do not swallow spawns on the new map
+    g_iCtxDepth = 0;
+    g_iCapturedChar = -1;
+    for (int i = 0; i < CTX_MAX; i++)
+    {
+        g_iCtxSource[i]      = 0;
+        g_iCtxChar[i]        = -1;
+        g_iCtxKind[i]        = CTX_NONE;
+        g_iCtxPendingChar[i] = -1;
+    }
+
+    // After a map change, clear auto-learned custom models and observe/configure them again
+    for (int i = 0; i < CHAR_COUNT; i++)
+        g_sKnownModels[i][0] = '\0';
+
+    // Print the character index pool once
     LogMapSetOnce();
 
     // ★ Must precache: UTIL_SetModel on an uncached model will Error() -> Sys_Error -> crash
@@ -323,16 +395,36 @@ public void OnMapStart()
         PrecacheModel(model, true);
     }
 
+    // Read the 8 custom model cvars and precache them (on first start the cfg may not have run yet; OnConfigsExecuted reads them again)
+    RefreshConfiguredModels(true);
+
     // ★ Map change: release all new-survivor bindings to avoid leftovers across maps
     ReleaseAllNewChar();
 
-    // Map change: clear Windows CCS fallback state
+    // Map change: clear cross-map temporary state (ptr/rescue/round respawn/revive skip etc.)
+    g_bInRoundRespawn = false;
+    g_bInputRescue    = false;
+    g_bInModelSet     = false;
+    g_bBlockUserMsg   = false;
+    g_iRescueTarget   = 0;
+
     for (int i = 0; i <= MaxClients; i++)
     {
-        g_bIdentityAssignQueued[i] = false;
-        g_bDirectJoinPending[i]    = false;
-        g_bSkipCTChangeTeamCtx[i]  = false;
-        g_bEngineIdentitySet[i]    = false;
+        g_bIdentityAssignQueued[i]  = false;
+        g_bDirectJoinPending[i]     = false;
+        g_bSkipCTChangeTeamCtx[i]   = false;
+        g_bEngineIdentitySet[i]     = false;
+        g_bNeedModel[i]             = false;
+        g_bBotNameSyncQueued[i]     = false;
+        g_bReviveSkip[i]            = false;
+        g_bSaveDataRestore[i]       = false;
+        g_bPtrHandoff[i]            = false;
+        g_iPtrHandoffChar[i]        = -1;
+        g_sPtrHandoffModel[i][0]    = '\0';
+        g_iRescueChar[i]            = -1;
+        g_sRescueModel[i][0]        = '\0';
+        g_iRoundRespawnChar[i]      = -1;
+        g_sRoundRespawnModel[i][0]  = '\0';
     }
 
     // ★ Map change: clear all jointeam3 records to avoid leftovers across maps
@@ -341,6 +433,8 @@ public void OnMapStart()
         g_iSavedChar[i]     = -1;
         g_sSavedModel[i][0] = '\0';
         g_iSavedTick[i]     = 0;
+        g_sRestoreModel[i][0] = '\0';
+        g_iRestoreDisplay[i]  = -1;
     }
 
     // After a map change the character-to-model mapping may differ, so clear all pending injection records
@@ -357,8 +451,6 @@ public void OnMapStart()
     g_bInTransition      = g_bPendingTransition;
     g_bPendingTransition = false;
     g_bTransitionCompleted = false;
-    for (int i = 0; i <= MaxClients; i++)
-        g_bSaveDataRestore[i] = false;
 
     if (g_bInTransition)
         DebugPrint("[IdentityManager] Transition entered: InfoChangelevel::ChangeLevelNow (cross-map pre-mark)");
@@ -375,7 +467,10 @@ public void OnMapStart()
  */
 public void OnConfigsExecuted()
 {
-    DebugPrint("[IdentityManager] l4d2_survivor_set_manager current index pool=%d", L4D2_SurvivorSet_GetEffective());
+    // Read the custom model configuration once more after the cfg has run (on first start OnMapStart may precede the cfg)
+    RefreshConfiguredModels(true);
+
+    DebugPrint("[IdentityManager] l4d2_survivor_set_manager current index pool=%d", GetSurvivorSetNow());
 }
 
 public void OnPluginEnd()
@@ -431,8 +526,6 @@ public void OnPluginEnd()
         DHookDisableDetour(g_hDH_TransitionRestore, false, Hook_TransitionRestore_Pre);
         DHookDisableDetour(g_hDH_TransitionRestore, true, Hook_TransitionRestore_Post);
     }
-    if (g_hDH_OnRevived != null)
-        DHookDisableDetour(g_hDH_OnRevived, false, Hook_OnRevived_Pre);
     if (g_hDH_OnRevivedByDefib != null)
         DHookDisableDetour(g_hDH_OnRevivedByDefib, false, Hook_OnRevivedByDefib_Pre);
 }
@@ -486,12 +579,29 @@ void SetupDetours()
         return;
     }
 
+    // ★ Windows thiscall detours must register every parameter precisely with DHookAddParam.
+    //   DHooks uses the parameter count/size to compute how many bytes the callee pops (GetPopSize); when the function returns it
+    //   restores ESP by that size to find the original return address (CHook::GetReturnAddress).
+    //   If one 4-byte parameter is missing, ESP will be off by 4 bytes and the log shows:
+    //     [DHOOKS] FATAL: Failed to find return address of original function...
+    //   then DHooks jumps to NULL (EIP=0) and crashes the server.
+    //   Linux x86 uses caller cleanup (GetPopSize=0), so the same omission only shows up on Windows;
+    //   when modifying/adding hooks, always check the parameter count against the L4D2 source signature; do not delete AddParam as "dead code".
     InitSetDetection(hConf);
 
     // Enable "transition skip" only when CDirector is really in a transition.
     // A newly created map/first load also calls CreateInfo/Restore, so this cannot be decided by the function name alone.
     GameData gd = view_as<GameData>(hConf);
     g_pDirector = gd.GetAddress("CDirector");
+
+    // Platform detection prefers the OS offset from the gamedata (linux=1 / windows=0).
+    // The L4D_GetServerOS return value is wrong on Linux in some Left4DHooks versions,
+    // which would wrongly take the Windows-only signatures; fall back to native detection only when the OS offset is missing.
+    int  osOffset         = gd.GetOffset("OS");
+    bool isWindowsServer  = (osOffset == 0 || osOffset == 1) ? (osOffset == 0) : ServerIsWindows();
+    if (DebugOn())
+        DebugPrint("[IdentityManager] platform detection: %s (OS offset=%d)",
+                      isWindowsServer ? "Windows" : "Linux", osOffset);
     StartPrepSDKCall(SDKCall_Raw);
     if (PrepSDKCall_SetFromConf(hConf, SDKConf_Signature, "CDirector::IsInTransition"))
     {
@@ -529,7 +639,7 @@ void SetupDetours()
         g_hDH_SetCharacterPost = null;
     }
 
-    g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_CBaseEntity, ThisPointer_CBaseEntity);
     if (g_hDH_ReplaceWithBot != null
         && DHookSetFromConf(g_hDH_ReplaceWithBot, hConf, SDKConf_Signature, "CTerrorPlayer::ReplaceWithBot"))
     {
@@ -549,9 +659,9 @@ void SetupDetours()
     //   Linux: ChangeTeam -> ReplaceWithBot
     //   Windows: ChangeTeam directly contains a copy of ReplaceWithBot's code
     // So an extra ChangeTeam hook is mandatory on Windows, otherwise the identity cannot be recorded when a player idles.
-    if (ServerIsWindows())
+    if (isWindowsServer)
     {
-        g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+        g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
         if (g_hDH_ChangeTeam != null
             && DHookSetFromConf(g_hDH_ChangeTeam, hConf, SDKConf_Signature, "CTerrorPlayer::ChangeTeam"))
         {
@@ -572,26 +682,23 @@ void SetupDetours()
     }
 
     // All team changes eventually enter CCSPlayer::ChangeTeam.
-    // NextBotCreatePlayerBot fake clients go directly through this function and may not
-    // enter the new-survivor path that the identity manager can handle.
-    if (ServerIsWindows())
+    // Windows NextBotCreatePlayerBot fake clients may go directly through here without entering SetCharacter;
+    // on Linux it is also the unified entry for direct joins / queued fallback, so both platforms keep this hook.
+    g_hDH_CCSChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
+    if (g_hDH_CCSChangeTeam != null
+        && DHookSetFromConf(g_hDH_CCSChangeTeam, hConf, SDKConf_Signature, "CCSPlayer::ChangeTeam"))
     {
-        g_hDH_CCSChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
-        if (g_hDH_CCSChangeTeam != null
-            && DHookSetFromConf(g_hDH_CCSChangeTeam, hConf, SDKConf_Signature, "CCSPlayer::ChangeTeam"))
-        {
-            DHookAddParam(g_hDH_CCSChangeTeam, HookParamType_Int);
-            if (!DHookEnableDetour(g_hDH_CCSChangeTeam, false, Hook_CCSChangeTeam_Pre))
-                LogError("DHookEnableDetour(CCSPlayer::ChangeTeam, Pre) failed");
-        }
-        else
-        {
-            LogError("Failed to create CCSPlayer::ChangeTeam detour");
-            g_hDH_CCSChangeTeam = null;
-        }
+        DHookAddParam(g_hDH_CCSChangeTeam, HookParamType_Int);
+        if (!DHookEnableDetour(g_hDH_CCSChangeTeam, false, Hook_CCSChangeTeam_Pre))
+            LogError("DHookEnableDetour(CCSPlayer::ChangeTeam, Pre) failed");
+    }
+    else
+    {
+        LogError("Failed to create CCSPlayer::ChangeTeam detour");
+        g_hDH_CCSChangeTeam = null;
     }
 
-    g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_TakeOverBot != null
         && DHookSetFromConf(g_hDH_TakeOverBot, hConf, SDKConf_Signature, "CTerrorPlayer::TakeOverBot"))
     {
@@ -607,7 +714,7 @@ void SetupDetours()
         g_hDH_TakeOverBot = null;
     }
 
-    g_hDH_HandleJoinTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_HandleJoinTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_HandleJoinTeam != null
         && DHookSetFromConf(g_hDH_HandleJoinTeam, hConf, SDKConf_Signature, "CTerrorPlayer::HandleCommand_JoinTeam"))
     {
@@ -636,7 +743,7 @@ void SetupDetours()
         g_hDH_ChangeLevelNow = null;
     }
 
-    // ---- Closet rescue cabinet: exact Pre point for InputRescue ----
+    // ---- Small-room rescue closet: exact Pre point for InputRescue ----
     StartPrepSDKCall(SDKCall_Entity);
     if (PrepSDKCall_SetFromConf(hConf, SDKConf_Signature, "CSurvivorRescue::GetSurvivor"))
     {
@@ -646,10 +753,12 @@ void SetupDetours()
     if (g_hSDK_GetRescueSurvivor == null)
         LogError("Failed to create CSurvivorRescue::GetSurvivor SDKCall");
 
-    g_hDH_InputRescue = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_InputRescue = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_InputRescue != null
         && DHookSetFromConf(g_hDH_InputRescue, hConf, SDKConf_Signature, "CSurvivorRescue::InputRescue"))
     {
+        // InputRescue(inputdata_t &inputdata): one 4-byte reference parameter.
+        // Windows thiscall pops 4 bytes in the callee (ret 4); it must be registered, otherwise the stack is misaligned on return and crashes.
         DHookAddParam(g_hDH_InputRescue, HookParamType_Int);
         if (!DHookEnableDetour(g_hDH_InputRescue, false, Hook_InputRescue_Pre))
             LogError("DHookEnableDetour(InputRescue, Pre) failed");
@@ -741,23 +850,14 @@ void SetupDetours()
         g_hDH_TransitionRestore = null;
     }
 
-    // ---- Revive: normal get-up / defibrillator ----
-    g_hDH_OnRevived = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
-    if (g_hDH_OnRevived != null
-        && DHookSetFromConf(g_hDH_OnRevived, hConf, SDKConf_Signature, "CTerrorPlayer::OnRevived"))
-    {
-        DHookEnableDetour(g_hDH_OnRevived, false, Hook_OnRevived_Pre);
-    }
-    else
-    {
-        LogError("Failed to create CTerrorPlayer::OnRevived detour");
-        g_hDH_OnRevived = null;
-    }
-
+    // ---- Revive: only the defibrillator needs to skip spawn-time identity changes ----
     g_hDH_OnRevivedByDefib = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_OnRevivedByDefib != null
         && DHookSetFromConf(g_hDH_OnRevivedByDefib, hConf, SDKConf_Signature, "CTerrorPlayer::OnRevivedByDefibrillator"))
     {
+        // OnRevivedByDefibrillator(CTerrorPlayer *pSavior, CSurvivorDeathModel *pDeathModel):
+        // two 4-byte pointer parameters. Windows thiscall pops 8 bytes in the callee (ret 8); they must be registered;
+        // omitting them makes DHooks fail to restore ESP on defibrillator revive and jump to NULL, crashing.
         DHookAddParam(g_hDH_OnRevivedByDefib, HookParamType_CBaseEntity);
         DHookAddParam(g_hDH_OnRevivedByDefib, HookParamType_CBaseEntity);
         DHookEnableDetour(g_hDH_OnRevivedByDefib, false, Hook_OnRevivedByDefib_Pre);
@@ -768,7 +868,7 @@ void SetupDetours()
         g_hDH_OnRevivedByDefib = null;
     }
 
-    DebugPrint("[IdentityManager] base detours ready: SetCharacter / ReplaceWithBot / TakeOverBot / JoinTeam / Transition / Revive");
+    DebugPrint("[IdentityManager] base detours ready: SetCharacter / ReplaceWithBot / ChangeTeam / TakeOverBot / JoinTeam / InputRescue / RoundRespawn / Restore / Transition / Defib");
     delete hConf;
 }
 
@@ -808,24 +908,22 @@ void InitSetDetection(Handle hConf)
 /**
  * Read the survivor_set the engine is "currently actually using"
  *
- * ★ Each call re-reads the value; no cross-time cache:
- *   · Engine return value already observed → use the observed value (any plugin that rewrites it will be observed by us)
- *   · Not observed yet                    → fall back to the survivor_set in the map mission
+ * ★ Always read from l4d2_survivor_set_manager's L4D2_SurvivorSet_GetEffective();
+ *   only if that native returns an abnormal value, fall back to the survivor_set in the map mission.
  *
  * Returns: 1 = L4D1 (0-3 = Bill/Zoey/Louis/Francis)
  *          2 = L4D2 (0-7 = Nick...Louis)
  */
 int GetSurvivorSetNow()
 {
-    // ★ Directly bound to the toggle cvar of l4d2_survivor_set_manager:
-    //   On = the engine is forced to use the L4D2 index pool (0-7)
-    ConVar cvar = FindConVar("Identity_of_l4d2_in_l4d1_map");
-    if (cvar != null && cvar.BoolValue)
-        return 2;
+    // ★ Unified source of truth: directly read the current effective index pool of l4d2_survivor_set_manager.
+    //   Do not duplicate cvar + mission checks in this plugin; avoid two diverging rule sets.
+    int effective = L4D2_SurvivorSet_GetEffective();
+    if (effective == 1 || effective == 2)
+        return effective;
 
-    // When off, follow the map mission's original survivor_set
-    int mapSet = ReadMissionSurvivorSet();
-    return (mapSet == 1) ? 1 : 2;
+    // Defensive fallback (normally the native only returns 1 or 2)
+    return (ReadMissionSurvivorSet() == 1) ? 1 : 2;
 }
 
 /**
@@ -837,13 +935,10 @@ void LogMapSetOnce()
         return;
 
     int    set  = GetSurvivorSetNow();
+    int    missionSet = ReadMissionSurvivorSet();
 
-    ConVar cvar = FindConVar("Identity_of_l4d2_in_l4d1_map");
-    char   source[48];
-    if (cvar != null && cvar.BoolValue)
-        strcopy(source, sizeof(source), "cvar=1 (forced L4D2)");
-    else
-        FormatEx(source, sizeof(source), "mission survivor_set=%d", ReadMissionSurvivorSet());
+    char   source[64];
+    FormatEx(source, sizeof(source), "manager_v=%d mission=%d", set, missionSet);
 
     if (set == 1)
         DebugPrint("[IdentityFix] character index pool=L4D1 (0=Bill 1=Zoey 2=Louis 3=Francis) source=%s", source);
@@ -856,6 +951,11 @@ void LogMapSetOnce()
  */
 int ReadMissionSurvivorSet()
 {
+    // The map mission's survivor_set does not change within the same map, so cache it per map;
+    // avoid calling GetMissionInfo + KeyValues::GetInt on every log/character conversion.
+    if (g_iMissionSetCache == 1 || g_iMissionSetCache == 2)
+        return g_iMissionSetCache;
+
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValues_GetInt == null)
         return 2;
 
@@ -863,14 +963,16 @@ int ReadMissionSurvivorSet()
     if (pMissionInfo == Address_Null)
         return 2;
 
-    return SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2);
+    int set = SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2);
+    if (set != 1 && set != 2)
+        set = 2;
+
+    g_iMissionSetCache = set;
+    return set;
 }
 
 /**
- * Register a model as a "pending injection model"
- *
- * Purpose: models recorded by jointeam3, plus other cases that need a one-shot injection.
- * Clear by PopCtx (or the safe window) after the handover/spawn ends.
+ * Clear the pending model registered for a character in this context (only the record consumed by this entity).
  */
 void ClearContextPendingModel(int character, int owner)
 {
@@ -893,6 +995,9 @@ void ClearContextPendingModel(int character, int owner)
     g_iPendingOwner[character]    = 0;
 }
 
+/**
+ * Clear all pending model records consumed by an entity (called on ptr restore).
+ */
 void ClearPendingModelsForOwner(int owner)
 {
     if (owner <= 0)
@@ -917,6 +1022,9 @@ void ClearPendingModelsForOwner(int owner)
     }
 }
 
+/**
+ * Clean pending models older than PENDING_SAFE_TICKS (leak fallback).
+ */
 void CleanupExpiredPendingModels()
 {
     int tick = GetGameTickCount();
@@ -941,6 +1049,12 @@ void CleanupExpiredPendingModels()
     }
 }
 
+/**
+ * Register a model as a "pending injection model" (one-shot).
+ *
+ * Used by: jointeam3 records, handoff capture, defibrillator, rescue closet, RoundRespawn, ptr takeover, etc.
+ * Only the latest entry per character is kept; cleaned up by PopCtx, Frame, or the safety window after handoff/spawn ends.
+ */
 void SeedPendingModel(int character, const char[] model)
 {
     if (character < 0 || character >= CHAR_COUNT)
@@ -1007,10 +1121,204 @@ void DefaultModelForIndex(int index, char[] buf, int maxlen)
 }
 
 // ============================================================================
+//  Custom survivor models
+// ============================================================================
+/**
+ * Ensure the model is precached; if not cached, try PrecacheModel.
+ * Returns false on failure; callers must fall back, never call SetEntityModel directly.
+ */
+bool EnsureModelPrecached(const char[] model)
+{
+    if (model[0] == '\0')
+        return false;
+
+    if (IsModelPrecached(model))
+        return true;
+
+    int index = PrecacheModel(model, true);
+    return (index > 0) || IsModelPrecached(model);
+}
+
+/**
+ * Read and cache the 8 custom model cvars; optionally precache immediately.
+ */
+void RefreshConfiguredModels(bool doPrecache)
+{
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        g_sConfiguredModels[i][0] = '\0';
+
+        if (g_cvCustomModel[i] == null)
+            continue;
+
+        char model[128];
+        g_cvCustomModel[i].GetString(model, sizeof(model));
+        TrimString(model);
+
+        if (model[0] == '\0')
+            continue;
+
+        // Only accept .mdl under models/, reject infected models
+        if (StrContains(model, "models/", false) != 0
+            || StrContains(model, ".mdl", false) == -1
+            || StrContains(model, "models/infected/", false) != -1)
+        {
+            LogError("Character %d(%s) custom model path invalid (must be models/...mdl and not an infected model): \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        // Reject conflicts with other characters' standard/configured models, avoiding character detection and duplicate-count ambiguity
+        bool conflict = false;
+        for (int j = 0; j < CHAR_COUNT; j++)
+        {
+            if (j == i)
+                continue;
+
+            if (strcmp(model, g_sCharModels[j], false) == 0
+                || (g_sLightModels[j][0] != '\0' && strcmp(model, g_sLightModels[j], false) == 0)
+                || (g_sConfiguredModels[j][0] != '\0'
+                    && strcmp(model, g_sConfiguredModels[j], false) == 0))
+            {
+                conflict = true;
+                break;
+            }
+        }
+        if (conflict)
+        {
+            LogError("Character %d(%s) custom model conflicts with another character's model, ignored: \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        if (doPrecache && !EnsureModelPrecached(model))
+        {
+            LogError("Character %d(%s) custom model precache failed, ignored: \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        strcopy(g_sConfiguredModels[i], sizeof(g_sConfiguredModels[]), model);
+    }
+}
+
+/**
+ * Look up the display character index from a model path.
+ * Matches in order: standard models, explicitly configured models, runtime-learned custom models.
+ */
+int CharacterForModel(const char[] model)
+{
+    if (model[0] == '\0')
+        return -1;
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (strcmp(model, g_sCharModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sLightModels[i][0] != '\0'
+            && strcmp(model, g_sLightModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sConfiguredModels[i][0] != '\0'
+            && strcmp(model, g_sConfiguredModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sKnownModels[i][0] != '\0'
+            && strcmp(model, g_sKnownModels[i], false) == 0)
+            return i;
+    }
+
+    return -1;
+}
+
+/**
+ * Whether this is a custom survivor model that may be preserved (non-empty, not infected).
+ */
+bool IsCustomModelCandidate(const char[] model)
+{
+    return (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1);
+}
+
+/**
+ * Learn the "character -> custom model" mapping from actual survivor models.
+ * Explicit cvar configuration takes priority and is never overwritten by auto-learning; standard models are not written to the custom table.
+ */
+void LearnKnownModel(int displayChar, const char[] model)
+{
+    if (displayChar < 0 || displayChar >= CHAR_COUNT || model[0] == '\0')
+        return;
+
+    if (StrContains(model, "models/infected/", false) != -1)
+        return;
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+        return;
+
+    // Standard/light models are engine built-in appearances: do not write them to the custom table, and do not clear previously learned custom mappings
+    // (otherwise showing the default model once would forget the custom model).
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (strcmp(model, g_sCharModels[i], false) == 0)
+            return;
+        if (g_sLightModels[i][0] != '\0' && strcmp(model, g_sLightModels[i], false) == 0)
+            return;
+
+        if (g_sConfiguredModels[i][0] != '\0'
+            && strcmp(model, g_sConfiguredModels[i], false) == 0)
+            return;
+
+        if (g_sKnownModels[i][0] != '\0'
+            && strcmp(model, g_sKnownModels[i], false) == 0)
+            return;
+    }
+
+    strcopy(g_sKnownModels[displayChar], sizeof(g_sKnownModels[]), model);
+
+    if (DebugOn())
+        DebugPrint("[IdentityFix] learned custom character model: character=%d(%s) model=%s",
+                      displayChar, g_sCharNames[displayChar], model);
+}
+/**
+ * Resolve the model a display character should use: explicit config > learned custom > map default model.
+ */
+void ResolveModelForIndex(int displayChar, char[] buf, int maxlen)
+{
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+    {
+        buf[0] = '\0';
+        return;
+    }
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+    {
+        strcopy(buf, maxlen, g_sConfiguredModels[displayChar]);
+        return;
+    }
+
+    if (g_sKnownModels[displayChar][0] != '\0')
+    {
+        strcopy(buf, maxlen, g_sKnownModels[displayChar]);
+        return;
+    }
+
+    DefaultModelForIndex(displayChar, buf, maxlen);
+}
+
+// ============================================================================
 //  Scope stack
 // ============================================================================
 // Injection log dedup: records the "injection target character" already printed last time.
-// Within the same spawn flow the engine calls SetCharacter several times in a row (each time resetting the character to its default),
+// The engine calls SetCharacter several times in a row within the same spawn flow (each time resetting the character to its default),
 // so the injection itself must run every time; the log only needs to print once, otherwise the console gets spammed.
 int  g_iLoggedInject[MAXPLAYERS + 1] = { -1, ... };
 
@@ -1038,7 +1346,7 @@ void PopCtx()
     {
         g_iCtxDepth--;
 
-        // ★ Handover over: drop this pending injection record (one-shot semantics)
+        // ★ Handoff finished: drop this pending injection record (one-shot semantics)
         int pending = g_iCtxPendingChar[g_iCtxDepth];
         if (pending >= 0 && pending < CHAR_COUNT)
         {
@@ -1065,7 +1373,7 @@ void PopCtx()
 }
 
 /**
- * Record the real model currently used by an entity's character (reused later during handover)
+ * Record the real model currently used by an entity's character (reused later during the handoff)
  *
  * Only recorded when the character is valid, the entity is present, and the model is non-empty;
  * this way custom model plugins, L4D1 sets and similar setups keep their original appearance.
@@ -1101,6 +1409,11 @@ void CaptureLiveModel(int ent)
         return;
     }
 
+    // Record the real model and learn the character's custom model mapping
+    int displayChar = ToDisplayChar(character);
+    if (displayChar >= 0 && displayChar < CHAR_COUNT)
+        LearnKnownModel(displayChar, model);
+
     strcopy(g_sPendingModel[character], sizeof(g_sPendingModel[]), model);
     g_iPendingTick[character]  = GetGameTickCount();
     g_iPendingOwner[character] = 0;    // ★ A new record must reset the owner
@@ -1118,8 +1431,11 @@ void CaptureLiveModel(int ent)
 // ============================================================================
 //  Transition / respawn boundaries
 // ============================================================================
-public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_InputRescue_Pre(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     g_bInputRescue  = true;
     g_iRescueTarget = 0;
 
@@ -1138,6 +1454,11 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
         if (target >= 1 && target <= MaxClients && IsClientInGame(target))
         {
             g_iRescueTarget = target;
+
+            // Rescue closet spawns keep the current identity; first clear any stale new-survivor binding.
+            ReleaseNewChar(target);
+            g_bNeedModel[target] = false;
+
             int c           = GetEntProp(target, Prop_Send, "m_survivorCharacter");
             if (c >= 0 && c < CHAR_COUNT)
             {
@@ -1146,7 +1467,10 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
                 char model[128];
                 GetClientModel(target, model, sizeof(model));
                 if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+                {
                     strcopy(g_sRescueModel[target], sizeof(g_sRescueModel[]), model);
+                    LearnKnownModel(ToDisplayChar(c), model);
+                }
             }
 
             DebugPrint("[IdentityManager] InputRescue Pre: rescueEnt=%d target=%d alive=%d char=%d model=%s",
@@ -1156,8 +1480,11 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_InputRescue_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_InputRescue_Post(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     DebugPrint("[IdentityManager] InputRescue Post: rescueEnt=%d target=%d", pThis, g_iRescueTarget);
     if (g_iRescueTarget > 0 && g_iRescueTarget <= MaxClients)
         ClearContextPendingModel(g_iRescueChar[g_iRescueTarget], g_iRescueTarget);
@@ -1208,6 +1535,20 @@ public MRESReturn Hook_SaveDataRestore_Pre(Address pThis, DHookParam hParams)
             SDKCall(g_hSDK_KeyValues_GetString, save, savedModel, sizeof(savedModel), "ModelName", "");
     }
 
+    // Record the saved model: RestoreModelData in PlayerSaveData::Restore only restores models in the native
+    // SurvivorModels list; custom paths need us to restore them after the restore completes.
+    g_sRestoreModel[player][0] = '\0';
+    g_iRestoreDisplay[player]  = -1;
+    if (savedChar >= 0 && savedChar < CHAR_COUNT)
+    {
+        g_iRestoreDisplay[player] = ToDisplayChar(savedChar);
+        if (savedModel[0] != '\0' && StrContains(savedModel, "models/infected/", false) == -1)
+        {
+            strcopy(g_sRestoreModel[player], sizeof(g_sRestoreModel[]), savedModel);
+            LearnKnownModel(g_iRestoreDisplay[player], savedModel);
+        }
+    }
+
     DebugPrint("[IdentityManager] PlayerSaveData::Restore Pre: player=%d ptr=%d current char=%d ptr.char=%d ptr.model=%s",
                   player, view_as<int>(save),
                   GetEntProp(player, Prop_Send, "m_survivorCharacter"),
@@ -1237,22 +1578,98 @@ public void Frame_ClearSaveDataRestore(int client)
     if (client < 1 || client > MaxClients || !IsClientInGame(client))
         return;
 
+    bool wasHandoff = g_bPtrHandoff[client];
+
     g_bSaveDataRestore[client]    = false;
     g_bPtrHandoff[client]         = false;
     g_iPtrHandoffChar[client]     = -1;
     g_sPtrHandoffModel[client][0] = '\0';
 
+    // Takeover during transition: Post's handoff logic already applied the model for the takeover target, so do not override it with the saved model.
+    // Normal save restore / non-first-map wipe restore: restore the configured/saved/learned custom model.
+    if (!wasHandoff)
+        ApplyRestoredModel(client);
+
+    g_sRestoreModel[client][0] = '\0';
+    g_iRestoreDisplay[client]  = -1;
+
     if (DebugOn())
         DebugPrint("[IdentityManager] ptr clear: ent=%d", client);
 }
 
-public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
+/**
+ * Restore the model after the save restore completes (without changing the character).
+ * Priority: explicit configured model > saved ModelName (when the character matches) > learned custom model.
+ */
+void ApplyRestoredModel(int client)
+{
+    if (!Enabled() || client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    if (GetClientTeam(client) != 2)
+        return;
+
+    int character = GetEntProp(client, Prop_Send, "m_survivorCharacter");
+    if (character < 0 || character >= CHAR_COUNT)
+        return;
+
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        displayChar = character;
+
+    char wantModel[128];
+    wantModel[0] = '\0';
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sConfiguredModels[displayChar]);
+    }
+    else if (g_iRestoreDisplay[client] == displayChar && g_sRestoreModel[client][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sRestoreModel[client]);
+    }
+    else if (g_sKnownModels[displayChar][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sKnownModels[displayChar]);
+    }
+
+    if (wantModel[0] == '\0')
+        return;
+
+    char current[128];
+    GetClientModel(client, current, sizeof(current));
+    if (strcmp(current, wantModel, false) == 0)
+        return;
+
+    if (!EnsureModelPrecached(wantModel))
+        return;
+
+    g_bInModelSet = true;
+    SetEntityModel(client, wantModel);
+    g_bInModelSet = false;
+
+    if (DebugOn())
+        DebugPrint("[IdentityManager] model restored after save restore: ent=%d char=%d model=%s", client, character, wantModel);
+}
+
+public MRESReturn Hook_RoundRespawn_Pre(int pThis)
 {
     g_bInRoundRespawn = true;
+
+    if (pThis >= 1 && pThis <= MaxClients)
+    {
+        g_iRoundRespawnChar[pThis]     = -1;
+        g_sRoundRespawnModel[pThis][0] = '\0';
+    }
 
     if (pThis >= 1 && pThis <= MaxClients && IsClientInGame(pThis)
         && GetClientTeam(pThis) == 2)
     {
+        // ★ Wipe restart keeps the current identity: clear the new-survivor binding left by the previous round,
+        //   otherwise Post would change the character back to the previous round's least-duplicated pick using the stale g_iNewChar.
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+
         int c = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
         if (c >= 0 && c < CHAR_COUNT)
         {
@@ -1261,7 +1678,10 @@ public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
             char model[128];
             GetClientModel(pThis, model, sizeof(model));
             if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+            {
                 strcopy(g_sRoundRespawnModel[pThis], sizeof(g_sRoundRespawnModel[]), model);
+                LearnKnownModel(ToDisplayChar(c), model);
+            }
 
             DebugPrint("[IdentityManager] RoundRespawn Pre: ent=%d saved identity=%d(%s) model=%s",
                           pThis, c, g_sCharNames[c], g_sRoundRespawnModel[pThis]);
@@ -1270,12 +1690,17 @@ public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_RoundRespawn_Post(int pThis, DHookParam hParams)
+public MRESReturn Hook_RoundRespawn_Post(int pThis)
 {
     DebugPrint("[IdentityManager] RoundRespawn Post: ent=%d", pThis);
-    ClearContextPendingModel(g_iRoundRespawnChar[pThis], pThis);
+
+    if (pThis >= 1 && pThis <= MaxClients)
+    {
+        ClearContextPendingModel(g_iRoundRespawnChar[pThis], pThis);
+        RequestFrame(Frame_ClearRoundRespawn, pThis);
+    }
+
     g_bInRoundRespawn = false;
-    RequestFrame(Frame_ClearRoundRespawn, pThis);
     return MRES_Ignored;
 }
 
@@ -1289,7 +1714,7 @@ public void Frame_ClearRoundRespawn(int target)
     }
 }
 
-public MRESReturn Hook_ChangeLevelNow_Post()
+public MRESReturn Hook_ChangeLevelNow_Post(Address pThis)
 {
     g_bPendingTransition = true;
     DebugPrint("[IdentityManager] Transition pre-mark: InfoChangelevel::ChangeLevelNow");
@@ -1365,26 +1790,36 @@ public MRESReturn Hook_TransitionRestore_Post()
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_OnRevived_Pre(int pThis, DHookParam hParams)
-{
-    if (!Enabled() || pThis < 1 || pThis > MaxClients)
-        return MRES_Ignored;
-
-    CleanupExpiredPendingModels();
-
-    // A normal incapped-standup is only a state change; no player/spawn is recreated.
-    // g_bReviveSkip must never be set here, or it will pollute the next real spawn.
-    DebugPrint("[IdentityManager] Normal revive: ent=%d no player spawn, identity skip not set", pThis);
-    return MRES_Ignored;
-}
-
 public MRESReturn Hook_OnRevivedByDefib_Pre(int pThis, DHookParam hParams)
 {
     if (!Enabled() || pThis < 1 || pThis > MaxClients)
         return MRES_Ignored;
 
     CleanupExpiredPendingModels();
+    // Defibrillator Spawn must keep the current identity; first clear any stale new-survivor binding.
+    ReleaseNewChar(pThis);
+    g_bNeedModel[pThis] = false;
+
+    // Record the current model: Spawn may reset a custom/light model to the default model; Post restores it via pending.
+    int c = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
+    if (c >= 0 && c < CHAR_COUNT)
+    {
+        char model[128];
+        GetClientModel(pThis, model, sizeof(model));
+        if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+        {
+            LearnKnownModel(ToDisplayChar(c), model);
+            SeedPendingModel(c, model);
+            g_bNeedModel[pThis] = true;
+        }
+    }
+
     g_bReviveSkip[pThis] = true;
+
+    // OnRevivedByDefibrillator spawns synchronously to complete the spawn; clear the skip flag on the next frame as a fallback,
+    // so g_bReviveSkip does not linger forever if the player_spawn event has an invalid userid.
+    RequestFrame(Frame_ClearReviveSkip, pThis);
+
     DebugPrint("[IdentityManager] Defib revive: ent=%d, skip the next identity change", pThis);
     return MRES_Ignored;
 }
@@ -1401,7 +1836,7 @@ public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookReturn hReturn, DHookP
     }
 
     // ★ Only handle real human players.
-    //   ReplaceWithBot is also triggered on the bot itself (a side effect of the engine's internal flow);
+    //   ReplaceWithBot is also triggered on the bot itself (a side effect of the engine's internal flow),
     //   at that point the bot's m_survivorCharacter is often a valid value, and if it were recorded as
     //   "the identity the next newly spawned survivor should use", it would make unrelated survivors
     //   created later turn into the same character (duplicate characters).
@@ -1432,6 +1867,22 @@ public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookReturn hReturn, DHookP
     //   "the identity the next newly spawned survivor should use" would pollute unrelated survivors created later.
     if (g_iCtxDepth > 0)
     {
+        int top = g_iCtxDepth - 1;
+
+        // Windows ChangeTeam Pre may push CTX_BOT_ONLY for the same player first;
+        // if ReplaceWithBot is not inlined in this build, we enter nested here.
+        // In that case copy the top-level context to pair with Post; do not push CTX_NONE, or the handoff identity/model would be swallowed.
+        if (g_iCtxKind[top] == CTX_BOT_ONLY && g_iCtxSource[top] == pThis
+            && g_iCtxChar[top] >= 0 && g_iCtxChar[top] < CHAR_COUNT)
+        {
+            PushCtx(g_iCtxSource[top], g_iCtxChar[top], CTX_BOT_ONLY);
+
+            if (DebugOn())
+                DebugPrint("[IdentityFix] ReplaceWithBot: client=%d matched ChangeTeam handoff context, copying context (stack depth=%d)",
+                              pThis, g_iCtxDepth);
+            return MRES_Ignored;
+        }
+
         if (DebugOn())
             DebugPrint("[IdentityFix] ReplaceWithBot: client=%d nested call (stack depth=%d), not recording",
                           pThis, g_iCtxDepth);
@@ -1475,9 +1926,9 @@ public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHook
 }
 
 // ============================================================================
-//  ChangeTeam: the inline ReplaceWithBot entry point on Windows
+//  ChangeTeam: Windows inline ReplaceWithBot entry
 // ============================================================================
-public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookParam hParams)
 {
     if (!Enabled())
         return MRES_Ignored;
@@ -1493,8 +1944,8 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
 
     g_bSkipCTChangeTeamCtx[pThis] = false;
 
-    // Direct survivor join: mark it and do not PushCtx. Otherwise SetCharacter
-    // runs inside CTX_NONE and is silently skipped.
+    // Direct survivor join: mark it and do not PushCtx.
+    // Otherwise SetCharacter runs inside CTX_NONE and is silently skipped.
     if (!IsFakeClient(pThis) && targetTeam == 2 && oldTeam != 2)
     {
         g_bDirectJoinPending[pThis]   = true;
@@ -1504,8 +1955,8 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
 
     // Fake clients do not record identity here and must not PushCtx.
     // Windows NextBotCreatePlayerBot enters TakeOverBot / ChangeTeam as a fake client;
-    // an unpaired PushCtx would permanently raise g_iCtxDepth and make later
-    // SetCharacter calls silently return at CTX_NONE.
+    // if these paths PushCtx without a matching Post,
+    // g_iCtxDepth would be permanently raised, and later SetCharacter calls would be silently swallowed by CTX_NONE.
     if (IsFakeClient(pThis))
         return MRES_Ignored;
 
@@ -1521,12 +1972,8 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
         return MRES_Ignored;
     }
 
-    // jointeam3 is already recorded by HandleCommand_JoinTeam, so avoid duplicates.
-    if (g_iSavedChar[pThis] >= 0)
-    {
-        PushCtx(0, -1, CTX_NONE);
-        return MRES_Ignored;
-    }
+    // Note: the jointeam3 return identity record (g_iSavedChar) and the "leave and replace with Bot" here are two different things.
+    // Even with a return record, we must still build the handoff context for the replaced-out Bot, otherwise the custom model would be lost.
 
     int character = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
     if (character < 0 || character >= CHAR_COUNT)
@@ -1548,8 +1995,11 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     // Matches the direct-join Pre branch: no PushCtx was performed.
     if (pThis >= 1 && pThis <= MaxClients && g_bSkipCTChangeTeamCtx[pThis])
     {
@@ -1566,8 +2016,8 @@ public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookPara
 }
 
 /**
- * Queue a next-frame identity check after a Windows CCSPlayer::ChangeTeam.
- * The actual decision is made in Frame_ApplyIdentityAssignment.
+ * When the Windows inline ChangeTeam / fake client initialization did not go through SetCharacter,
+ * assign identity and model once on the next frame after the team change completes.
  */
 void QueueIdentityAssignment(int client)
 {
@@ -1582,13 +2032,17 @@ void QueueIdentityAssignment(int client)
     if (DebugOn())
         DebugPrint("[IdentityFix] QueueIdentityAssignment: client=%d", client);
 
-    RequestFrame(Frame_ApplyIdentityAssignment, GetClientUserId(client));
+    // Pass the entity index directly: GetClientUserId can be 0 for some fake clients.
+    RequestFrame(Frame_ApplyIdentityAssignment, client);
 }
 
 /**
  * All team changes eventually enter CCSPlayer::ChangeTeam.
- * All_round's DynamicDetour may prevent this plugin's Post from running,
- * so queue directly from Pre instead.
+ * Windows NextBotCreatePlayerBot fake clients only take this path,
+ * never entering CTerrorPlayer::ChangeTeam, and not necessarily entering SetCharacter.
+ *
+ * Queue the next-frame check directly from Pre; do not rely on Post, because other plugins may also
+ * intercept the same function with DynamicDetour.
  */
 public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
 {
@@ -1613,9 +2067,8 @@ public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-public void Frame_ApplyIdentityAssignment(int userid)
+public void Frame_ApplyIdentityAssignment(int client)
 {
-    int client = GetClientOfUserId(userid);
     if (client < 1 || client > MaxClients)
         return;
 
@@ -1631,43 +2084,90 @@ public void Frame_ApplyIdentityAssignment(int userid)
     if (!Enabled() || !IsClientInGame(client) || GetClientTeam(client) != 2)
         return;
 
-    // The engine already entered the SetCharacter spawn path: do not overwrite.
-    if (g_iNewChar[client] >= 0 || g_bEngineIdentitySet[client])
+    // Transition / handoff scope / jointeam3 record/restore contexts: handled by their own dedicated logic; the fallback must not overwrite.
+    if (g_bInTransition || IsInTransition() || g_iCtxDepth > 0 || g_iSavedChar[client] >= 0)
         return;
 
-    // Transition / restore / revive own their identity handling.
+    // The engine has already entered the SetCharacter spawn path: do not overwrite with the fallback.
+    // Includes: normal Linux spawn, player taking over a Bot, Bot taking over after a player leaves.
+    if (g_bEngineIdentitySet[client])
+        return;
+
+    // Identity in these contexts is owned by transition/restore/revive logic and must not be rewritten here.
     if (g_bSaveDataRestore[client] || g_bPtrHandoff[client])
         return;
     if (g_bInRoundRespawn || g_bReviveSkip[client] || g_bInputRescue)
         return;
 
+    // Early injection already decided the character, but the engine did not enter SetCharacter:
+    // do not change the character property (to avoid rebuilding animations after spawn); only fill model/name for the decided character.
+    if (g_iNewChar[client] >= 0)
+    {
+        int displayChar  = g_iNewChar[client];
+        int engineChar   = ToEngineChar(displayChar);
+        g_bNeedModel[client] = false;
+
+        char model[128];
+        ResolveModelForIndex(displayChar, model, sizeof(model));
+
+        if (!EnsureModelPrecached(model))
+        {
+            DefaultModelForIndex(displayChar, model, sizeof(model));
+            if (!EnsureModelPrecached(model))
+            {
+                SyncBotNameToCharacter(client, engineChar);
+                return;
+            }
+        }
+
+        char current[128];
+        GetClientModel(client, current, sizeof(current));
+        if (strcmp(current, model, false) != 0)
+        {
+            g_bInModelSet = true;
+            SetEntityModel(client, model);
+            g_bInModelSet = false;
+        }
+
+        SyncBotNameToCharacter(client, engineChar);
+        return;
+    }
+
     int chosen = LeastCharFor(client);
     if (chosen < 0 || chosen >= CHAR_COUNT)
         return;
+
+    char model[128];
+    ResolveModelForIndex(chosen, model, sizeof(model));
+    if (!EnsureModelPrecached(model))
+    {
+        DefaultModelForIndex(chosen, model, sizeof(model));
+        if (!EnsureModelPrecached(model))
+            return;
+    }
 
     g_iNewChar[client]   = chosen;
     g_fNewCharAt[client] = GetGameTime();
 
     int engineChar = ToEngineChar(chosen);
-    SetEntProp(client, Prop_Send, "m_survivorCharacter", engineChar, 2);
-
-    char model[128];
-    DefaultModelForIndex(chosen, model, sizeof(model));
+    SetEntProp(client, Prop_Send, "m_survivorCharacter", engineChar);
 
     g_bInModelSet = true;
     SetEntityModel(client, model);
     g_bInModelSet = false;
 
-    RenameBotToCharacter(client, chosen);
+    // Decide whether renaming is needed by the actual name, avoiding userinfo updates even when the name is already correct.
+    SyncBotNameToCharacter(client, engineChar);
 
     if (DebugOn())
     {
         char name[32];
         CharNameForIndex(chosen, name, sizeof(name));
-        DebugPrint("[IdentityFix] ChangeTeamPost assigned a new survivor: ent=%d fake=%d least-duplicated character %d(%s)",
+        DebugPrint("[IdentityFix] Frame_Apply assigned a new survivor: ent=%d fake=%d least-duplicated character %d(%s)",
                       client, IsFakeClient(client) ? 1 : 0, chosen, name);
     }
 }
+
 
 // ============================================================================
 //  TakeOverBot: player takes over a bot → player inherits the taken-over bot's identity
@@ -1708,6 +2208,97 @@ int FindTakeOverTargetBot(int client)
     return 0;
 }
 
+/**
+ * Find the target Bot for "a spectating player takes over after the Bot dies".
+ *
+ * In the source, SurvivorBot::Event_Killed: if the Bot has a spectator, it first switches the Bot to spectator,
+ * then directly calls humanSpectator->HandleCommand_JoinTeam(TEAM_SURVIVOR, deadCharacter),
+ * bypassing CTerrorPlayer::TakeOverBot. At that point the dead Bot's m_humanSpectatorUserID
+ * still points to that player, and the Bot is no longer on the survivor team / is dead.
+ *
+ * @return client index of the dead reserved Bot; 0 if none
+ */
+int FindDeadTakeoverBot(int client)
+{
+    int userid = GetClientUserId(client);
+    if (userid <= 0)
+        return 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == client || !IsClientInGame(i) || !IsFakeClient(i))
+            continue;
+
+        if (GetEntProp(i, Prop_Send, "m_humanSpectatorUserID") != userid)
+            continue;
+
+        // Takeover of a normal living Bot is handled by the TakeOverBot context; only match dead/left-team Bots here
+        if (GetClientTeam(i) == 2 && IsPlayerAlive(i))
+            continue;
+
+        int c = GetEntProp(i, Prop_Send, "m_survivorCharacter");
+        if (c >= 0 && c < CHAR_COUNT)
+            return i;
+    }
+
+    return 0;
+}
+
+/**
+ * Spectating player takes over a dead Bot: inherit the dead Bot's character and model, avoiding being treated as a "brand-new spawn" and changed to the least-duplicated character.
+ */
+void PreserveDeadBotTakeover(int client)
+{
+    if (!Enabled() || client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    if (IsFakeClient(client) || GetClientTeam(client) == 2)
+        return;
+
+    if (g_iCtxDepth > 0 || g_iSavedChar[client] >= 0)
+        return;
+
+    if (g_bInTransition || IsInTransition() || g_bSaveDataRestore[client]
+        || g_bInRoundRespawn || g_bInputRescue || g_bReviveSkip[client])
+        return;
+
+    int target = FindDeadTakeoverBot(client);
+    if (target <= 0)
+        return;
+
+    int character = GetEntProp(target, Prop_Send, "m_survivorCharacter");
+    if (character < 0 || character >= CHAR_COUNT)
+        return;
+
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        return;
+
+    char model[128];
+    GetClientModel(target, model, sizeof(model));
+
+    // Clear the old binding and enter the following SetCharacter flow with the target Bot's identity
+    ReleaseNewChar(client);
+    g_iNewChar[client]   = displayChar;
+    g_fNewCharAt[client] = GetGameTime();
+    g_bNeedModel[client] = true;
+
+    if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+    {
+        LearnKnownModel(displayChar, model);
+        SeedPendingModel(character, model);
+    }
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(displayChar, name, sizeof(name));
+        DebugPrint("[IdentityFix] Spectating player takes over dead Bot: ent=%d inheriting Bot=%d identity=%d(%s) model=%s",
+                      client, target, displayChar, name,
+                      (model[0] != '\0') ? model : "(none)");
+    }
+}
+
 public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
     if (!Enabled())
@@ -1720,9 +2311,8 @@ public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookPara
     }
 
     // Windows NextBotCreatePlayerBot makes fake clients enter TakeOverBot.
-    // This is not a real player takeover; do not PushCtx here, otherwise an
-    // unpaired Post would permanently raise the context stack and cause later
-    // SetCharacter calls to be silently skipped at CTX_NONE.
+    // This is not a real player takeover; do not PushCtx here, otherwise an unpaired Post would
+    // permanently raise the context stack and cause later SetCharacter calls to be silently skipped at CTX_NONE.
     if (IsFakeClient(pThis))
         return MRES_Ignored;
 
@@ -1787,6 +2377,9 @@ public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookPara
 
 public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     // Matches the fake-client branch in Pre: no PushCtx was performed.
     if (pThis >= 1 && pThis <= MaxClients && IsFakeClient(pThis))
         return MRES_Ignored;
@@ -1806,16 +2399,20 @@ public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookPar
  *   · No pending jointeam3 record (handled earlier)
  *   · The player is currently on the survivor team
  *
- * Uses the same rules as l4d2_survivor_identity_setleast:
+ * This plugin decides the character during spawn using similar rules; l4d2_survivor_identity_setleast still independently handles
+ * the runtime sm_setleast; the two take effect on their own and do not call each other:
  *   Env 1  L4D2 map                              -> 0,1,2,3,4,5,6,7
  *   Env 2  L4D1 map (character pool unmodified)  -> 7,6,5,4,3,2,1,0
  *   Env 3  L4D1 map (character pool set to L4D2) -> 0,1,2,3,4,5,6,7
  *   l4d1_home=1 and the map is originally L4D1   -> 4,5,6,7,0,1,2,3
+ *
+ * @return  true = the SetCharacter character parameter was modified via DHookSetParam;
+ *          the caller must return MRES_ChangedOverride for the parameter change to take effect.
  */
-void DecideNewSurvivor(int client, DHookParam hParams)
+bool DecideNewSurvivor(int client, DHookParam hParams)
 {
     if (g_cvSetLeast == null || !g_cvSetLeast.BoolValue)
-        return;
+        return false;
 
     // First clean up timed-out/stale bindings so a failed spawn doesn't permanently occupy a character
     CleanupNewCharBindings();
@@ -1837,16 +2434,18 @@ void DecideNewSurvivor(int client, DHookParam hParams)
 
     int displayChar = g_iNewChar[client];
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
-        return;
+        return false;
 
     int engineChar = ToEngineChar(displayChar);
     int current    = hParams.Get(1);
+    bool changed   = false;
 
     // ★ The engine calls SetCharacter several times during one spawn (each call resets the character),
     //   so as long as it hasn't been released, set it back to our decided identity every time.
     if (current != engineChar)
     {
         DHookSetParam(hParams, 1, engineChar);
+        changed = true;
         g_iInjectTotal++;
 
         if (DebugOn())
@@ -1859,12 +2458,13 @@ void DecideNewSurvivor(int client, DHookParam hParams)
     }
 
     // No longer pre-seed the default model: SetCharacter Post completes it via DefaultModelForIndex.
-    // Pre-seeding would leave an unconsumed pending entry on the newborn path.
+    // Pre-seeding would leave an unconsumed pending entry on the new-survivor path.
     g_bNeedModel[client] = true;
+    return changed;
 }
 
 /**
- * Rename the Bot so its name matches the character (same approach as setleast)
+ * Rename the Bot so its name matches the character.
  */
 void RenameBotToCharacter(int client, int displayChar)
 {
@@ -1877,29 +2477,86 @@ void RenameBotToCharacter(int client, int displayChar)
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
         return;
 
-    g_bBlockUserMsg = true;
-    SetClientInfo(client, "name", g_sCharNames[displayChar]);
-    g_bBlockUserMsg        = false;
+    char wantName[32];
+    CharNameForIndex(displayChar, wantName, sizeof(wantName));
 
-    g_iRenamedChar[client] = displayChar;
+    if (DebugOn())
+    {
+        char oldName[64];
+        GetClientName(client, oldName, sizeof(oldName));
+        DebugPrint("[IdentityFix] Bot rename: ent=%d \"%s\" -> \"%s\"",
+                      client, oldName, wantName);
+    }
+
+    g_bBlockUserMsg = true;
+    SetClientInfo(client, "name", wantName);
+    g_bBlockUserMsg        = false;
 }
 
 /**
- * Sync a Bot's name after its final character is known.
- * Do not gate this on g_iNewChar: idle replacement and ptr restore can
- * produce a correct character while g_iNewChar is still -1.
+ * Queue a "next-frame name check" for a Bot.
+ * The engine calls SetCharacter several times in the same spawn and may temporarily set the name back to the old character;
+ * one per-client flag merges all requests in this frame, and the name is corrected once on the next frame for the final character.
  */
-void SyncBotNameToCharacter(int client, int engineChar)
+void RequestBotNameSync(int client)
 {
-    if (!IsFakeClient(client))
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (g_bBotNameSyncQueued[client])
+        return;
+
+    g_bBotNameSyncQueued[client] = true;
+    RequestFrame(Frame_SyncBotName, client);
+}
+
+/**
+ * Check the Bot's actual name once on the next frame; rename only if it does not match.
+ * The two SetCharacter calls in the same spawn and player_spawn merge into this one check.
+ */
+public void Frame_SyncBotName(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    g_bBotNameSyncQueued[client] = false;
+
+    if (!Enabled() || !IsClientInGame(client) || !IsFakeClient(client) || GetClientTeam(client) != 2)
+        return;
+
+    int engineChar = GetEntProp(client, Prop_Send, "m_survivorCharacter");
+    if (engineChar < 0 || engineChar >= CHAR_COUNT)
         return;
 
     int displayChar = ToDisplayChar(engineChar);
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
         return;
 
-    if (g_iRenamedChar[client] != displayChar)
-        RenameBotToCharacter(client, displayChar);
+    char wantName[32];
+    CharNameForIndex(displayChar, wantName, sizeof(wantName));
+
+    char currentName[64];
+    if (GetClientName(client, currentName, sizeof(currentName))
+        && strcmp(currentName, wantName, false) == 0)
+        return;
+
+    RenameBotToCharacter(client, displayChar);
+}
+
+/**
+ * Bot name sync entry: only queue the next-frame check, do not rename immediately here.
+ * This way multiple SetCharacter calls in one spawn trigger only one actual rename.
+ */
+void SyncBotNameToCharacter(int client, int engineChar)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || !IsFakeClient(client))
+        return;
+
+    int displayChar = ToDisplayChar(engineChar);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        return;
+
+    RequestBotNameSync(client);
 }
 
 /**
@@ -1930,9 +2587,8 @@ void ReleaseNewChar(int client)
     if (client < 1 || client > MaxClients)
         return;
 
-    g_iNewChar[client]     = -1;
-    g_fNewCharAt[client]   = 0.0;
-    g_iRenamedChar[client] = -1;
+    g_iNewChar[client]   = -1;
+    g_fNewCharAt[client] = 0.0;
 }
 
 void ReleaseAllNewChar()
@@ -1977,17 +2633,25 @@ void CleanupNewCharBindings()
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
-    if (client <= 0 || !g_bReviveSkip[client])
+    if (client <= 0 || client > MaxClients)
         return;
 
-    // Clear on the next frame after the revive spawn event completes; no timer window is used.
-    RequestFrame(Frame_ClearReviveSkip, GetClientUserId(client));
+    // After the spawn completes, queue one next-frame Bot name check: multiple SetCharacter calls
+    // and the player_spawn event in the same spawn merge into one rename.
+    if (IsFakeClient(client))
+        RequestBotNameSync(client);
+
+    if (!g_bReviveSkip[client])
+        return;
+
+    // Clear on the next frame after the revive spawn event completes; pass the entity index directly, avoiding
+    // Frame failing to find the client when GetClientUserId is 0 for some fake clients, leaving the skip flag forever.
+    RequestFrame(Frame_ClearReviveSkip, client);
 }
 
-public void Frame_ClearReviveSkip(int userid)
+public void Frame_ClearReviveSkip(int client)
 {
-    int client = GetClientOfUserId(userid);
-    if (client > 0)
+    if (client > 0 && client <= MaxClients)
         g_bReviveSkip[client] = false;
 }
 
@@ -2015,12 +2679,48 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 }
 
 /**
+ * Clear the previous round's new-survivor bindings before a round restart (including wipe restart).
+ * A wipe restart keeps the current identity via RoundRespawn; a stale g_iNewChar would overwrite it in Post,
+ * showing up as Bots changing from Bill/Zoey/Francis/Louis to Rochelle/Coach/Ellis.
+ */
+public void Event_RoundStartPre(Event event, const char[] name, bool dontBroadcast)
+{
+    // A round restart must not carry the previous round's scope stack / jointeam3 records into the new spawn
+    g_iCtxDepth = 0;
+    g_iCapturedChar = -1;
+    for (int i = 0; i < CTX_MAX; i++)
+    {
+        g_iCtxSource[i]      = 0;
+        g_iCtxChar[i]        = -1;
+        g_iCtxKind[i]        = CTX_NONE;
+        g_iCtxPendingChar[i] = -1;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        ReleaseNewChar(i);
+        g_bNeedModel[i] = false;
+        g_bBotNameSyncQueued[i] = false;
+        g_iSavedChar[i]     = -1;
+        g_sSavedModel[i][0] = '\0';
+        g_iSavedTick[i]     = 0;
+    }
+
+    if (DebugOn())
+        DebugPrint("[IdentityManager] round_start_pre_entity: cleared the previous round's new-survivor bindings");
+}
+
+/**
  * Compute the character (display/model index) assigned to client
  */
 int LeastCharFor(int client)
 {
     int  least[CHAR_COUNT];
+    int  counted[MAXPLAYERS + 1];
     char model[128];
+
+    for (int c = 0; c <= MaxClients; c++)
+        counted[c] = -1;
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2029,27 +2729,28 @@ int LeastCharFor(int client)
 
         GetClientModel(i, model, sizeof(model));
 
-        int idx = -1;
-        for (int m = 0; m < CHAR_COUNT; m++)
-        {
-            if (strcmp(model, g_sCharModels[m], false) == 0)
-            {
-                idx = m;
-                break;
-            }
-        }
+        // Standard/light models, explicitly configured models, and runtime-learned models are all recognized
+        int idx = CharacterForModel(model);
 
         if (idx < 0)
         {
+            // Currently injecting and the model has not yet changed to the target model: leave it to the reservation count below, so one player does not occupy two characters.
+            if (g_iNewChar[i] >= 0)
+                continue;
+
+            // For an unknown model, fall back to the engine character index; under the L4D1 index pool the engine only writes 0-3,
+            // so it must be mapped to the display index (4-7) first, otherwise least[] would count the wrong character slot.
             idx = GetEntProp(i, Prop_Send, "m_survivorCharacter");
             if (idx < 0 || idx >= CHAR_COUNT)
                 continue;
+            idx = ToDisplayChar(idx);
         }
 
+        counted[i] = idx;
         least[idx]++;
     }
 
-    // ★ Characters currently being injected for other clients also count as "1 already occupied"
+    // ★ Characters currently being injected for other clients also count as "1 already occupied"; each client is counted only once
     for (int i = 1; i <= MaxClients; i++)
     {
         if (i == client || g_iNewChar[i] < 0)
@@ -2059,11 +2760,10 @@ int LeastCharFor(int client)
         if (reserved < 0 || reserved >= CHAR_COUNT)
             continue;
 
-        // If this client's actual model is already this character, it was counted above, so don't add it twice
-        char m[128];
-        GetClientModel(i, m, sizeof(m));
-        if (strcmp(m, g_sCharModels[reserved], false) != 0)
-            least[reserved]++;
+        if (counted[i] == reserved)
+            continue;
+
+        least[reserved]++;
     }
 
     int order[CHAR_COUNT];
@@ -2090,7 +2790,7 @@ int LeastCharFor(int client)
  */
 void BuildLeastOrder(int[] order)
 {
-    int  effective = L4D2_SurvivorSet_GetEffective();    // 1=L4D1 / 2=L4D2
+    int  effective = GetSurvivorSetNow();    // 1=L4D1 / 2=L4D2
     bool home      = (g_cvSetLeastHome != null && g_cvSetLeastHome.BoolValue)
              && (effective == 2)
              && (ReadMissionSurvivorSet() == 1);
@@ -2129,7 +2829,7 @@ void BuildLeastOrder(int[] order)
  */
 int ToEngineChar(int ch)
 {
-    if (L4D2_SurvivorSet_GetEffective() != 1)
+    if (GetSurvivorSetNow() != 1)
         return ch;
 
     switch (ch)
@@ -2144,12 +2844,14 @@ int ToEngineChar(int ch)
 }
 
 /**
- * Engine-internal character index -> display/model index.
- * Under the L4D1 pool the engine only writes 0-3; map them back to 4-7.
+ * Engine-internal character index -> display/model index
+ *
+ * Under the L4D1 index pool the engine only writes 0-3, which must be mapped back to 4-7 for display;
+ * the L4D2 pool is used as-is.
  */
 int ToDisplayChar(int ch)
 {
-    if (L4D2_SurvivorSet_GetEffective() != 1)
+    if (GetSurvivorSetNow() != 1)
         return ch;
 
     switch (ch)
@@ -2313,16 +3015,14 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
     if (g_iCtxDepth <= 0)
     {
         // Not in any "handoff/jointeam3" scope → this is a brand-new survivor spawn
-        DecideNewSurvivor(pThis, hParams);
-        return MRES_Ignored;
+        return DecideNewSurvivor(pThis, hParams) ? MRES_ChangedOverride : MRES_Ignored;
     }
 
     // ★ Entity already determined to be a "new survivor": even if other handoff contexts
     //   exist at this moment, keep reasserting the identity until spawning completes (otherwise the engine's later calls will set it back).
     if (g_iNewChar[pThis] >= 0)
     {
-        DecideNewSurvivor(pThis, hParams);
-        return MRES_Ignored;
+        return DecideNewSurvivor(pThis, hParams) ? MRES_ChangedOverride : MRES_Ignored;
     }
 
     int top  = g_iCtxDepth - 1;
@@ -2399,8 +3099,8 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     if (!IsClientInGame(pThis) || GetClientTeam(pThis) != 2)
         return MRES_Ignored;
 
-    // The engine entered SetCharacter: this survivor already went through the
-    // normal identity spawn path. The CCS collision fallback must not overwrite it.
+    // The engine has entered SetCharacter: this survivor's identity flow has been handled by the engine/handoff.
+    // Later ChangeTeam/Frame fallbacks must not treat it as a "new survivor without an identity" again.
     g_bEngineIdentitySet[pThis] = true;
 
     // During ptr restore: the engine writes character/model from the save data, so Post cannot fall back to g_iNewChar either.
@@ -2422,7 +3122,7 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
 
         if (currentChar != handoffChar)
         {
-            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", handoffChar, 1);
+            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", handoffChar);
             if (DebugOn())
                 DebugPrint("[IdentityManager] Takeover during ptr restore Post fallback: ent=%d %d -> %d(%s)",
                               pThis, currentChar, handoffChar, g_sCharNames[handoffChar]);
@@ -2447,13 +3147,22 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     // ★ Final check: the character stored by the engine must be the identity we decided for the "new survivor".
     //   The engine may call SetCharacter several times within this frame, and the last one need not honor the Pre rewrite,
     //   so force one more write-back in Post (this is the safety net; a normal Pre already covers it).
-    if (g_iNewChar[pThis] >= 0)
+    //   ★ However, the following contexts are already handled by dedicated identity logic and must not be overwritten by a stale g_iNewChar:
+    //     wipe/round restart (RoundRespawn), rescue closet, defibrillator, ptr restore, transition, jointeam3, handoff scope.
+    if (g_iNewChar[pThis] >= 0
+        && !g_bInRoundRespawn
+        && !g_bInputRescue
+        && !g_bSaveDataRestore[pThis]
+        && !g_bReviveSkip[pThis]
+        && !g_bInTransition
+        && g_iCtxDepth <= 0
+        && g_iSavedChar[pThis] < 0)
     {
         int wantEngine = ToEngineChar(g_iNewChar[pThis]);
 
         if (character != wantEngine)
         {
-            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", wantEngine, 1);
+            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", wantEngine);
 
             if (DebugOn())
             {
@@ -2468,10 +3177,14 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     }
 
     // ★ Target model priority:
-    //   ① The model captured by this handoff (only allowed to be injected into the "target survivor"; removed only when the handoff ends)
-    //   ② Otherwise, only when the character really was injected this time, complete the appearance with **the default model for this map's index pool**
+    //   ① Explicitly configured custom model cvar
+    //   ② Model captured by this handoff (only allowed to be injected into the "target survivor"; removed only when the handoff ends)
+    //   ③ The current model already belongs to the target character (standard/custom/learned) → keep it and learn it
+    //   ④ Learned custom model / default model for this map
     char wantModel[128];
     bool fromPending = false;
+    char modelSource[48];
+    modelSource[0] = '\0';
 
     if (g_iPendingTick[character] >= 0)
     {
@@ -2497,7 +3210,7 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
 
             char name[32];
             CharNameForIndex(character, name, sizeof(name));
-            DebugPrint("[IdentityFix] pending model unusable (expired or not this entity): character=%d(%s) age_ticks=%d owner=%d",
+            DebugPrint("[IdentityFix] pending model unusable (expired or not this entity): character=%d(%s) tick age=%d owner=%d",
                           character, name, age, g_iPendingOwner[character]);
         }
 
@@ -2510,15 +3223,58 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
         }
     }
 
-    if (!fromPending)
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        displayChar = character;
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
     {
-        if (!injected)
+        // Explicit configuration has the highest priority: the player explicitly specified this character's model
+        strcopy(wantModel, sizeof(wantModel), g_sConfiguredModels[displayChar]);
+        strcopy(modelSource, sizeof(modelSource), "from custom model config");
+    }
+    else if (fromPending)
+    {
+        LearnKnownModel(displayChar, wantModel);
+        strcopy(modelSource, sizeof(modelSource), "from handoff record");
+    }
+    else
+    {
+        char currentNow[128];
+        GetClientModel(pThis, currentNow, sizeof(currentNow));
+
+        int currentDisplay = CharacterForModel(currentNow);
+        bool currentIsTarget = (currentDisplay == displayChar)
+                            || (currentDisplay < 0 && IsCustomModelCandidate(currentNow));
+        bool currentIsDefaultTarget = (strcmp(currentNow, g_sCharModels[displayChar], false) == 0);
+
+        // Case 1: the current model already is the target character's model (custom/light/standard).
+        // But if a custom model was already learned for this character and the engine only gave the default model this time, prefer the learned custom model.
+        if (currentIsTarget && !(currentIsDefaultTarget && g_sKnownModels[displayChar][0] != '\0'))
+        {
+            strcopy(wantModel, sizeof(wantModel), currentNow);
+            LearnKnownModel(displayChar, currentNow);
+            strcopy(modelSource, sizeof(modelSource),
+                    (currentDisplay == displayChar) ? "model already belongs to target character" : "keeping custom model");
+        }
+        // Case 2: a custom model was learned for this character, and this is an injected spawn (or the current model is already the target default) -> apply it.
+        else if (g_sKnownModels[displayChar][0] != '\0' && (injected || currentIsTarget))
+        {
+            strcopy(wantModel, sizeof(wantModel), g_sKnownModels[displayChar]);
+            strcopy(modelSource, sizeof(modelSource), "from learned custom model");
+        }
+        // Case 3: not injected and the current model has nothing worth keeping -> leave it as-is, only sync the name.
+        else if (!injected)
         {
             SyncBotNameToCharacter(pThis, character);
             return MRES_Ignored;
         }
-
-        DefaultModelForIndex(character, wantModel, sizeof(wantModel));
+        // Case 4: default model
+        else
+        {
+            ResolveModelForIndex(displayChar, wantModel, sizeof(wantModel));
+            strcopy(modelSource, sizeof(modelSource), "default model");
+        }
     }
 
     // When the model already is the target model, write nothing (but still log, to help diagnose)
@@ -2526,28 +3282,41 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     GetClientModel(pThis, current, sizeof(current));
     if (strcmp(current, wantModel, false) == 0)
     {
-        if (DebugOn() && g_iLoggedNoChange[pThis] != 100 + character)
+        if (DebugOn() && g_iLoggedNoChange[pThis] != 100 + displayChar)
         {
-            g_iLoggedNoChange[pThis] = 100 + character;
+            g_iLoggedNoChange[pThis] = 100 + displayChar;
 
             char name[32];
             CharNameForIndex(character, name, sizeof(name));
 
             DebugPrint("[IdentityFix] model already correct, not modifying: ent=%d char=%d(%s) model=%s (%s)",
-                          pThis, character, name, current,
-                          fromPending ? "from handoff record" : "default model");
+                          pThis, character, name, current, modelSource);
         }
 
         SyncBotNameToCharacter(pThis, character);
         return MRES_Ignored;
     }
 
+    // Fall back to the default model when the custom/learned model is unusable; never call SetEntityModel directly with an uncached model
+    if (!EnsureModelPrecached(wantModel))
+    {
+        DefaultModelForIndex(displayChar, wantModel, sizeof(wantModel));
+        if (!EnsureModelPrecached(wantModel))
+        {
+            SyncBotNameToCharacter(pThis, character);
+            return MRES_Ignored;
+        }
+
+        strcopy(modelSource, sizeof(modelSource), "default model (fallback)");
+        if (strcmp(current, wantModel, false) == 0)
+        {
+            SyncBotNameToCharacter(pThis, character);
+            return MRES_Ignored;
+        }
+    }
+
     g_bInModelSet = true;
-
-    // Fallback precache, to avoid UTIL_SetModel calling Error() because the model is not cached
-    PrecacheModel(wantModel, true);
     SetEntityModel(pThis, wantModel);
-
     g_bInModelSet = false;
 
     if (DebugOn())
@@ -2557,13 +3326,167 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
         GetClientModel(pThis, after, sizeof(after));
         CharNameForIndex(character, name, sizeof(name));
         DebugPrint("[IdentityFix] filling in model: ent=%d char=%d(%s) model=%s (%s)",
-                      pThis, character, name, after,
-                      fromPending ? "from handoff record" : "default model");
+                      pThis, character, name, after, modelSource);
     }
 
     SyncBotNameToCharacter(pThis, character);
 
     return MRES_Ignored;
+}
+
+/**
+ * Decide the character early in HandleCommand_JoinTeam Pre and write it into the character parameter.
+ * On most paths the engine's ChooseSurvivorCharacter -> SetModel -> SetCharacter picks the correct character/default model/name
+ * on the first try, reducing later SetCharacter Post fallback corrections.
+ * Exception: in L4D1 home mode (effective=2 and mission=1), the engine candidate table for team 2
+ * only enumerates 0-3, so characters 4-7 cannot take effect at the parameter layer; keep g_iNewChar and let SetCharacter Pre inject.
+ *
+ * Covers: new Bot, ReplaceWithBot, TakeOverBot, ptr takeover.
+ * Real-player direct join (ignoreTeamLimit=false, including jointeam3 rejoin), transition/rescue closet/
+ * round respawn/defibrillator still use their own dedicated hooks, to avoid changing the engine's full-team fallback behavior.
+ *
+ * @return true = parameters were modified; the caller should return MRES_ChangedHandled,
+ *          to apply the parameter change while keeping HandleCommand_JoinTeam's original bool return value.
+ */
+bool TryEarlyInjectJoinTeam(int pThis, DHookParam hParams)
+{
+    if (!Enabled() || hParams == null)
+        return false;
+
+    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
+        return false;
+
+    // When already on the survivor team, HandleCommand_JoinTeam returns immediately; do not interfere.
+    if (GetClientTeam(pThis) == 2)
+        return false;
+
+    int current = hParams.Get(2);
+
+    // ★ Real-player direct join (ignoreTeamLimit=false) does not change the character early at the parameter layer:
+    //   modifying the character parameter makes the engine enter the "explicit character choice" branch, which may change the full-team fallback behavior,
+    //   and may even leave an invalid g_iNewChar binding when the team is full and JoinTeam finally returns false.
+    //   Real-player direct join is still handled by SetCharacter Pre; the early injection below only covers:
+    //     · Bot spawn/replacement (fake client)
+    //     · player takeover / transition-restore takeover (SurvivorReplacement::Restore passes ignoreTeamLimit=true)
+    bool isFakeClient  = IsFakeClient(pThis);
+    bool ignoreLimit   = (hParams.Get(3) != 0);
+    if (!isFakeClient && !ignoreLimit)
+        return false;
+
+    // ① Takeover during ptr restore: the takeover identity takes priority and must be handled before the transition skip.
+    if (g_bSaveDataRestore[pThis] && g_bPtrHandoff[pThis] && g_iPtrHandoffChar[pThis] >= 0)
+    {
+        int want = g_iPtrHandoffChar[pThis];
+        if (want < 0 || want >= CHAR_COUNT || current == want)
+            return false;
+
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+        DHookSetParam(hParams, 2, want);
+
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(want, name, sizeof(name));
+            DebugPrint("[IdentityFix] early injection (ptr takeover): ent=%d identity=%d(%s) (original param=%d)",
+                          pThis, want, name, current);
+        }
+        return true;
+    }
+
+    // ② Transition, save restore, round respawn, rescue closet, defibrillator: use their own dedicated paths; do not change early.
+    if (g_bInTransition || IsInTransition() || g_bSaveDataRestore[pThis]
+        || g_bInRoundRespawn || g_bInputRescue || g_bReviveSkip[pThis])
+        return false;
+
+    // ③ Handoff scope: inject into the target entity matching the taken-over Bot / initiator.
+    if (g_iCtxDepth > 0)
+    {
+        int top  = g_iCtxDepth - 1;
+        int kind = g_iCtxKind[top];
+        int want = g_iCtxChar[top];
+
+        if (kind == CTX_NONE || want < 0 || want >= CHAR_COUNT)
+            return false;
+
+        if (kind == CTX_BOT_ONLY && !IsFakeClient(pThis))
+            return false;
+        if (kind == CTX_SOURCE_ONLY && pThis != g_iCtxSource[top])
+            return false;
+
+        // The target entity enters a handoff spawn: clear any new-survivor binding it may have left over from the previous round.
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+
+        if (current == want)
+            return false;
+
+        DHookSetParam(hParams, 2, want);
+
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(want, name, sizeof(name));
+            DebugPrint("[IdentityFix] early injection (handoff): ent=%d identity=%d(%s) (original param=%d)",
+                          pThis, want, name, current);
+        }
+        return true;
+    }
+
+    // ④ Brand-new spawn: decide the least-duplicated character right here.
+    //     Clear any stale old binding so the old g_iNewChar is not carried into this spawn.
+    ReleaseNewChar(pThis);
+    g_bNeedModel[pThis] = false;
+
+    if (g_cvSetLeast == null || !g_cvSetLeast.BoolValue)
+        return false;
+
+    CleanupNewCharBindings();
+
+    int chosen = LeastCharFor(pThis);
+    if (chosen < 0 || chosen >= CHAR_COUNT)
+        return false;
+
+    g_iNewChar[pThis]   = chosen;
+    g_fNewCharAt[pThis] = GetGameTime();
+    g_bNeedModel[pThis] = true;
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(chosen, name, sizeof(name));
+        DebugPrint("[IdentityFix] early least-duplicated character decision: ent=%d %d(%s)", pThis, chosen, name);
+    }
+
+    int want = ToEngineChar(chosen);
+
+    // L4D1 home mode: the engine's UnusedSurvivorCharacter still only enumerates 0-3 for team 2,
+    // so 4-7 as a character parameter will not be accepted by ChooseSurvivorCharacter;
+    // keep the g_iNewChar decision and let SetCharacter Pre rewrite it directly.
+    if (want >= 4 && want <= 7 && GetSurvivorSetNow() == 2 && ReadMissionSurvivorSet() == 1)
+    {
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(chosen, name, sizeof(name));
+            DebugPrint("[IdentityFix] L4D1 home character %d(%s) deferred to SetCharacter Pre injection", chosen, name);
+        }
+        return false;
+    }
+
+    if (current == want)
+        return false;
+
+    DHookSetParam(hParams, 2, want);
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(chosen, name, sizeof(name));
+        DebugPrint("[IdentityFix] early injection (HandleCommand_JoinTeam): ent=%d character=%d(%s) (original param=%d)",
+                      pThis, chosen, name, current);
+    }
+    return true;
 }
 
 // ============================================================================
@@ -2600,8 +3523,8 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
 
     int team = hParams.Get(1);
 
-    // On Windows ChangeTeam/SetCharacter can run before CCSPlayer::ChangeTeam Pre.
-    // Mark a direct survivor join when the engine actually handles jointeam 2.
+    // On Windows, ChangeTeam/SetCharacter may run before CCSPlayer::ChangeTeam
+    // Pre; register a direct survivor join when the engine actually handles jointeam.
     if (team == 2)
     {
         if (pThis >= 1 && pThis <= MaxClients && IsClientInGame(pThis)
@@ -2610,8 +3533,16 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
             g_bDirectJoinPending[pThis] = true;
             if (DebugOn())
                 DebugPrint("[IdentityFix] direct survivor join: ent=%d (pre-SetCharacter registration)", pThis);
+
+            // Spectating player takes over directly after the Bot dies: this does not go through TakeOverBot, so lock the dead Bot's identity/model in advance.
+            PreserveDeadBotTakeover(pThis);
         }
-        return MRES_Ignored;
+
+        // Even earlier injection: before the engine's ChooseSurvivorCharacter / SetModel / SetCharacter,
+        // write the target character into HandleCommand_JoinTeam's character parameter.
+        // HandleCommand_JoinTeam returns bool: use ChangedHandled to apply the parameter change,
+        // while keeping the engine's original return value (do not use ChangedOverride, or the return value would be overwritten).
+        return TryEarlyInjectJoinTeam(pThis, hParams) ? MRES_ChangedHandled : MRES_Ignored;
     }
 
     // Only care about "attempting to join the infected"
@@ -2690,11 +3621,24 @@ public void OnClientDisconnect(int client)
     g_iSavedChar[client]     = -1;
     g_sSavedModel[client][0] = '\0';
     g_iSavedTick[client]     = 0;
+    g_sRestoreModel[client][0] = '\0';
+    g_iRestoreDisplay[client]  = -1;
 
-    g_bIdentityAssignQueued[client] = false;
-    g_bDirectJoinPending[client]    = false;
-    g_bSkipCTChangeTeamCtx[client]  = false;
-    g_bEngineIdentitySet[client]    = false;
+    g_bIdentityAssignQueued[client]  = false;
+    g_bDirectJoinPending[client]     = false;
+    g_bSkipCTChangeTeamCtx[client]   = false;
+    g_bEngineIdentitySet[client]     = false;
+    g_bNeedModel[client]             = false;
+    g_bBotNameSyncQueued[client]     = false;
+    g_bReviveSkip[client]            = false;
+    g_bSaveDataRestore[client]       = false;
+    g_bPtrHandoff[client]            = false;
+    g_iPtrHandoffChar[client]        = -1;
+    g_sPtrHandoffModel[client][0]    = '\0';
+    g_iRescueChar[client]            = -1;
+    g_sRescueModel[client][0]        = '\0';
+    g_iRoundRespawnChar[client]      = -1;
+    g_sRoundRespawnModel[client][0]  = '\0';
 
     // Clear this client's new-survivor binding, so a reused client slot does not carry an identity over.
     ReleaseNewChar(client);

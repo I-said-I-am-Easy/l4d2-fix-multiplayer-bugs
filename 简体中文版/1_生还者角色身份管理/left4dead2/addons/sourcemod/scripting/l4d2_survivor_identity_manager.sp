@@ -31,8 +31,8 @@
 //  【模型记录语义（一次性）】
 //    ① 玩家接管 Bot      → 记录被接管 Bot 的模型 → 注入给该玩家 → 交接结束即删除
 //    ② 玩家离开生还者阵营 → 记录玩家的模型       → 注入给承接 Bot → 交接结束即删除
-//    记录带 1 帧有效期：若服务器没有创建承接 Bot（部分多人服行为），
-//    记录会在 1 帧后失效，不会污染之后新建的生还者。
+//    记录在交接/出生结束时由 PopCtx 清理；未走到 PopCtx 的路径（如除颤器）
+//    由 PENDING_SAFE_TICKS（帧）安全窗口兜底清理，不会污染之后新建的生还者。
 //
 //  【作用域绑定】
 //    不使用任何"有效期/时间窗口"。ReplaceWithBot / TakeOverBot 内部会
@@ -53,7 +53,7 @@
 
 // 待注入模型的安全窗口（帧）：仅用于"记录没被任何出生消费"时的泄漏兜底。
 // 正常路径由 PopCtx（交接结束）清理，所以这里给足时间，兼容多次 SetCharacter。
-#define PENDING_SAFE_TICKS 132    // ≈2 秒
+#define PENDING_SAFE_TICKS 132    // 安全窗口（帧，≈2~4 秒，取决于 tickrate）
 
 // jointeam3 记录的寿命（帧）：引擎在 1 帧内就会完成整个处理
 #define SAVED_VALID_TICKS  1
@@ -77,6 +77,18 @@ static const char g_sCharModels[CHAR_COUNT][] = {
     "models/survivors/survivor_manager.mdl"
 };
 
+// L4D1 角色的轻量模型（survivor_*_light.mdl）；不是自定义模型，识别/保留但不当成自定义学习。
+static const char g_sLightModels[CHAR_COUNT][] = {
+    "",
+    "",
+    "",
+    "",
+    "models/survivors/survivor_namvet_light.mdl",
+    "models/survivors/survivor_teenangst_light.mdl",
+    "models/survivors/survivor_biker_light.mdl",
+    "models/survivors/survivor_manager_light.mdl"
+};
+
 // Detour 句柄
 Handle            g_hDH_SetCharacterPre      = null;
 Handle            g_hDH_SetCharacterPost     = null;
@@ -98,6 +110,8 @@ bool              g_bSaveDataRestore[MAXPLAYERS + 1];
 bool              g_bPtrHandoff[MAXPLAYERS + 1];
 int               g_iPtrHandoffChar[MAXPLAYERS + 1] = { -1, ... };
 char              g_sPtrHandoffModel[MAXPLAYERS + 1][128];
+char              g_sRestoreModel[MAXPLAYERS + 1][128];   // PlayerSaveData 存档里的 ModelName
+int               g_iRestoreDisplay[MAXPLAYERS + 1] = { -1, ... };
 Handle            g_hSDK_GetRescueSurvivor      = null;    // CSurvivorRescue::GetSurvivor
 int               g_iRescueTarget               = 0;
 int               g_iRescueChar[MAXPLAYERS + 1] = { -1, ... };
@@ -106,17 +120,18 @@ int               g_iRoundRespawnChar[MAXPLAYERS + 1] = { -1, ... };
 char              g_sRoundRespawnModel[MAXPLAYERS + 1][128];
 bool              g_bInputRescue         = false;
 bool              g_bInRoundRespawn      = false;
-Handle            g_hDH_OnRevived        = null;    // CTerrorPlayer::OnRevived
 Handle            g_hDH_OnRevivedByDefib = null;    // OnRevivedByDefibrillator
 
-// ConVar 相关
+// ConVars
 ConVar            g_cvEnabled;
 ConVar            g_cvDebug;
 
-// ---- 角色索引池：直接绑定 l4d2_survivor_set_manager 的开关 cvar ----
-//   Identity_of_l4d2_in_l4d1_map = 1 → 引擎使用二代索引池（0-7）
-//                                               = 0 → 使用地图 mission 的 survivor_set
+// ---- 角色索引池 ----
+//   有效索引池统一由 l4d2_survivor_set_manager 的 native 提供；
+//   mission 原始 survivor_set 仅用于 l4d1_home 规则和日志，本地按地图缓存。
+//   注意：本插件不依赖 l4d2_survivor_identity_setleast。
 Handle            g_hSDK_GetMissionInfo = null;
+int               g_iMissionSetCache   = 0;    // 0=未读取；1=一代；2=二代。换图时清空
 
 bool              g_bInTransition       = false;
 bool              g_bPendingTransition  = false;
@@ -143,6 +158,7 @@ int               g_iInjectTotal               = 0;
 // 玩家使用 jointeam 3 时记录的身份（-1 表示没有记录）。
 // 下一次该玩家以生还者身份出生时沿用这个角色，而不是引擎给的那个。
 int               g_iSavedChar[MAXPLAYERS + 1] = { -1, ... };
+bool              g_bBotNameSyncQueued[MAXPLAYERS + 1];   // Bot 名字延后同步（每帧合并多次 SetCharacter）
 
 // 同上，记录当时的真实模型（空串 = 没记录）
 char              g_sSavedModel[MAXPLAYERS + 1][128];
@@ -175,7 +191,7 @@ bool              g_bEngineIdentitySet[MAXPLAYERS + 1];
 //   · 记录**不在第一次使用时删除**：引擎会在一次出生里多次调用 SetCharacter，
 //     必须等整段出生结束（PopCtx）再删除，否则后续调用会退回默认模型。
 //   · g_iPendingOwner 记录"已消费该记录的实体"，保证同一份记录只注入给目标生还者。
-//   · PENDING_SAFE_TICKS 只是泄漏兜底：交接没走到 PopCtx 时最多存活约 2 秒。
+//   · PENDING_SAFE_TICKS 只是泄漏兜底：交接没走到 PopCtx 时最多存活约 2~4 秒（取决于 tickrate）。
 char              g_sPendingModel[CHAR_COUNT][128];
 int               g_iPendingTick[CHAR_COUNT];
 int               g_iPendingOwner[CHAR_COUNT];
@@ -194,13 +210,18 @@ static const char g_sCharNames[CHAR_COUNT][]        = {
     "Nick", "Rochelle", "Coach", "Ellis", "Bill", "Zoey", "Francis", "Louis"
 };
 
-// 已改过名的角色（每条出生只改一次）
-int    g_iRenamedChar[MAXPLAYERS + 1] = { -1, ... };
 bool   g_bBlockUserMsg                = false;
 
 // ---- setleast：新生还者身份决定 ----
 ConVar g_cvSetLeast;                                // l4d2_survivor_identity_manager_setleast
 ConVar g_cvSetLeastHome;                            // ..._setleast_l4d1_home
+
+// ---- 自定义生还者模型 ----
+// g_cvCustomModel[i] 显式配置；g_sKnownModels[i] 运行时从实际生还者模型自动学习。
+// 索引与显示角色一致：0=Nick 1=Rochelle 2=Coach 3=Ellis 4=Bill 5=Zoey 6=Francis 7=Louis。
+ConVar g_cvCustomModel[CHAR_COUNT];
+char   g_sConfiguredModels[CHAR_COUNT][128];
+char   g_sKnownModels[CHAR_COUNT][128];
 int    g_iNewChar[MAXPLAYERS + 1] = { -1, ... };    // 本次出生已决定的角色
 float  g_fNewCharAt[MAXPLAYERS + 1];                // 决定时刻（秒）
 
@@ -218,7 +239,7 @@ public Plugin myinfo =
     name        = "[L4D2] 生还者角色身份管理",
     author      = "DeepSeek | Easy",
     description = "生还者角色身份管理：在出生期注入目标身份，保持角色与模型且不破坏动画",
-    version     = "1.0.0",
+    version     = "1.1.1",
     url         = ""
 };
 
@@ -247,10 +268,22 @@ public void OnPluginStart()
     // 同时有一些三方地图的脚本会使用角色索引做判据，例如魂斗罗，这张地图会给索引为0-3的玩家分配技能，如果服务器修改了角色读取，本来给L4D1角色的技能就会给到L4D2角色；
     // 因此l4d2_survivor_identity_manager_setleast_l4d1_home这项cvar要慎重！如果你比较在乎演出体验，不希望二代角色在一代地图占据掉一代角色的主场，你可以在官方地图将l4d2_survivor_identity_manager_setleast_l4d1_home设置为1；除此之外的情况，都不建议设置为0！
 
+    // 8 个角色的自定义模型 cvar（留空 = 自动/默认；换图后生效）
+    char cvarName[64];
+    char cvarDesc[256];
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        FormatEx(cvarName, sizeof(cvarName), "l4d2_survivor_identity_manager_model_%d", i);
+        FormatEx(cvarDesc, sizeof(cvarDesc),
+                 "=== 角色 %d(%s) 的自定义生还者模型路径（留空=自动/默认，换图后生效） === ",
+                 i, g_sCharNames[i]);
+        g_cvCustomModel[i] = CreateConVar(cvarName, "", cvarDesc, FCVAR_NONE);
+    }
+
     AutoExecConfig(true, "l4d2_survivor_identity_manager");
 
     RegAdminCmd("sm_survivor_identity_status", Cmd_Status, ADMFLAG_ROOT,
-                "查看生还者身份保持插件的当前状态");
+                "查看生还者角色身份管理插件的当前状态");
 
     // ★ jointeam 的身份记录改在 CTerrorPlayer::HandleCommand_JoinTeam 的 Pre 里做：
     //   命令可能被限流/直接丢弃，只有引擎真正处理的那一刻才值得记录。
@@ -260,6 +293,7 @@ public void OnPluginStart()
     // 新生还者的"最少重复角色"绑定，在死亡 / 离开生还者时释放
     HookUserMessage(GetUserMessageId("SayText2"), umSayText2, true);
 
+    HookEvent("round_start_pre_entity", Event_RoundStartPre, EventHookMode_PostNoCopy);
     HookEvent("player_death", Event_PlayerDeath, EventHookMode_PostNoCopy);
     HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
     HookEvent("player_team", Event_PlayerTeam, EventHookMode_PostNoCopy);
@@ -290,6 +324,12 @@ void ResetIdentityRuntimeState()
         g_iCtxPendingChar[i] = -1;
     }
 
+    g_bInRoundRespawn = false;
+    g_bInputRescue    = false;
+    g_bInModelSet     = false;
+    g_bBlockUserMsg   = false;
+    g_iRescueTarget   = 0;
+
     for (int i = 0; i <= MaxClients; i++)
     {
         g_bEngineIdentitySet[i]     = false;
@@ -298,6 +338,22 @@ void ResetIdentityRuntimeState()
         g_bSkipCTChangeTeamCtx[i]   = false;
         g_iNewChar[i]               = -1;
         g_fNewCharAt[i]             = 0.0;
+        g_bNeedModel[i]             = false;
+        g_bBotNameSyncQueued[i]     = false;
+        g_bReviveSkip[i]            = false;
+        g_bSaveDataRestore[i]       = false;
+        g_bPtrHandoff[i]            = false;
+        g_iPtrHandoffChar[i]        = -1;
+        g_sPtrHandoffModel[i][0]    = '\0';
+        g_iRescueChar[i]            = -1;
+        g_sRescueModel[i][0]        = '\0';
+        g_iRoundRespawnChar[i]      = -1;
+        g_sRoundRespawnModel[i][0]  = '\0';
+        g_iSavedChar[i]             = -1;
+        g_sSavedModel[i][0]         = '\0';
+        g_iSavedTick[i]             = 0;
+        g_sRestoreModel[i][0]       = '\0';
+        g_iRestoreDisplay[i]        = -1;
     }
 
     for (int i = 0; i < CHAR_COUNT; i++)
@@ -310,7 +366,25 @@ void ResetIdentityRuntimeState()
 
 public void OnMapStart()
 {
-    // 打印一次角色索引池（此后每次使用会重新查询引擎）
+    // 换图后重新读取 mission 的 survivor_set（同图内缓存）
+    g_iMissionSetCache = 0;
+
+    // 换图：重置可能未成对弹出的作用域栈，避免旧上下文吞掉新图出生
+    g_iCtxDepth = 0;
+    g_iCapturedChar = -1;
+    for (int i = 0; i < CTX_MAX; i++)
+    {
+        g_iCtxSource[i]      = 0;
+        g_iCtxChar[i]        = -1;
+        g_iCtxKind[i]        = CTX_NONE;
+        g_iCtxPendingChar[i] = -1;
+    }
+
+    // 换图后清空自动学习的自定义模型，重新观察/配置
+    for (int i = 0; i < CHAR_COUNT; i++)
+        g_sKnownModels[i][0] = '\0';
+
+    // 打印一次角色索引池
     LogMapSetOnce();
 
     // ★ 必须预缓存：UTIL_SetModel 对未缓存的模型会 Error() -> Sys_Error -> 崩溃
@@ -321,16 +395,36 @@ public void OnMapStart()
         PrecacheModel(model, true);
     }
 
+    // 读取 8 个自定义模型 cvar 并预缓存（首次启动 cfg 尚未执行时，OnConfigsExecuted 会再读一次）
+    RefreshConfiguredModels(true);
+
     // ★ 换图：释放所有新生还者绑定，避免跨地图残留
     ReleaseAllNewChar();
 
-    // 换图：清理 Windows 内联路径的待补身份状态
+    // 换图：清理跨图临时状态（ptr/救援/轮次复活/复活跳过等）
+    g_bInRoundRespawn = false;
+    g_bInputRescue    = false;
+    g_bInModelSet     = false;
+    g_bBlockUserMsg   = false;
+    g_iRescueTarget   = 0;
+
     for (int i = 0; i <= MaxClients; i++)
     {
         g_bIdentityAssignQueued[i]  = false;
         g_bDirectJoinPending[i]     = false;
         g_bSkipCTChangeTeamCtx[i]   = false;
         g_bEngineIdentitySet[i]     = false;
+        g_bNeedModel[i]             = false;
+        g_bBotNameSyncQueued[i]     = false;
+        g_bReviveSkip[i]            = false;
+        g_bSaveDataRestore[i]       = false;
+        g_bPtrHandoff[i]            = false;
+        g_iPtrHandoffChar[i]        = -1;
+        g_sPtrHandoffModel[i][0]    = '\0';
+        g_iRescueChar[i]            = -1;
+        g_sRescueModel[i][0]        = '\0';
+        g_iRoundRespawnChar[i]      = -1;
+        g_sRoundRespawnModel[i][0]  = '\0';
     }
 
     // ★ 换图：清空所有 jointeam3 记录，避免跨地图残留
@@ -339,6 +433,8 @@ public void OnMapStart()
         g_iSavedChar[i]     = -1;
         g_sSavedModel[i][0] = '\0';
         g_iSavedTick[i]     = 0;
+        g_sRestoreModel[i][0] = '\0';
+        g_iRestoreDisplay[i]  = -1;
     }
 
     // 换图后角色与模型的对应关系可能不同，清空全部待注入记录
@@ -355,8 +451,6 @@ public void OnMapStart()
     g_bInTransition      = g_bPendingTransition;
     g_bPendingTransition = false;
     g_bTransitionCompleted = false;
-    for (int i = 0; i <= MaxClients; i++)
-        g_bSaveDataRestore[i] = false;
 
     if (g_bInTransition)
         DebugPrint("[IdentityManager] 过渡进入：InfoChangelevel::ChangeLevelNow（跨图预标记）");
@@ -373,7 +467,10 @@ public void OnMapStart()
  */
 public void OnConfigsExecuted()
 {
-    DebugPrint("[IdentityManager] l4d2_survivor_set_manager 当前索引池=%d", L4D2_SurvivorSet_GetEffective());
+    // cfg 执行完毕后再读取一次自定义模型配置（首次启动时 OnMapStart 可能早于 cfg）
+    RefreshConfiguredModels(true);
+
+    DebugPrint("[IdentityManager] l4d2_survivor_set_manager 当前索引池=%d", GetSurvivorSetNow());
 }
 
 public void OnPluginEnd()
@@ -429,8 +526,6 @@ public void OnPluginEnd()
         DHookDisableDetour(g_hDH_TransitionRestore, false, Hook_TransitionRestore_Pre);
         DHookDisableDetour(g_hDH_TransitionRestore, true, Hook_TransitionRestore_Post);
     }
-    if (g_hDH_OnRevived != null)
-        DHookDisableDetour(g_hDH_OnRevived, false, Hook_OnRevived_Pre);
     if (g_hDH_OnRevivedByDefib != null)
         DHookDisableDetour(g_hDH_OnRevivedByDefib, false, Hook_OnRevivedByDefib_Pre);
 }
@@ -484,12 +579,29 @@ void SetupDetours()
         return;
     }
 
+    // ★ Windows thiscall detour 必须用 DHookAddParam 精确登记每一个参数。
+    //   DHooks 用参数数量/大小计算被调函数的清栈大小（GetPopSize）；函数返回时
+    //   再按这个大小还原 ESP 去查找原始返回地址（CHook::GetReturnAddress）。
+    //   少登记一个 4 字节参数，ESP 就会偏移 4 字节，日志出现：
+    //     [DHOOKS] FATAL: Failed to find return address of original function...
+    //   随后 DHooks 跳转到 NULL（EIP=0）使服务器崩溃。
+    //   Linux x86 由调用者清栈（GetPopSize=0），所以同样的遗漏只在 Windows 暴露；
+    //   修改/新增 hook 时必须对照 L4D2 源码签名核对参数数量，不能把 AddParam 当"无用代码"删除。
     InitSetDetection(hConf);
 
     // 只有 CDirector 确实处于 transition 时，才启用“过渡跳过”。
     // 新建地图/首次加载同样会调用 CreateInfo/Restore，不能仅凭函数名判断。
     GameData gd = view_as<GameData>(hConf);
     g_pDirector = gd.GetAddress("CDirector");
+
+    // 平台判定优先读取 gamedata 的 OS 偏移（linux=1 / windows=0）。
+    // 部分 Left4DHooks 版本的 L4D_GetServerOS 在 Linux 上返回值异常，
+    // 会导致误走 Windows 专用签名；缺失 OS 偏移时才回退到原生探测。
+    int  osOffset         = gd.GetOffset("OS");
+    bool isWindowsServer  = (osOffset == 0 || osOffset == 1) ? (osOffset == 0) : ServerIsWindows();
+    if (DebugOn())
+        DebugPrint("[IdentityManager] 平台判定：%s（OS offset=%d）",
+                      isWindowsServer ? "Windows" : "Linux", osOffset);
     StartPrepSDKCall(SDKCall_Raw);
     if (PrepSDKCall_SetFromConf(hConf, SDKConf_Signature, "CDirector::IsInTransition"))
     {
@@ -527,7 +639,7 @@ void SetupDetours()
         g_hDH_SetCharacterPost = null;
     }
 
-    g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_ReplaceWithBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_CBaseEntity, ThisPointer_CBaseEntity);
     if (g_hDH_ReplaceWithBot != null
         && DHookSetFromConf(g_hDH_ReplaceWithBot, hConf, SDKConf_Signature, "CTerrorPlayer::ReplaceWithBot"))
     {
@@ -547,9 +659,9 @@ void SetupDetours()
     //   Linux: ChangeTeam -> ReplaceWithBot
     //   Windows: ChangeTeam 内部直接复制 ReplaceWithBot 的代码
     // 因此 Windows 必须额外挂 ChangeTeam，否则玩家闲置时无法记录身份。
-    if (ServerIsWindows())
+    if (isWindowsServer)
     {
-        g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+        g_hDH_ChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
         if (g_hDH_ChangeTeam != null
             && DHookSetFromConf(g_hDH_ChangeTeam, hConf, SDKConf_Signature, "CTerrorPlayer::ChangeTeam"))
         {
@@ -570,28 +682,23 @@ void SetupDetours()
     }
 
     // 所有队伍变更最终都会进入 CCSPlayer::ChangeTeam。
-    // Windows 的 CTerrorPlayer::ChangeTeam 内联了 ReplaceWithBot，但
-    // NextBotCreatePlayerBot 创建的 fake client 直接走 CCSPlayer::ChangeTeam，
-    // 不经过 CTerrorPlayer::ChangeTeam，也不一定进入身份管理器可处理的
-    // SetCharacter 新生还者流程。
-    if (ServerIsWindows())
+    // Windows 的 NextBotCreatePlayerBot fake client 可能直接走这里而不进入 SetCharacter；
+    // Linux 下它也是直接加入/兜底排队的统一入口，因此两个平台都保留该钩子。
+    g_hDH_CCSChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
+    if (g_hDH_CCSChangeTeam != null
+        && DHookSetFromConf(g_hDH_CCSChangeTeam, hConf, SDKConf_Signature, "CCSPlayer::ChangeTeam"))
     {
-        g_hDH_CCSChangeTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
-        if (g_hDH_CCSChangeTeam != null
-            && DHookSetFromConf(g_hDH_CCSChangeTeam, hConf, SDKConf_Signature, "CCSPlayer::ChangeTeam"))
-        {
-            DHookAddParam(g_hDH_CCSChangeTeam, HookParamType_Int);
-            if (!DHookEnableDetour(g_hDH_CCSChangeTeam, false, Hook_CCSChangeTeam_Pre))
-                LogError("DHookEnableDetour(CCSPlayer::ChangeTeam, Pre) 失败");
-        }
-        else
-        {
-            LogError("创建 CCSPlayer::ChangeTeam detour 失败");
-            g_hDH_CCSChangeTeam = null;
-        }
+        DHookAddParam(g_hDH_CCSChangeTeam, HookParamType_Int);
+        if (!DHookEnableDetour(g_hDH_CCSChangeTeam, false, Hook_CCSChangeTeam_Pre))
+            LogError("DHookEnableDetour(CCSPlayer::ChangeTeam, Pre) 失败");
+    }
+    else
+    {
+        LogError("创建 CCSPlayer::ChangeTeam detour 失败");
+        g_hDH_CCSChangeTeam = null;
     }
 
-    g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_TakeOverBot = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_TakeOverBot != null
         && DHookSetFromConf(g_hDH_TakeOverBot, hConf, SDKConf_Signature, "CTerrorPlayer::TakeOverBot"))
     {
@@ -607,7 +714,7 @@ void SetupDetours()
         g_hDH_TakeOverBot = null;
     }
 
-    g_hDH_HandleJoinTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_HandleJoinTeam = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Bool, ThisPointer_CBaseEntity);
     if (g_hDH_HandleJoinTeam != null
         && DHookSetFromConf(g_hDH_HandleJoinTeam, hConf, SDKConf_Signature, "CTerrorPlayer::HandleCommand_JoinTeam"))
     {
@@ -646,10 +753,12 @@ void SetupDetours()
     if (g_hSDK_GetRescueSurvivor == null)
         LogError("创建 CSurvivorRescue::GetSurvivor SDKCall 失败");
 
-    g_hDH_InputRescue = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Int, ThisPointer_CBaseEntity);
+    g_hDH_InputRescue = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_InputRescue != null
         && DHookSetFromConf(g_hDH_InputRescue, hConf, SDKConf_Signature, "CSurvivorRescue::InputRescue"))
     {
+        // InputRescue(inputdata_t &inputdata)：1 个 4 字节引用参数。
+        // Windows thiscall 由被调函数 ret 4，必须登记，否则返回时栈错位崩溃。
         DHookAddParam(g_hDH_InputRescue, HookParamType_Int);
         if (!DHookEnableDetour(g_hDH_InputRescue, false, Hook_InputRescue_Pre))
             LogError("DHookEnableDetour(InputRescue, Pre) 失败");
@@ -741,23 +850,14 @@ void SetupDetours()
         g_hDH_TransitionRestore = null;
     }
 
-    // ---- 复活：普通起身 / 除颤器 ----
-    g_hDH_OnRevived = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
-    if (g_hDH_OnRevived != null
-        && DHookSetFromConf(g_hDH_OnRevived, hConf, SDKConf_Signature, "CTerrorPlayer::OnRevived"))
-    {
-        DHookEnableDetour(g_hDH_OnRevived, false, Hook_OnRevived_Pre);
-    }
-    else
-    {
-        LogError("创建 CTerrorPlayer::OnRevived detour 失败");
-        g_hDH_OnRevived = null;
-    }
-
+    // ---- 复活：仅除颤器需要跳过出生期身份修改 ----
     g_hDH_OnRevivedByDefib = DHookCreateDetour(Address_Null, CallConv_THISCALL, ReturnType_Void, ThisPointer_CBaseEntity);
     if (g_hDH_OnRevivedByDefib != null
         && DHookSetFromConf(g_hDH_OnRevivedByDefib, hConf, SDKConf_Signature, "CTerrorPlayer::OnRevivedByDefibrillator"))
     {
+        // OnRevivedByDefibrillator(CTerrorPlayer *pSavior, CSurvivorDeathModel *pDeathModel)：
+        // 2 个 4 字节指针参数。Windows thiscall 由被调函数 ret 8，必须登记；
+        // 漏登记会导致除颤器复活时 DHooks 还原 ESP 失败并跳到 NULL 崩溃。
         DHookAddParam(g_hDH_OnRevivedByDefib, HookParamType_CBaseEntity);
         DHookAddParam(g_hDH_OnRevivedByDefib, HookParamType_CBaseEntity);
         DHookEnableDetour(g_hDH_OnRevivedByDefib, false, Hook_OnRevivedByDefib_Pre);
@@ -768,7 +868,7 @@ void SetupDetours()
         g_hDH_OnRevivedByDefib = null;
     }
 
-    DebugPrint("[IdentityManager] 基础 detour 就绪：SetCharacter / ReplaceWithBot / TakeOverBot / JoinTeam / Transition / Revive");
+    DebugPrint("[IdentityManager] 基础 detour 就绪：SetCharacter / ReplaceWithBot / ChangeTeam / TakeOverBot / JoinTeam / InputRescue / RoundRespawn / Restore / Transition / Defib");
     delete hConf;
 }
 
@@ -808,24 +908,22 @@ void InitSetDetection(Handle hConf)
 /**
  * 读取引擎"当前实际使用的 survivor_set"
  *
- * ★ 每次调用都重新取值，不做跨时间缓存：
- *   · 已经观测到引擎返回值 → 用观测值（任何插件改写它都会被我们观测到）
- *   · 尚未观测到          → 退回地图 mission 里的 survivor_set
+ * ★ 统一从 l4d2_survivor_set_manager 的 L4D2_SurvivorSet_GetEffective() 取值；
+ *   该 native 返回值异常时，才退回地图 mission 里的 survivor_set。
  *
  * 返回：1 = 一代（0-3 = Bill/Zoey/Louis/Francis）
  *       2 = 二代（0-7 = Nick…Louis）
  */
 int GetSurvivorSetNow()
 {
-    // ★ 直接绑定 l4d2_survivor_set_manager 的开关 cvar：
-    //   开启 = 引擎被强制使用二代索引池（0-7）
-    ConVar cvar = FindConVar("Identity_of_l4d2_in_l4d1_map");
-    if (cvar != null && cvar.BoolValue)
-        return 2;
+    // ★ 统一判定源：直接读取 l4d2_survivor_set_manager 的当前有效索引池。
+    //   不再在本插件内重复判断 cvar + mission，避免两套规则分叉。
+    int effective = L4D2_SurvivorSet_GetEffective();
+    if (effective == 1 || effective == 2)
+        return effective;
 
-    // 关闭时按地图 mission 的原始 survivor_set
-    int mapSet = ReadMissionSurvivorSet();
-    return (mapSet == 1) ? 1 : 2;
+    // 防御性回退（正常情况下 native 只会返回 1 或 2）
+    return (ReadMissionSurvivorSet() == 1) ? 1 : 2;
 }
 
 /**
@@ -837,13 +935,10 @@ void LogMapSetOnce()
         return;
 
     int    set  = GetSurvivorSetNow();
+    int    missionSet = ReadMissionSurvivorSet();
 
-    ConVar cvar = FindConVar("Identity_of_l4d2_in_l4d1_map");
-    char   source[48];
-    if (cvar != null && cvar.BoolValue)
-        strcopy(source, sizeof(source), "cvar=1（强制二代）");
-    else
-        FormatEx(source, sizeof(source), "地图 mission survivor_set=%d", ReadMissionSurvivorSet());
+    char   source[64];
+    FormatEx(source, sizeof(source), "manager_v=%d mission=%d", set, missionSet);
 
     if (set == 1)
         DebugPrint("[IdentityFix] 角色索引池=一代（0=Bill 1=Zoey 2=Louis 3=Francis）来源=%s", source);
@@ -856,6 +951,11 @@ void LogMapSetOnce()
  */
 int ReadMissionSurvivorSet()
 {
+    // 地图 mission 的 survivor_set 在同一张图内不会变化，按地图缓存即可，
+    // 避免每次日志/角色换算都走一次 GetMissionInfo + KeyValues::GetInt。
+    if (g_iMissionSetCache == 1 || g_iMissionSetCache == 2)
+        return g_iMissionSetCache;
+
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValues_GetInt == null)
         return 2;
 
@@ -863,14 +963,16 @@ int ReadMissionSurvivorSet()
     if (pMissionInfo == Address_Null)
         return 2;
 
-    return SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2);
+    int set = SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2);
+    if (set != 1 && set != 2)
+        set = 2;
+
+    g_iMissionSetCache = set;
+    return set;
 }
 
 /**
- * 把一份模型登记为"待注入模型"
- *
- * 用途：jointeam3 记录下来的模型，以及其它需要一次性注入的场景。
- * 交接/出生结束后由 PopCtx（或安全窗口）清理。
+ * 清除某角色在本次上下文中登记的待注入模型（只清本实体消费的记录）。
  */
 void ClearContextPendingModel(int character, int owner)
 {
@@ -893,6 +995,9 @@ void ClearContextPendingModel(int character, int owner)
     g_iPendingOwner[character]    = 0;
 }
 
+/**
+ * 清除某实体消费的全部待注入模型记录（ptr 恢复时调用）。
+ */
 void ClearPendingModelsForOwner(int owner)
 {
     if (owner <= 0)
@@ -917,6 +1022,9 @@ void ClearPendingModelsForOwner(int owner)
     }
 }
 
+/**
+ * 清理超过 PENDING_SAFE_TICKS 的待注入模型（泄漏兜底）。
+ */
 void CleanupExpiredPendingModels()
 {
     int tick = GetGameTickCount();
@@ -941,6 +1049,12 @@ void CleanupExpiredPendingModels()
     }
 }
 
+/**
+ * 把一份模型登记为"待注入模型"（一次性）。
+ *
+ * 用途：jointeam3 记录、交接捕获、除颤器、救援柜、RoundRespawn、ptr 接管等。
+ * 同一角色只保留最新一条；交接/出生结束后由 PopCtx、Frame 或安全窗口清理。
+ */
 void SeedPendingModel(int character, const char[] model)
 {
     if (character < 0 || character >= CHAR_COUNT)
@@ -1004,6 +1118,200 @@ void DefaultModelForIndex(int index, char[] buf, int maxlen)
         strcopy(buf, maxlen, set1[index]);
     else
         strcopy(buf, maxlen, g_sCharModels[index]);
+}
+
+// ============================================================================
+//  自定义生还者模型
+// ============================================================================
+/**
+ * 确保模型已预缓存；未缓存时尝试 PrecacheModel。
+ * 失败返回 false，调用方必须回退，禁止裸调用 SetEntityModel。
+ */
+bool EnsureModelPrecached(const char[] model)
+{
+    if (model[0] == '\0')
+        return false;
+
+    if (IsModelPrecached(model))
+        return true;
+
+    int index = PrecacheModel(model, true);
+    return (index > 0) || IsModelPrecached(model);
+}
+
+/**
+ * 读取 8 个自定义模型 cvar 并缓存；可选立即预缓存。
+ */
+void RefreshConfiguredModels(bool doPrecache)
+{
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        g_sConfiguredModels[i][0] = '\0';
+
+        if (g_cvCustomModel[i] == null)
+            continue;
+
+        char model[128];
+        g_cvCustomModel[i].GetString(model, sizeof(model));
+        TrimString(model);
+
+        if (model[0] == '\0')
+            continue;
+
+        // 只接受 models/ 下的 .mdl，禁止感染者模型
+        if (StrContains(model, "models/", false) != 0
+            || StrContains(model, ".mdl", false) == -1
+            || StrContains(model, "models/infected/", false) != -1)
+        {
+            LogError("角色 %d(%s) 自定义模型路径无效（需为 models/...mdl 且非感染者模型）: \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        // 禁止与其它角色的标准/已配置模型冲突，避免角色识别与重复计数歧义
+        bool conflict = false;
+        for (int j = 0; j < CHAR_COUNT; j++)
+        {
+            if (j == i)
+                continue;
+
+            if (strcmp(model, g_sCharModels[j], false) == 0
+                || (g_sLightModels[j][0] != '\0' && strcmp(model, g_sLightModels[j], false) == 0)
+                || (g_sConfiguredModels[j][0] != '\0'
+                    && strcmp(model, g_sConfiguredModels[j], false) == 0))
+            {
+                conflict = true;
+                break;
+            }
+        }
+        if (conflict)
+        {
+            LogError("角色 %d(%s) 自定义模型与其它角色模型冲突，已忽略: \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        if (doPrecache && !EnsureModelPrecached(model))
+        {
+            LogError("角色 %d(%s) 自定义模型预缓存失败，已忽略: \"%s\"",
+                     i, g_sCharNames[i], model);
+            continue;
+        }
+
+        strcopy(g_sConfiguredModels[i], sizeof(g_sConfiguredModels[]), model);
+    }
+}
+
+/**
+ * 根据模型路径反查显示角色索引。
+ * 依次匹配：标准模型、显式配置模型、运行时学习到的自定义模型。
+ */
+int CharacterForModel(const char[] model)
+{
+    if (model[0] == '\0')
+        return -1;
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (strcmp(model, g_sCharModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sLightModels[i][0] != '\0'
+            && strcmp(model, g_sLightModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sConfiguredModels[i][0] != '\0'
+            && strcmp(model, g_sConfiguredModels[i], false) == 0)
+            return i;
+    }
+
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (g_sKnownModels[i][0] != '\0'
+            && strcmp(model, g_sKnownModels[i], false) == 0)
+            return i;
+    }
+
+    return -1;
+}
+
+/**
+ * 是否是可能被保留的自定义生还者模型（非空、非感染者）。
+ */
+bool IsCustomModelCandidate(const char[] model)
+{
+    return (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1);
+}
+
+/**
+ * 从实际生还者模型学习"角色 -> 自定义模型"映射。
+ * 显式 cvar 配置优先，不会被自动学习覆盖；标准模型不会写入自定义表。
+ */
+void LearnKnownModel(int displayChar, const char[] model)
+{
+    if (displayChar < 0 || displayChar >= CHAR_COUNT || model[0] == '\0')
+        return;
+
+    if (StrContains(model, "models/infected/", false) != -1)
+        return;
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+        return;
+
+    // 标准/轻量模型属于引擎内置外观：不写入自定义表，也不清空之前学到的自定义映射
+    // （否则一次临时显示默认模型就会忘记自定义模型）。
+    for (int i = 0; i < CHAR_COUNT; i++)
+    {
+        if (strcmp(model, g_sCharModels[i], false) == 0)
+            return;
+        if (g_sLightModels[i][0] != '\0' && strcmp(model, g_sLightModels[i], false) == 0)
+            return;
+
+        if (g_sConfiguredModels[i][0] != '\0'
+            && strcmp(model, g_sConfiguredModels[i], false) == 0)
+            return;
+
+        if (g_sKnownModels[i][0] != '\0'
+            && strcmp(model, g_sKnownModels[i], false) == 0)
+            return;
+    }
+
+    strcopy(g_sKnownModels[displayChar], sizeof(g_sKnownModels[]), model);
+
+    if (DebugOn())
+        DebugPrint("[IdentityFix] 学习自定义角色模型: 角色=%d(%s) 模型=%s",
+                      displayChar, g_sCharNames[displayChar], model);
+}
+/**
+ * 解析某个显示角色应使用的模型：显式配置 > 已学习自定义 > 本图默认模型。
+ */
+void ResolveModelForIndex(int displayChar, char[] buf, int maxlen)
+{
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+    {
+        buf[0] = '\0';
+        return;
+    }
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+    {
+        strcopy(buf, maxlen, g_sConfiguredModels[displayChar]);
+        return;
+    }
+
+    if (g_sKnownModels[displayChar][0] != '\0')
+    {
+        strcopy(buf, maxlen, g_sKnownModels[displayChar]);
+        return;
+    }
+
+    DefaultModelForIndex(displayChar, buf, maxlen);
 }
 
 // ============================================================================
@@ -1101,6 +1409,11 @@ void CaptureLiveModel(int ent)
         return;
     }
 
+    // 记录真实模型，同时学习该角色的自定义模型映射
+    int displayChar = ToDisplayChar(character);
+    if (displayChar >= 0 && displayChar < CHAR_COUNT)
+        LearnKnownModel(displayChar, model);
+
     strcopy(g_sPendingModel[character], sizeof(g_sPendingModel[]), model);
     g_iPendingTick[character]  = GetGameTickCount();
     g_iPendingOwner[character] = 0;    // ★ 新记录必须重置拥有者
@@ -1118,8 +1431,11 @@ void CaptureLiveModel(int ent)
 // ============================================================================
 //  过渡 / 复活边界
 // ============================================================================
-public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_InputRescue_Pre(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     g_bInputRescue  = true;
     g_iRescueTarget = 0;
 
@@ -1138,6 +1454,11 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
         if (target >= 1 && target <= MaxClients && IsClientInGame(target))
         {
             g_iRescueTarget = target;
+
+            // 救援柜出生保持当前身份，先清掉可能残留的旧新生还者绑定。
+            ReleaseNewChar(target);
+            g_bNeedModel[target] = false;
+
             int c           = GetEntProp(target, Prop_Send, "m_survivorCharacter");
             if (c >= 0 && c < CHAR_COUNT)
             {
@@ -1146,7 +1467,10 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
                 char model[128];
                 GetClientModel(target, model, sizeof(model));
                 if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+                {
                     strcopy(g_sRescueModel[target], sizeof(g_sRescueModel[]), model);
+                    LearnKnownModel(ToDisplayChar(c), model);
+                }
             }
 
             DebugPrint("[IdentityManager] InputRescue Pre：rescueEnt=%d target=%d alive=%d char=%d model=%s",
@@ -1156,8 +1480,11 @@ public MRESReturn Hook_InputRescue_Pre(int pThis, DHookReturn hReturn, DHookPara
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_InputRescue_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_InputRescue_Post(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     DebugPrint("[IdentityManager] InputRescue Post：rescueEnt=%d target=%d", pThis, g_iRescueTarget);
     if (g_iRescueTarget > 0 && g_iRescueTarget <= MaxClients)
         ClearContextPendingModel(g_iRescueChar[g_iRescueTarget], g_iRescueTarget);
@@ -1208,6 +1535,20 @@ public MRESReturn Hook_SaveDataRestore_Pre(Address pThis, DHookParam hParams)
             SDKCall(g_hSDK_KeyValues_GetString, save, savedModel, sizeof(savedModel), "ModelName", "");
     }
 
+    // 记录存档模型：PlayerSaveData::Restore 的 RestoreModelData 只会恢复原生
+    // SurvivorModels 列表里的模型；自定义路径需要我们在恢复完成后补回。
+    g_sRestoreModel[player][0] = '\0';
+    g_iRestoreDisplay[player]  = -1;
+    if (savedChar >= 0 && savedChar < CHAR_COUNT)
+    {
+        g_iRestoreDisplay[player] = ToDisplayChar(savedChar);
+        if (savedModel[0] != '\0' && StrContains(savedModel, "models/infected/", false) == -1)
+        {
+            strcopy(g_sRestoreModel[player], sizeof(g_sRestoreModel[]), savedModel);
+            LearnKnownModel(g_iRestoreDisplay[player], savedModel);
+        }
+    }
+
     DebugPrint("[IdentityManager] PlayerSaveData::Restore Pre：player=%d ptr=%d 当前char=%d ptr.char=%d ptr.model=%s",
                   player, view_as<int>(save),
                   GetEntProp(player, Prop_Send, "m_survivorCharacter"),
@@ -1237,22 +1578,98 @@ public void Frame_ClearSaveDataRestore(int client)
     if (client < 1 || client > MaxClients || !IsClientInGame(client))
         return;
 
+    bool wasHandoff = g_bPtrHandoff[client];
+
     g_bSaveDataRestore[client]    = false;
     g_bPtrHandoff[client]         = false;
     g_iPtrHandoffChar[client]     = -1;
     g_sPtrHandoffModel[client][0] = '\0';
 
+    // 过渡中接管 Bot：Post 的交接逻辑已经按接管目标应用模型，不再用存档模型覆盖。
+    // 普通存档恢复/非首图团灭恢复：补回配置/存档/已学习到的自定义模型。
+    if (!wasHandoff)
+        ApplyRestoredModel(client);
+
+    g_sRestoreModel[client][0] = '\0';
+    g_iRestoreDisplay[client]  = -1;
+
     if (DebugOn())
         DebugPrint("[IdentityManager] ptr 清除：ent=%d", client);
 }
 
-public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
+/**
+ * 存档恢复完成后补回模型（不改角色）。
+ * 优先级：显式配置模型 > 存档 ModelName（角色匹配时） > 已学习自定义模型。
+ */
+void ApplyRestoredModel(int client)
+{
+    if (!Enabled() || client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    if (GetClientTeam(client) != 2)
+        return;
+
+    int character = GetEntProp(client, Prop_Send, "m_survivorCharacter");
+    if (character < 0 || character >= CHAR_COUNT)
+        return;
+
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        displayChar = character;
+
+    char wantModel[128];
+    wantModel[0] = '\0';
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sConfiguredModels[displayChar]);
+    }
+    else if (g_iRestoreDisplay[client] == displayChar && g_sRestoreModel[client][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sRestoreModel[client]);
+    }
+    else if (g_sKnownModels[displayChar][0] != '\0')
+    {
+        strcopy(wantModel, sizeof(wantModel), g_sKnownModels[displayChar]);
+    }
+
+    if (wantModel[0] == '\0')
+        return;
+
+    char current[128];
+    GetClientModel(client, current, sizeof(current));
+    if (strcmp(current, wantModel, false) == 0)
+        return;
+
+    if (!EnsureModelPrecached(wantModel))
+        return;
+
+    g_bInModelSet = true;
+    SetEntityModel(client, wantModel);
+    g_bInModelSet = false;
+
+    if (DebugOn())
+        DebugPrint("[IdentityManager] 存档恢复后补模型: ent=%d char=%d 模型=%s", client, character, wantModel);
+}
+
+public MRESReturn Hook_RoundRespawn_Pre(int pThis)
 {
     g_bInRoundRespawn = true;
+
+    if (pThis >= 1 && pThis <= MaxClients)
+    {
+        g_iRoundRespawnChar[pThis]     = -1;
+        g_sRoundRespawnModel[pThis][0] = '\0';
+    }
 
     if (pThis >= 1 && pThis <= MaxClients && IsClientInGame(pThis)
         && GetClientTeam(pThis) == 2)
     {
+        // ★ 团灭重启保持当前身份：清掉上一轮可能残留的新生还者绑定，
+        //   否则 Post 会按旧 g_iNewChar 把角色改回上一轮的最少重复选择。
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+
         int c = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
         if (c >= 0 && c < CHAR_COUNT)
         {
@@ -1261,7 +1678,10 @@ public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
             char model[128];
             GetClientModel(pThis, model, sizeof(model));
             if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+            {
                 strcopy(g_sRoundRespawnModel[pThis], sizeof(g_sRoundRespawnModel[]), model);
+                LearnKnownModel(ToDisplayChar(c), model);
+            }
 
             DebugPrint("[IdentityManager] RoundRespawn Pre：ent=%d 保存身份=%d(%s) 模型=%s",
                           pThis, c, g_sCharNames[c], g_sRoundRespawnModel[pThis]);
@@ -1270,12 +1690,17 @@ public MRESReturn Hook_RoundRespawn_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_RoundRespawn_Post(int pThis, DHookParam hParams)
+public MRESReturn Hook_RoundRespawn_Post(int pThis)
 {
     DebugPrint("[IdentityManager] RoundRespawn Post：ent=%d", pThis);
-    ClearContextPendingModel(g_iRoundRespawnChar[pThis], pThis);
+
+    if (pThis >= 1 && pThis <= MaxClients)
+    {
+        ClearContextPendingModel(g_iRoundRespawnChar[pThis], pThis);
+        RequestFrame(Frame_ClearRoundRespawn, pThis);
+    }
+
     g_bInRoundRespawn = false;
-    RequestFrame(Frame_ClearRoundRespawn, pThis);
     return MRES_Ignored;
 }
 
@@ -1289,7 +1714,7 @@ public void Frame_ClearRoundRespawn(int target)
     }
 }
 
-public MRESReturn Hook_ChangeLevelNow_Post()
+public MRESReturn Hook_ChangeLevelNow_Post(Address pThis)
 {
     g_bPendingTransition = true;
     DebugPrint("[IdentityManager] 过渡预标记：InfoChangelevel::ChangeLevelNow");
@@ -1365,26 +1790,36 @@ public MRESReturn Hook_TransitionRestore_Post()
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_OnRevived_Pre(int pThis, DHookParam hParams)
-{
-    if (!Enabled() || pThis < 1 || pThis > MaxClients)
-        return MRES_Ignored;
-
-    CleanupExpiredPendingModels();
-
-    // 普通倒地起身只是状态切换，不会重新创建玩家/出生；
-    // 这里绝不能设置 g_bReviveSkip，否则会污染下一次真正出生。
-    DebugPrint("[IdentityManager] 普通复活：ent=%d 无玩家生成，不设置身份跳过", pThis);
-    return MRES_Ignored;
-}
-
 public MRESReturn Hook_OnRevivedByDefib_Pre(int pThis, DHookParam hParams)
 {
     if (!Enabled() || pThis < 1 || pThis > MaxClients)
         return MRES_Ignored;
 
     CleanupExpiredPendingModels();
+    // 除颤器 Spawn 要保持当前身份，先清掉可能残留的旧新生还者绑定。
+    ReleaseNewChar(pThis);
+    g_bNeedModel[pThis] = false;
+
+    // 记录当前模型：Spawn 可能把自定义/轻量模型重置为默认模型，Post 用 pending 补回。
+    int c = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
+    if (c >= 0 && c < CHAR_COUNT)
+    {
+        char model[128];
+        GetClientModel(pThis, model, sizeof(model));
+        if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+        {
+            LearnKnownModel(ToDisplayChar(c), model);
+            SeedPendingModel(c, model);
+            g_bNeedModel[pThis] = true;
+        }
+    }
+
     g_bReviveSkip[pThis] = true;
+
+    // OnRevivedByDefibrillator 会同步 Spawn 完成出生；下一帧兜底清除跳过标记，
+    // 避免 player_spawn 事件 userid 无效时 g_bReviveSkip 永久残留。
+    RequestFrame(Frame_ClearReviveSkip, pThis);
+
     DebugPrint("[IdentityManager] 除颤器复活：ent=%d，跳过下一次身份修改", pThis);
     return MRES_Ignored;
 }
@@ -1432,6 +1867,22 @@ public MRESReturn Hook_ReplaceWithBot_Pre(int pThis, DHookReturn hReturn, DHookP
     //   "下一个新生还者应使用的身份"，就会污染之后创建的无关生还者。
     if (g_iCtxDepth > 0)
     {
+        int top = g_iCtxDepth - 1;
+
+        // Windows 的 ChangeTeam Pre 可能先为同一玩家压入 CTX_BOT_ONLY；
+        // 如果该构建的 ReplaceWithBot 未内联，这里会嵌套进入。
+        // 此时复制顶层上下文配对 Post，不能压 CTX_NONE，否则交接身份/模型会被吞掉。
+        if (g_iCtxKind[top] == CTX_BOT_ONLY && g_iCtxSource[top] == pThis
+            && g_iCtxChar[top] >= 0 && g_iCtxChar[top] < CHAR_COUNT)
+        {
+            PushCtx(g_iCtxSource[top], g_iCtxChar[top], CTX_BOT_ONLY);
+
+            if (DebugOn())
+                DebugPrint("[IdentityFix] ReplaceWithBot: client=%d 命中 ChangeTeam 交接上下文，复制上下文（栈深=%d）",
+                              pThis, g_iCtxDepth);
+            return MRES_Ignored;
+        }
+
         if (DebugOn())
             DebugPrint("[IdentityFix] ReplaceWithBot: client=%d 嵌套调用（栈深=%d），不记录",
                           pThis, g_iCtxDepth);
@@ -1477,7 +1928,7 @@ public MRESReturn Hook_ReplaceWithBot_Post(int pThis, DHookReturn hReturn, DHook
 // ============================================================================
 //  ChangeTeam：Windows 的 ReplaceWithBot 内联入口
 // ============================================================================
-public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookParam hParams)
 {
     if (!Enabled())
         return MRES_Ignored;
@@ -1521,12 +1972,8 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
         return MRES_Ignored;
     }
 
-    // jointeam3 已由 HandleCommand_JoinTeam 记录，避免重复。
-    if (g_iSavedChar[pThis] >= 0)
-    {
-        PushCtx(0, -1, CTX_NONE);
-        return MRES_Ignored;
-    }
+    // 注意：jointeam3 的返回身份记录(g_iSavedChar)与这里的“离队替换 Bot”是两件事。
+    // 即使有返回记录，也仍要为被替换出的 Bot 建立交接上下文，否则自定义模型会丢失。
 
     int character = GetEntProp(pThis, Prop_Send, "m_survivorCharacter");
     if (character < 0 || character >= CHAR_COUNT)
@@ -1548,8 +1995,11 @@ public MRESReturn Hook_ChangeTeam_Pre(int pThis, DHookReturn hReturn, DHookParam
     return MRES_Ignored;
 }
 
-public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
+public MRESReturn Hook_ChangeTeam_Post(int pThis, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     // 与 Pre 的直接加入分支对应：没有 PushCtx。
     if (pThis >= 1 && pThis <= MaxClients && g_bSkipCTChangeTeamCtx[pThis])
     {
@@ -1580,9 +2030,10 @@ void QueueIdentityAssignment(int client)
     g_bIdentityAssignQueued[client] = true;
 
     if (DebugOn())
-        DebugPrint("[IdentityFix] 排队身份分配（QueueIdentityAssignment）：client=%d", client);
+        DebugPrint("[IdentityFix] QueueIdentityAssignment: client=%d", client);
 
-    RequestFrame(Frame_ApplyIdentityAssignment, GetClientUserId(client));
+    // 直接传实体索引：个别 fake client 的 GetClientUserId 可能为 0。
+    RequestFrame(Frame_ApplyIdentityAssignment, client);
 }
 
 /**
@@ -1590,8 +2041,8 @@ void QueueIdentityAssignment(int client)
  * Windows 的 NextBotCreatePlayerBot fake client 只走这条路径，
  * 不会进入 CTerrorPlayer::ChangeTeam，也不一定进入 SetCharacter。
  *
- * Pre 中直接排下一帧检查；不依赖 Post，因为 All_round 的
- * DynamicDetour 也可能拦截同一个函数。
+ * Pre 中直接排下一帧检查；不依赖 Post，因为其它插件也可能用
+ * DynamicDetour 拦截同一个函数。
  */
 public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
 {
@@ -1607,7 +2058,7 @@ public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
             g_bDirectJoinPending[pThis] = true;
 
         if (DebugOn())
-            DebugPrint("[IdentityFix] CCSChangeTeam（队伍变更）：client=%d old=%d target=%d fake=%d",
+            DebugPrint("[IdentityFix] CCSChangeTeam: client=%d old=%d target=%d fake=%d",
                           pThis, oldTeam, targetTeam, IsFakeClient(pThis) ? 1 : 0);
 
         QueueIdentityAssignment(pThis);
@@ -1616,9 +2067,8 @@ public MRESReturn Hook_CCSChangeTeam_Pre(int pThis, DHookParam hParams)
     return MRES_Ignored;
 }
 
-public void Frame_ApplyIdentityAssignment(int userid)
+public void Frame_ApplyIdentityAssignment(int client)
 {
-    int client = GetClientOfUserId(userid);
     if (client < 1 || client > MaxClients)
         return;
 
@@ -1627,16 +2077,20 @@ public void Frame_ApplyIdentityAssignment(int userid)
     g_bSkipCTChangeTeamCtx[client]  = false;
 
     if (DebugOn())
-        DebugPrint("[IdentityFix] 应用身份分配（Frame_ApplyIdentityAssignment）：ent=%d team=%d newChar=%d engine=%d fake=%d",
+        DebugPrint("[IdentityFix] Frame_ApplyIdentityAssignment: ent=%d team=%d newChar=%d engine=%d fake=%d",
                       client, GetClientTeam(client), g_iNewChar[client],
                       g_bEngineIdentitySet[client] ? 1 : 0, IsFakeClient(client) ? 1 : 0);
 
     if (!Enabled() || !IsClientInGame(client) || GetClientTeam(client) != 2)
         return;
 
+    // 过渡 / 交接作用域 / jointeam3 记录/恢复上下文：由各自专用逻辑负责，兜底不改写。
+    if (g_bInTransition || IsInTransition() || g_iCtxDepth > 0 || g_iSavedChar[client] >= 0)
+        return;
+
     // 引擎已经进入过 SetCharacter 出生流程：不再用兜底覆盖。
     // 包括：Linux 正常出生、玩家接管 Bot、玩家离开后承接 Bot。
-    if (g_iNewChar[client] >= 0 || g_bEngineIdentitySet[client])
+    if (g_bEngineIdentitySet[client])
         return;
 
     // 这些上下文中的身份由过渡/恢复/复活逻辑负责，不能在这里改写。
@@ -1645,30 +2099,71 @@ public void Frame_ApplyIdentityAssignment(int userid)
     if (g_bInRoundRespawn || g_bReviveSkip[client] || g_bInputRescue)
         return;
 
+    // 早期注入已经决定了角色，但引擎没有进入 SetCharacter：
+    // 不改角色属性（避免出生后重建动画），只按已决定角色补模型/名字。
+    if (g_iNewChar[client] >= 0)
+    {
+        int displayChar  = g_iNewChar[client];
+        int engineChar   = ToEngineChar(displayChar);
+        g_bNeedModel[client] = false;
+
+        char model[128];
+        ResolveModelForIndex(displayChar, model, sizeof(model));
+
+        if (!EnsureModelPrecached(model))
+        {
+            DefaultModelForIndex(displayChar, model, sizeof(model));
+            if (!EnsureModelPrecached(model))
+            {
+                SyncBotNameToCharacter(client, engineChar);
+                return;
+            }
+        }
+
+        char current[128];
+        GetClientModel(client, current, sizeof(current));
+        if (strcmp(current, model, false) != 0)
+        {
+            g_bInModelSet = true;
+            SetEntityModel(client, model);
+            g_bInModelSet = false;
+        }
+
+        SyncBotNameToCharacter(client, engineChar);
+        return;
+    }
+
     int chosen = LeastCharFor(client);
     if (chosen < 0 || chosen >= CHAR_COUNT)
         return;
+
+    char model[128];
+    ResolveModelForIndex(chosen, model, sizeof(model));
+    if (!EnsureModelPrecached(model))
+    {
+        DefaultModelForIndex(chosen, model, sizeof(model));
+        if (!EnsureModelPrecached(model))
+            return;
+    }
 
     g_iNewChar[client]   = chosen;
     g_fNewCharAt[client] = GetGameTime();
 
     int engineChar = ToEngineChar(chosen);
-    SetEntProp(client, Prop_Send, "m_survivorCharacter", engineChar, 2);
-
-    char model[128];
-    DefaultModelForIndex(chosen, model, sizeof(model));
+    SetEntProp(client, Prop_Send, "m_survivorCharacter", engineChar);
 
     g_bInModelSet = true;
     SetEntityModel(client, model);
     g_bInModelSet = false;
 
-    RenameBotToCharacter(client, chosen);
+    // 按实际名字判断是否需要改名，避免即使名字已正确也触发 userinfo 更新。
+    SyncBotNameToCharacter(client, engineChar);
 
     if (DebugOn())
     {
         char name[32];
         CharNameForIndex(chosen, name, sizeof(name));
-        DebugPrint("[IdentityFix] ChangeTeamPost 补新生还者：ent=%d fake=%d 决定最少重复角色 %d(%s)",
+        DebugPrint("[IdentityFix] Frame_Apply 补新生还者：ent=%d fake=%d 决定最少重复角色 %d(%s)",
                       client, IsFakeClient(client) ? 1 : 0, chosen, name);
     }
 }
@@ -1711,6 +2206,97 @@ int FindTakeOverTargetBot(int client)
     }
 
     return 0;
+}
+
+/**
+ * 查找“观战中的 Bot 死亡后由该玩家接手”的目标 Bot。
+ *
+ * 源码 SurvivorBot::Event_Killed：若 Bot 有观战者，会先把 Bot 切到旁观，
+ * 再直接 humanSpectator->HandleCommand_JoinTeam(TEAM_SURVIVOR, deadCharacter)，
+ * 不经过 CTerrorPlayer::TakeOverBot。此时死亡 Bot 的 m_humanSpectatorUserID
+ * 仍指向该玩家，且已不在生还者队伍/已死亡。
+ *
+ * @return 死亡的预留 Bot 客户端索引；没有返回 0
+ */
+int FindDeadTakeoverBot(int client)
+{
+    int userid = GetClientUserId(client);
+    if (userid <= 0)
+        return 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (i == client || !IsClientInGame(i) || !IsFakeClient(i))
+            continue;
+
+        if (GetEntProp(i, Prop_Send, "m_humanSpectatorUserID") != userid)
+            continue;
+
+        // 正常存活 Bot 的接管由 TakeOverBot 上下文处理；这里只匹配死亡/已离队 Bot
+        if (GetClientTeam(i) == 2 && IsPlayerAlive(i))
+            continue;
+
+        int c = GetEntProp(i, Prop_Send, "m_survivorCharacter");
+        if (c >= 0 && c < CHAR_COUNT)
+            return i;
+    }
+
+    return 0;
+}
+
+/**
+ * 观战 Bot 死亡接管：继承死亡 Bot 的角色与模型，避免被当成“全新出生”改成最少重复角色。
+ */
+void PreserveDeadBotTakeover(int client)
+{
+    if (!Enabled() || client < 1 || client > MaxClients || !IsClientInGame(client))
+        return;
+
+    if (IsFakeClient(client) || GetClientTeam(client) == 2)
+        return;
+
+    if (g_iCtxDepth > 0 || g_iSavedChar[client] >= 0)
+        return;
+
+    if (g_bInTransition || IsInTransition() || g_bSaveDataRestore[client]
+        || g_bInRoundRespawn || g_bInputRescue || g_bReviveSkip[client])
+        return;
+
+    int target = FindDeadTakeoverBot(client);
+    if (target <= 0)
+        return;
+
+    int character = GetEntProp(target, Prop_Send, "m_survivorCharacter");
+    if (character < 0 || character >= CHAR_COUNT)
+        return;
+
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        return;
+
+    char model[128];
+    GetClientModel(target, model, sizeof(model));
+
+    // 清掉旧绑定，按目标 Bot 的身份进入后续 SetCharacter 流程
+    ReleaseNewChar(client);
+    g_iNewChar[client]   = displayChar;
+    g_fNewCharAt[client] = GetGameTime();
+    g_bNeedModel[client] = true;
+
+    if (model[0] != '\0' && StrContains(model, "models/infected/", false) == -1)
+    {
+        LearnKnownModel(displayChar, model);
+        SeedPendingModel(character, model);
+    }
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(displayChar, name, sizeof(name));
+        DebugPrint("[IdentityFix] 观战 Bot 死亡接管：ent=%d 继承 Bot=%d 身份=%d(%s) 模型=%s",
+                      client, target, displayChar, name,
+                      (model[0] != '\0') ? model : "(无)");
+    }
 }
 
 public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookParam hParams)
@@ -1791,6 +2377,9 @@ public MRESReturn Hook_TakeOverBot_Pre(int pThis, DHookReturn hReturn, DHookPara
 
 public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookParam hParams)
 {
+    if (!Enabled())
+        return MRES_Ignored;
+
     // 与 Pre 的 fake client 分支对应：fake client 没有 PushCtx。
     if (pThis >= 1 && pThis <= MaxClients && IsFakeClient(pThis))
         return MRES_Ignored;
@@ -1810,16 +2399,20 @@ public MRESReturn Hook_TakeOverBot_Post(int pThis, DHookReturn hReturn, DHookPar
  *   · 没有 jointeam3 的待用记录（前面已处理）
  *   · 玩家当前在生还者阵营
  *
- * 与 l4d2_survivor_identity_setleast 使用同一套规则：
+ * 本插件在出生期按相近规则决定角色；l4d2_survivor_identity_setleast 仍独立负责
+ * 运行时的 sm_setleast，两者各自生效、互不调用：
  *   环境1 二代地图                        → 0,1,2,3,4,5,6,7
  *   环境2 一代地图（角色池未修改）        → 7,6,5,4,3,2,1,0
  *   环境3 一代地图（角色池改为二代）      → 0,1,2,3,4,5,6,7
  *   l4d1_home=1 且地图原本是一代图       → 4,5,6,7,0,1,2,3
+ *
+ * @return  true = 已用 DHookSetParam 修改 SetCharacter 角色参数；
+ *          调用者必须返回 MRES_ChangedOverride 才会让参数修改生效。
  */
-void DecideNewSurvivor(int client, DHookParam hParams)
+bool DecideNewSurvivor(int client, DHookParam hParams)
 {
     if (g_cvSetLeast == null || !g_cvSetLeast.BoolValue)
-        return;
+        return false;
 
     // 先清理超时/失效的绑定，避免出生失败导致角色被永久占用
     CleanupNewCharBindings();
@@ -1841,16 +2434,18 @@ void DecideNewSurvivor(int client, DHookParam hParams)
 
     int displayChar = g_iNewChar[client];
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
-        return;
+        return false;
 
     int engineChar = ToEngineChar(displayChar);
     int current    = hParams.Get(1);
+    bool changed   = false;
 
     // ★ 引擎在一次出生里会多次调用 SetCharacter（每次都会重置角色），
     //   因此只要还没被释放，就每次都把它改回我们决定的身份。
     if (current != engineChar)
     {
         DHookSetParam(hParams, 1, engineChar);
+        changed = true;
         g_iInjectTotal++;
 
         if (DebugOn())
@@ -1865,10 +2460,11 @@ void DecideNewSurvivor(int client, DHookParam hParams)
     // 不再预种默认模型：SetCharacter Post 会用 DefaultModelForIndex 补齐。
     // 预种会在新生儿路径留下无人消费的 pending。
     g_bNeedModel[client] = true;
+    return changed;
 }
 
 /**
- * 给 Bot 改名，使其名称与角色一致（与 setleast 的做法相同）
+ * 给 Bot 改名，使其名称与角色一致。
  */
 void RenameBotToCharacter(int client, int displayChar)
 {
@@ -1881,29 +2477,86 @@ void RenameBotToCharacter(int client, int displayChar)
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
         return;
 
-    g_bBlockUserMsg = true;
-    SetClientInfo(client, "name", g_sCharNames[displayChar]);
-    g_bBlockUserMsg        = false;
+    char wantName[32];
+    CharNameForIndex(displayChar, wantName, sizeof(wantName));
 
-    g_iRenamedChar[client] = displayChar;
+    if (DebugOn())
+    {
+        char oldName[64];
+        GetClientName(client, oldName, sizeof(oldName));
+        DebugPrint("[IdentityFix] Bot 改名: ent=%d \"%s\" -> \"%s\"",
+                      client, oldName, wantName);
+    }
+
+    g_bBlockUserMsg = true;
+    SetClientInfo(client, "name", wantName);
+    g_bBlockUserMsg        = false;
 }
 
 /**
- * Bot 的最终角色确定后同步一次名字。
- * 不能只在 g_iNewChar 路径改名：玩家闲置承接、ptr 恢复等路径
- * 也可能得到一个正确角色，但 g_iNewChar 为 -1。
+ * 给 Bot 排一次“下一帧名字校验”。
+ * 引擎在同一出生里会多次调用 SetCharacter，并可能把名字暂时设回旧角色；
+ * 这里只用一个每客户端标记合并本帧所有请求，下一帧按最终角色校正一次。
  */
-void SyncBotNameToCharacter(int client, int engineChar)
+void RequestBotNameSync(int client)
 {
-    if (!IsFakeClient(client))
+    if (client < 1 || client > MaxClients)
+        return;
+
+    if (g_bBotNameSyncQueued[client])
+        return;
+
+    g_bBotNameSyncQueued[client] = true;
+    RequestFrame(Frame_SyncBotName, client);
+}
+
+/**
+ * 下一帧统一检查 Bot 实际名字；不一致才改名。
+ * 同一次出生里的两次 SetCharacter、player_spawn 会合并到这一次检查。
+ */
+public void Frame_SyncBotName(int client)
+{
+    if (client < 1 || client > MaxClients)
+        return;
+
+    g_bBotNameSyncQueued[client] = false;
+
+    if (!Enabled() || !IsClientInGame(client) || !IsFakeClient(client) || GetClientTeam(client) != 2)
+        return;
+
+    int engineChar = GetEntProp(client, Prop_Send, "m_survivorCharacter");
+    if (engineChar < 0 || engineChar >= CHAR_COUNT)
         return;
 
     int displayChar = ToDisplayChar(engineChar);
     if (displayChar < 0 || displayChar >= CHAR_COUNT)
         return;
 
-    if (g_iRenamedChar[client] != displayChar)
-        RenameBotToCharacter(client, displayChar);
+    char wantName[32];
+    CharNameForIndex(displayChar, wantName, sizeof(wantName));
+
+    char currentName[64];
+    if (GetClientName(client, currentName, sizeof(currentName))
+        && strcmp(currentName, wantName, false) == 0)
+        return;
+
+    RenameBotToCharacter(client, displayChar);
+}
+
+/**
+ * Bot 的名字同步入口：只排下一帧校验，不在这里立即改名。
+ * 这样一次出生里的多次 SetCharacter 只会触发一次实际改名。
+ */
+void SyncBotNameToCharacter(int client, int engineChar)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || !IsFakeClient(client))
+        return;
+
+    int displayChar = ToDisplayChar(engineChar);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        return;
+
+    RequestBotNameSync(client);
 }
 
 /**
@@ -1934,9 +2587,8 @@ void ReleaseNewChar(int client)
     if (client < 1 || client > MaxClients)
         return;
 
-    g_iNewChar[client]     = -1;
-    g_fNewCharAt[client]   = 0.0;
-    g_iRenamedChar[client] = -1;
+    g_iNewChar[client]   = -1;
+    g_fNewCharAt[client] = 0.0;
 }
 
 void ReleaseAllNewChar()
@@ -1981,17 +2633,25 @@ void CleanupNewCharBindings()
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(event.GetInt("userid"));
-    if (client <= 0 || !g_bReviveSkip[client])
+    if (client <= 0 || client > MaxClients)
         return;
 
-    // 复活出生事件完成后再下一帧清除；不使用定时窗口。
-    RequestFrame(Frame_ClearReviveSkip, GetClientUserId(client));
+    // 出生完成后统一排一次下一帧 Bot 名字校验：同一次出生里的多次
+    // SetCharacter / 玩家出生事件会合并成一次改名。
+    if (IsFakeClient(client))
+        RequestBotNameSync(client);
+
+    if (!g_bReviveSkip[client])
+        return;
+
+    // 复活出生事件完成后再下一帧清除；直接传实体索引，避免个别 fake client
+    // 的 GetClientUserId 为 0 时 Frame 找不到客户端、跳过标记永久残留。
+    RequestFrame(Frame_ClearReviveSkip, client);
 }
 
-public void Frame_ClearReviveSkip(int userid)
+public void Frame_ClearReviveSkip(int client)
 {
-    int client = GetClientOfUserId(userid);
-    if (client > 0)
+    if (client > 0 && client <= MaxClients)
         g_bReviveSkip[client] = false;
 }
 
@@ -2019,12 +2679,48 @@ public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 }
 
 /**
+ * 回合重启（包含团灭重启）开始前清理上一轮的新生还者绑定。
+ * 团灭重启走 RoundRespawn 保持当前身份，旧 g_iNewChar 若残留会在 Post 覆盖它，
+ * 表现为 Bot 从 Bill/Zoey/Francis/Louis 变成 Rochelle/Coach/Ellis。
+ */
+public void Event_RoundStartPre(Event event, const char[] name, bool dontBroadcast)
+{
+    // 回合重启不应带着上一回合的作用域栈/jointeam3 记录进入新出生
+    g_iCtxDepth = 0;
+    g_iCapturedChar = -1;
+    for (int i = 0; i < CTX_MAX; i++)
+    {
+        g_iCtxSource[i]      = 0;
+        g_iCtxChar[i]        = -1;
+        g_iCtxKind[i]        = CTX_NONE;
+        g_iCtxPendingChar[i] = -1;
+    }
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        ReleaseNewChar(i);
+        g_bNeedModel[i] = false;
+        g_bBotNameSyncQueued[i] = false;
+        g_iSavedChar[i]     = -1;
+        g_sSavedModel[i][0] = '\0';
+        g_iSavedTick[i]     = 0;
+    }
+
+    if (DebugOn())
+        DebugPrint("[IdentityManager] round_start_pre_entity：已清理上一轮新生还者绑定");
+}
+
+/**
  * 计算给 client 分配的角色（显示/模型索引）
  */
 int LeastCharFor(int client)
 {
     int  least[CHAR_COUNT];
+    int  counted[MAXPLAYERS + 1];
     char model[128];
+
+    for (int c = 0; c <= MaxClients; c++)
+        counted[c] = -1;
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2033,27 +2729,28 @@ int LeastCharFor(int client)
 
         GetClientModel(i, model, sizeof(model));
 
-        int idx = -1;
-        for (int m = 0; m < CHAR_COUNT; m++)
-        {
-            if (strcmp(model, g_sCharModels[m], false) == 0)
-            {
-                idx = m;
-                break;
-            }
-        }
+        // 标准/轻量模型、显式自定义模型、运行时学习模型都能识别
+        int idx = CharacterForModel(model);
 
         if (idx < 0)
         {
+            // 正在注入且模型尚未换成目标模型：交给下方预留统计，避免一人占两角色。
+            if (g_iNewChar[i] >= 0)
+                continue;
+
+            // 未知模型时回退到引擎角色索引；一代索引池下引擎只写 0-3，
+            // 必须先映射成显示索引（4-7），否则 least[] 会统计到错误的角色槽位。
             idx = GetEntProp(i, Prop_Send, "m_survivorCharacter");
             if (idx < 0 || idx >= CHAR_COUNT)
                 continue;
+            idx = ToDisplayChar(idx);
         }
 
+        counted[i] = idx;
         least[idx]++;
     }
 
-    // ★ 其它客户端正在注入中的角色也算"已占用 1 个"
+    // ★ 其它客户端正在注入中的角色也算"已占用 1 个"；同一客户端只计一次
     for (int i = 1; i <= MaxClients; i++)
     {
         if (i == client || g_iNewChar[i] < 0)
@@ -2063,11 +2760,10 @@ int LeastCharFor(int client)
         if (reserved < 0 || reserved >= CHAR_COUNT)
             continue;
 
-        // 该客户端的实际模型若已经是这个角色，上面已经计入，不重复累加
-        char m[128];
-        GetClientModel(i, m, sizeof(m));
-        if (strcmp(m, g_sCharModels[reserved], false) != 0)
-            least[reserved]++;
+        if (counted[i] == reserved)
+            continue;
+
+        least[reserved]++;
     }
 
     int order[CHAR_COUNT];
@@ -2094,7 +2790,7 @@ int LeastCharFor(int client)
  */
 void BuildLeastOrder(int[] order)
 {
-    int  effective = L4D2_SurvivorSet_GetEffective();    // 1=一代 / 2=二代
+    int  effective = GetSurvivorSetNow();    // 1=一代 / 2=二代
     bool home      = (g_cvSetLeastHome != null && g_cvSetLeastHome.BoolValue)
              && (effective == 2)
              && (ReadMissionSurvivorSet() == 1);
@@ -2133,7 +2829,7 @@ void BuildLeastOrder(int[] order)
  */
 int ToEngineChar(int ch)
 {
-    if (L4D2_SurvivorSet_GetEffective() != 1)
+    if (GetSurvivorSetNow() != 1)
         return ch;
 
     switch (ch)
@@ -2155,7 +2851,7 @@ int ToEngineChar(int ch)
  */
 int ToDisplayChar(int ch)
 {
-    if (L4D2_SurvivorSet_GetEffective() != 1)
+    if (GetSurvivorSetNow() != 1)
         return ch;
 
     switch (ch)
@@ -2319,16 +3015,14 @@ public MRESReturn Hook_SetCharacter_Pre(int pThis, DHookParam hParams)
     if (g_iCtxDepth <= 0)
     {
         // 不属于任何"交接/jointeam3"作用域 → 这是一次全新的生还者出生
-        DecideNewSurvivor(pThis, hParams);
-        return MRES_Ignored;
+        return DecideNewSurvivor(pThis, hParams) ? MRES_ChangedOverride : MRES_Ignored;
     }
 
     // ★ 已经被判定为"新生还者"的实体：即使此刻存在其它交接上下文，
     //   也要继续把身份重申到位，直到出生完成（否则引擎的后续调用会把它改回去）。
     if (g_iNewChar[pThis] >= 0)
     {
-        DecideNewSurvivor(pThis, hParams);
-        return MRES_Ignored;
+        return DecideNewSurvivor(pThis, hParams) ? MRES_ChangedOverride : MRES_Ignored;
     }
 
     int top  = g_iCtxDepth - 1;
@@ -2406,7 +3100,7 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
         return MRES_Ignored;
 
     // 引擎已经进入过 SetCharacter：这个生还者的身份流程已经由引擎/交接处理。
-    // 后续 ChangeTeam Post 不得再把它当“没有身份的新生还者”。
+    // 后续 ChangeTeam/Frame 兜底不得再把它当“没有身份的新生还者”。
     g_bEngineIdentitySet[pThis] = true;
 
     // ptr 恢复期间：引擎按存档写角色/模型，Post 也不能再用 g_iNewChar 兜底。
@@ -2428,7 +3122,7 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
 
         if (currentChar != handoffChar)
         {
-            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", handoffChar, 1);
+            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", handoffChar);
             if (DebugOn())
                 DebugPrint("[IdentityManager] ptr 恢复中接管 Post 兜底：ent=%d %d -> %d(%s)",
                               pThis, currentChar, handoffChar, g_sCharNames[handoffChar]);
@@ -2453,13 +3147,22 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     // ★ 最终校验：引擎保存的角色必须是我们为"新生还者"决定的身份。
     //   引擎可能在这一帧内多次调用 SetCharacter，最后一次不一定听 Pre 的改写，
     //   因此在 Post 里再强制写回一次（这是保底，正常 Pre 已能覆盖）。
-    if (g_iNewChar[pThis] >= 0)
+    //   ★ 但以下上下文已经由专用身份逻辑负责，不能再用上一轮残留的 g_iNewChar 覆盖：
+    //     团灭/回合重启(RoundRespawn)、救援柜、除颤器、ptr 恢复、过渡、jointeam3、交接作用域。
+    if (g_iNewChar[pThis] >= 0
+        && !g_bInRoundRespawn
+        && !g_bInputRescue
+        && !g_bSaveDataRestore[pThis]
+        && !g_bReviveSkip[pThis]
+        && !g_bInTransition
+        && g_iCtxDepth <= 0
+        && g_iSavedChar[pThis] < 0)
     {
         int wantEngine = ToEngineChar(g_iNewChar[pThis]);
 
         if (character != wantEngine)
         {
-            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", wantEngine, 1);
+            SetEntProp(pThis, Prop_Send, "m_survivorCharacter", wantEngine);
 
             if (DebugOn())
             {
@@ -2474,10 +3177,14 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     }
 
     // ★ 目标模型优先级：
-    //   ① 本次交接捕获的模型（仅允许注入给"目标生还者"，交接结束时才删除）
-    //   ② 否则仅在本次确实注入过角色时，用**本图索引池对应的默认模型**补齐外观
+    //   ① 显式配置的自定义模型 cvar
+    //   ② 本次交接捕获的模型（仅允许注入给"目标生还者"，交接结束时才删除）
+    //   ③ 当前模型已经属于目标角色（标准/自定义/学习到的）→ 保留并学习
+    //   ④ 已学习的自定义模型 / 本图默认模型
     char wantModel[128];
     bool fromPending = false;
+    char modelSource[48];
+    modelSource[0] = '\0';
 
     if (g_iPendingTick[character] >= 0)
     {
@@ -2516,15 +3223,58 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
         }
     }
 
-    if (!fromPending)
+    int displayChar = ToDisplayChar(character);
+    if (displayChar < 0 || displayChar >= CHAR_COUNT)
+        displayChar = character;
+
+    if (g_sConfiguredModels[displayChar][0] != '\0')
     {
-        if (!injected)
+        // 显式配置优先级最高：玩家明确指定了该角色模型
+        strcopy(wantModel, sizeof(wantModel), g_sConfiguredModels[displayChar]);
+        strcopy(modelSource, sizeof(modelSource), "来自自定义模型配置");
+    }
+    else if (fromPending)
+    {
+        LearnKnownModel(displayChar, wantModel);
+        strcopy(modelSource, sizeof(modelSource), "来自交接记录");
+    }
+    else
+    {
+        char currentNow[128];
+        GetClientModel(pThis, currentNow, sizeof(currentNow));
+
+        int currentDisplay = CharacterForModel(currentNow);
+        bool currentIsTarget = (currentDisplay == displayChar)
+                            || (currentDisplay < 0 && IsCustomModelCandidate(currentNow));
+        bool currentIsDefaultTarget = (strcmp(currentNow, g_sCharModels[displayChar], false) == 0);
+
+        // 情况1：当前模型已经是目标角色模型（自定义/轻量/标准）。
+        // 但若已学习过该角色的自定义模型、而引擎这次只给了默认模型，则优先用已学习的自定义模型。
+        if (currentIsTarget && !(currentIsDefaultTarget && g_sKnownModels[displayChar][0] != '\0'))
+        {
+            strcopy(wantModel, sizeof(wantModel), currentNow);
+            LearnKnownModel(displayChar, currentNow);
+            strcopy(modelSource, sizeof(modelSource),
+                    (currentDisplay == displayChar) ? "模型已属于目标角色" : "保留自定义模型");
+        }
+        // 情况2：已学习到该角色的自定义模型，且本次是注入出生（或当前已是目标默认模型）→ 应用它。
+        else if (g_sKnownModels[displayChar][0] != '\0' && (injected || currentIsTarget))
+        {
+            strcopy(wantModel, sizeof(wantModel), g_sKnownModels[displayChar]);
+            strcopy(modelSource, sizeof(modelSource), "来自已学习的自定义模型");
+        }
+        // 情况3：未注入且当前模型也没什么可保留的 → 保持原状，只同步名字。
+        else if (!injected)
         {
             SyncBotNameToCharacter(pThis, character);
             return MRES_Ignored;
         }
-
-        DefaultModelForIndex(character, wantModel, sizeof(wantModel));
+        // 情况4：默认模型
+        else
+        {
+            ResolveModelForIndex(displayChar, wantModel, sizeof(wantModel));
+            strcopy(modelSource, sizeof(modelSource), "默认模型");
+        }
     }
 
     // 模型已经是目标模型时不做任何写入（但日志仍要输出，便于排查）
@@ -2532,28 +3282,41 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
     GetClientModel(pThis, current, sizeof(current));
     if (strcmp(current, wantModel, false) == 0)
     {
-        if (DebugOn() && g_iLoggedNoChange[pThis] != 100 + character)
+        if (DebugOn() && g_iLoggedNoChange[pThis] != 100 + displayChar)
         {
-            g_iLoggedNoChange[pThis] = 100 + character;
+            g_iLoggedNoChange[pThis] = 100 + displayChar;
 
             char name[32];
             CharNameForIndex(character, name, sizeof(name));
 
             DebugPrint("[IdentityFix] 模型已正确，不修改: ent=%d char=%d(%s) 模型=%s（%s）",
-                          pThis, character, name, current,
-                          fromPending ? "来自交接记录" : "默认模型");
+                          pThis, character, name, current, modelSource);
         }
 
         SyncBotNameToCharacter(pThis, character);
         return MRES_Ignored;
     }
 
+    // 自定义/已学习模型不可用时回退默认模型；绝不裸调用 SetEntityModel 设置未缓存模型
+    if (!EnsureModelPrecached(wantModel))
+    {
+        DefaultModelForIndex(displayChar, wantModel, sizeof(wantModel));
+        if (!EnsureModelPrecached(wantModel))
+        {
+            SyncBotNameToCharacter(pThis, character);
+            return MRES_Ignored;
+        }
+
+        strcopy(modelSource, sizeof(modelSource), "默认模型（回退）");
+        if (strcmp(current, wantModel, false) == 0)
+        {
+            SyncBotNameToCharacter(pThis, character);
+            return MRES_Ignored;
+        }
+    }
+
     g_bInModelSet = true;
-
-    // 兜底预缓存，避免 UTIL_SetModel 因模型未缓存而 Error()
-    PrecacheModel(wantModel, true);
     SetEntityModel(pThis, wantModel);
-
     g_bInModelSet = false;
 
     if (DebugOn())
@@ -2563,13 +3326,167 @@ public MRESReturn Hook_SetCharacter_Post(int pThis, DHookParam hParams)
         GetClientModel(pThis, after, sizeof(after));
         CharNameForIndex(character, name, sizeof(name));
         DebugPrint("[IdentityFix] 补模型: ent=%d char=%d(%s) 模型=%s（%s）",
-                      pThis, character, name, after,
-                      fromPending ? "来自交接记录" : "默认模型");
+                      pThis, character, name, after, modelSource);
     }
 
     SyncBotNameToCharacter(pThis, character);
 
     return MRES_Ignored;
+}
+
+/**
+ * 在 HandleCommand_JoinTeam Pre 阶段提前确定角色，并写入 character 参数。
+ * 多数路径下引擎的 ChooseSurvivorCharacter -> SetModel -> SetCharacter 第一次
+ * 就会选到正确角色/默认模型/名字，减少后续 SetCharacter Post 的兜底修正。
+ * 例外：L4D1 home 模式（effective=2 且 mission=1）下，team 2 的引擎候选表
+ * 只枚举 0-3，4-7 角色无法在参数层生效，此时保留 g_iNewChar，交给 SetCharacter Pre 注入。
+ *
+ * 覆盖：新 Bot、ReplaceWithBot、TakeOverBot、ptr 接管。
+ * 真人直接加入（ignoreTeamLimit=false，含 jointeam3 回切）、过渡/救援柜/
+ * 回合复活/除颤器仍走各自已有专用钩子，避免改变引擎满员回退行为。
+ *
+ * @return true = 修改了参数；调用者应返回 MRES_ChangedHandled，
+ *         以应用参数修改且保留 HandleCommand_JoinTeam 原本的 bool 返回值。
+ */
+bool TryEarlyInjectJoinTeam(int pThis, DHookParam hParams)
+{
+    if (!Enabled() || hParams == null)
+        return false;
+
+    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis))
+        return false;
+
+    // 已经在生还者阵营时 HandleCommand_JoinTeam 会直接返回，不介入。
+    if (GetClientTeam(pThis) == 2)
+        return false;
+
+    int current = hParams.Get(2);
+
+    // ★ 真人直接加入（ignoreTeamLimit=false）不在参数层提前改角色：
+    //   修改 character 参数会让引擎进入“明确选择角色”分支，可能改变满员回退行为，
+    //   甚至在队伍已满、JoinTeam 最终返回 false 时留下无效的 g_iNewChar 绑定。
+    //   真人直接加入仍由 SetCharacter Pre 处理；下面的早期注入只覆盖：
+    //     · Bot 出生/替换（fake client）
+    //     · 玩家接管 Bot / 过渡恢复接管（SurvivorReplacement::Restore 传 ignoreTeamLimit=true）
+    bool isFakeClient  = IsFakeClient(pThis);
+    bool ignoreLimit   = (hParams.Get(3) != 0);
+    if (!isFakeClient && !ignoreLimit)
+        return false;
+
+    // ① ptr 恢复期间接管：接管身份优先，且要在过渡跳过之前处理。
+    if (g_bSaveDataRestore[pThis] && g_bPtrHandoff[pThis] && g_iPtrHandoffChar[pThis] >= 0)
+    {
+        int want = g_iPtrHandoffChar[pThis];
+        if (want < 0 || want >= CHAR_COUNT || current == want)
+            return false;
+
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+        DHookSetParam(hParams, 2, want);
+
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(want, name, sizeof(name));
+            DebugPrint("[IdentityFix] 早期注入（ptr 接管）: ent=%d 身份=%d(%s)（原参数=%d）",
+                          pThis, want, name, current);
+        }
+        return true;
+    }
+
+    // ② 过渡、存档恢复、回合复活、救援柜、除颤器：走各自专用路径，不提前改。
+    if (g_bInTransition || IsInTransition() || g_bSaveDataRestore[pThis]
+        || g_bInRoundRespawn || g_bInputRescue || g_bReviveSkip[pThis])
+        return false;
+
+    // ③ 交接作用域：按与被接管者/发起者匹配的目标实体注入。
+    if (g_iCtxDepth > 0)
+    {
+        int top  = g_iCtxDepth - 1;
+        int kind = g_iCtxKind[top];
+        int want = g_iCtxChar[top];
+
+        if (kind == CTX_NONE || want < 0 || want >= CHAR_COUNT)
+            return false;
+
+        if (kind == CTX_BOT_ONLY && !IsFakeClient(pThis))
+            return false;
+        if (kind == CTX_SOURCE_ONLY && pThis != g_iCtxSource[top])
+            return false;
+
+        // 目标实体进入交接出生：清掉它可能残留的上一轮新生还者绑定。
+        ReleaseNewChar(pThis);
+        g_bNeedModel[pThis] = false;
+
+        if (current == want)
+            return false;
+
+        DHookSetParam(hParams, 2, want);
+
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(want, name, sizeof(name));
+            DebugPrint("[IdentityFix] 早期注入（交接）: ent=%d 身份=%d(%s)（原参数=%d）",
+                          pThis, want, name, current);
+        }
+        return true;
+    }
+
+    // ④ 全新出生：在这里就决定最少重复角色。
+    //    清掉可能残留的旧绑定，避免旧 g_iNewChar 被带到这次出生。
+    ReleaseNewChar(pThis);
+    g_bNeedModel[pThis] = false;
+
+    if (g_cvSetLeast == null || !g_cvSetLeast.BoolValue)
+        return false;
+
+    CleanupNewCharBindings();
+
+    int chosen = LeastCharFor(pThis);
+    if (chosen < 0 || chosen >= CHAR_COUNT)
+        return false;
+
+    g_iNewChar[pThis]   = chosen;
+    g_fNewCharAt[pThis] = GetGameTime();
+    g_bNeedModel[pThis] = true;
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(chosen, name, sizeof(name));
+        DebugPrint("[IdentityFix] 早期决定最少重复角色: ent=%d %d(%s)", pThis, chosen, name);
+    }
+
+    int want = ToEngineChar(chosen);
+
+    // L4D1 home 模式：引擎 UnusedSurvivorCharacter 对 team 2 仍只枚举 0-3，
+    // 4-7 作为 character 参数不会被 ChooseSurvivorCharacter 采纳；
+    // 保留 g_iNewChar 决定，交给 SetCharacter Pre 直接改写。
+    if (want >= 4 && want <= 7 && GetSurvivorSetNow() == 2 && ReadMissionSurvivorSet() == 1)
+    {
+        if (DebugOn())
+        {
+            char name[32];
+            CharNameForIndex(chosen, name, sizeof(name));
+            DebugPrint("[IdentityFix] L4D1 home 角色 %d(%s) 延后到 SetCharacter Pre 注入", chosen, name);
+        }
+        return false;
+    }
+
+    if (current == want)
+        return false;
+
+    DHookSetParam(hParams, 2, want);
+
+    if (DebugOn())
+    {
+        char name[32];
+        CharNameForIndex(chosen, name, sizeof(name));
+        DebugPrint("[IdentityFix] 早期注入（HandleCommand_JoinTeam）: ent=%d 角色=%d(%s)（原参数=%d）",
+                      pThis, chosen, name, current);
+    }
+    return true;
 }
 
 // ============================================================================
@@ -2616,8 +3533,16 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
             g_bDirectJoinPending[pThis] = true;
             if (DebugOn())
                 DebugPrint("[IdentityFix] 直接加入生还者：ent=%d（SetCharacter 前置登记）", pThis);
+
+            // 观战 Bot 死亡后直接接手：不经过 TakeOverBot，需要提前锁定死亡 Bot 的身份/模型。
+            PreserveDeadBotTakeover(pThis);
         }
-        return MRES_Ignored;
+
+        // 更早注入：在引擎 ChooseSurvivorCharacter / SetModel / SetCharacter 之前
+        // 就把目标角色写入 HandleCommand_JoinTeam 的 character 参数。
+        // HandleCommand_JoinTeam 返回 bool：用 ChangedHandled 应用参数修改，
+        // 同时保留引擎原返回值（不能用 ChangedOverride，否则返回值会被覆盖）。
+        return TryEarlyInjectJoinTeam(pThis, hParams) ? MRES_ChangedHandled : MRES_Ignored;
     }
 
     // 只关心"尝试加入感染者"
@@ -2696,11 +3621,24 @@ public void OnClientDisconnect(int client)
     g_iSavedChar[client]     = -1;
     g_sSavedModel[client][0] = '\0';
     g_iSavedTick[client]     = 0;
+    g_sRestoreModel[client][0] = '\0';
+    g_iRestoreDisplay[client]  = -1;
 
     g_bIdentityAssignQueued[client]  = false;
     g_bDirectJoinPending[client]     = false;
     g_bSkipCTChangeTeamCtx[client]   = false;
     g_bEngineIdentitySet[client]     = false;
+    g_bNeedModel[client]             = false;
+    g_bBotNameSyncQueued[client]     = false;
+    g_bReviveSkip[client]            = false;
+    g_bSaveDataRestore[client]       = false;
+    g_bPtrHandoff[client]            = false;
+    g_iPtrHandoffChar[client]        = -1;
+    g_sPtrHandoffModel[client][0]    = '\0';
+    g_iRescueChar[client]            = -1;
+    g_sRescueModel[client][0]        = '\0';
+    g_iRoundRespawnChar[client]      = -1;
+    g_sRoundRespawnModel[client][0]  = '\0';
 
     // 清掉该客户端的新生还者绑定，避免客户端槽位复用时串身份。
     ReleaseNewChar(client);
