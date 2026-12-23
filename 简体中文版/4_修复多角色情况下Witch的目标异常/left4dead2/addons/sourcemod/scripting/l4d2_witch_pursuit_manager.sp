@@ -48,7 +48,7 @@
  *   GCC 用隐藏的 sret 首参传回，DHooks 不建模该隐式参数，会导致 call 0x0 崩溃。
  *   actions 扩展在 C++ 层以正确 ABI 拦截，并暴露 OnActionCreated / OnActionDestroyed 回调。
  *
- * 依赖：actions 扩展（3.9.2+；4.x 接口变动较大，需确认兼容性）、dhooks 扩展；
+ * 依赖：actions 扩展（3.9.2+，已验证 3.9.2 与 4.0.1；低于 3.9.2 的旧版本未测试）、dhooks 扩展；
  *       安全区域功能另需 left4dhooks 转发 L4D2_OnGetScriptValueInt
  */
 

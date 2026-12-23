@@ -18,13 +18,13 @@ Plugin file: `l4d2_witch_pursuit_manager.smx` Source: `l4d2_witch_pursuit_manage
 - Version: **Windows 2243** verified (Windows signatures are based on 2243 `server.dll`); **Linux** uses symbol names (verified on the test server)
 - SourceMod: **1.11+** (1.12 recommended; DHooks is required, usually bundled with SM 1.11+ — if `sm exts list` does not show dhooks, install it separately)
 - MetaMod:Source: **1.11+**
-- actions extension: **3.9.2 verified**; the 4.x interface changed considerably and needs separate testing
+- actions extension: **3.9.2+ verified (including 3.9.2 and 4.0.1)**; versions older than 3.9.2 are untested
 
 ## Dependent Plugins
 
 | Plugin | Purpose | Required |
 |---|---|---|
-| `actions` extension | Provides `OnActionCreated` / `OnActionDestroyed`; **3.9.2 verified**, the 4.x interface changed considerably and needs separate testing | **Required** |
+| `actions` extension | Provides `OnActionCreated` / `OnActionDestroyed`; **3.9.2+ verified (including 4.0.1)**, versions older than 3.9.2 are untested | **Required** |
 | `left4dhooks` | Only `safezone` needs the `L4D2_OnGetScriptValueInt` forwarding; without it target fixing and handover logic still work, but the safe-zone feature does not | Optional |
 
 ## Load Order

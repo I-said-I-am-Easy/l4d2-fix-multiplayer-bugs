@@ -16,13 +16,13 @@
 - 版本：**Windows 2243** 已验证（Windows 签名基于 2243 `server.dll`）；**Linux** 使用符号名（测试服已验证）
 - SourceMod：**1.11+**（推荐 1.12；需要 DHooks，SM 1.11+ 通常自带，若 `sm exts list` 中没有 dhooks 请单独安装）
 - MetaMod:Source：**1.11+**
-- actions 扩展：**3.9.2 已验证**；4.x 接口变动较大，需单独测试
+- actions 扩展：**3.9.2+ 已验证（含 3.9.2、4.0.1）**；低于 3.9.2 的旧版本未测试
 
 ## 依赖插件
 
 | 插件 | 作用 | 是否必须 |
 |---|---|---|
-| `actions` 扩展 | 提供 `OnActionCreated` / `OnActionDestroyed`；**3.9.2 已验证**，4.x 接口变动较大需另测 | **必须** |
+| `actions` 扩展 | 提供 `OnActionCreated` / `OnActionDestroyed`；**3.9.2+ 已验证（含 4.0.1）**，低于 3.9.2 的旧版本未测试 | **必须** |
 | `left4dhooks` | 仅 `safezone` 安全区功能需要 `L4D2_OnGetScriptValueInt` 转发；缺少时目标修复与交接逻辑不受影响，但安全区功能不生效 | 可选 |
 
 ## 加载顺序

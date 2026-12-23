@@ -48,7 +48,7 @@
  *   GCC returns it through a hidden sret first parameter, and DHooks does not model that implicit parameter, which leads to a call 0x0 crash.
  *   The actions extension hooks them at the C++ level with the correct ABI and exposes the OnActionCreated / OnActionDestroyed callbacks.
  *
- * Dependencies: actions extension (3.9.2+; the 4.x interface changed considerably, compatibility must be confirmed), dhooks extension;
+ * Dependencies: actions extension (3.9.2+; verified with 3.9.2 and 4.0.1, versions older than 3.9.2 are untested), dhooks extension;
  *       the safe-zone feature additionally needs left4dhooks to forward L4D2_OnGetScriptValueInt
  */
 
