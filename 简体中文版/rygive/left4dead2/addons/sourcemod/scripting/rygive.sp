@@ -7,17 +7,12 @@
 // 不在源码中 include 它的 .inc，避免编译期硬依赖。
 native void BlockAutoIdle_AllowOnce(int client);
 
-// 引擎原生补弹函数（CBaseCombatCharacter::GiveAmmo）
-//   传大数值即补满：内部按 GetAmmoDef()->MaxCarry() 截断，
-//   与游戏内拾取子弹是同一套逻辑（连 AmmoPickup 音效都一样）。
-//   gamedata: All_round_give_ammo.txt
-Handle g_hSDK_GiveAmmo;
 ConVar g_hDebug;
 
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "多功能物品菜单"
-#define PLUGIN_VERSION     "1.2.6"
+#define PLUGIN_VERSION     "1.2.7"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -2054,15 +2049,19 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                             if (team == 2)
                             {
                                 // 通知 [L4D2] Block Auto Idle 放行这次"插件主动闲置"。
-                                //   它会在 CTerrorPlayer::GoAwayFromKeyboard 入口拦截所有
-                                //   非玩家主动的闲置，所以必须在调用引擎闲置函数前先申请放行一次。
+                                //   本插件会在 CTerrorPlayer::GoAwayFromKeyboard 入口拦截所有
+                                //   非玩家主动的闲置，所以必须先申请放行，否则下面
+                                //   L4D_GoAwayFromKeyboard 触发的闲置会被它拦掉，玩家无法进入闲置。
                                 //   未安装该插件时 native 不存在，GetFeatureStatus 会返回不可用，直接跳过。
                                 if (GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce") == FeatureStatus_Available)
                                     BlockAutoIdle_AllowOnce(target);
 
                                 // 直接同步执行引擎闲置（CTerrorPlayer::GoAwayFromKeyboard）：
-                                //   目标立即切到旁观者，其原角色交给 AI 生还者 Bot 并建立闲置关联；
-                                //   本次回调末尾立即刷新菜单时，GetBotOfIdlePlayer(target) 已可识别为“闲置”。
+                                //   目标立即切换到旁观者，并把自己原来的生还者角色交给 AI Bot、
+                                //   设置 humanSpectator 关联；这样本次回调末尾立即刷新菜单时，
+                                //   GetBotOfIdlePlayer(target) 已经能识别为“闲置”。
+                                //   旧实现 GoAFKTimer 只写 m_GoAFKTimer 字段，真正闲置要等下一帧
+                                //   CTerrorPlayer::PreThink 才执行，导致立即刷新的菜单仍显示“生还”。
                                 L4D_GoAwayFromKeyboard(target);
                             }
                             else
@@ -2115,12 +2114,30 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
 
 void ChangeTeamToSurvivor(int client)
 {
-    // 灵魂态感染者直接切生还者前，先按引擎的“灵魂态退出”路径进入观察者状态：
-    //   CTerrorPlayer::ChangeTeam() 在换队前先调用 ReplaceWithBot()；对灵魂态/死亡的
-    //   感染者，ReplaceWithBot() 返回 NULL，不会生成实体化 AI 特感。
-    //   State_Transition(STATE_OBSERVER_MODE) 会经过 State_Leave_GHOST → OnLeaveGhostState()
-    //   清除 m_isGhost，并把玩家置为非存活状态；随后直接换队/接管生还者时，
-    //   不会残留灵魂态，也不会在玩家原地生成 AI 感染者。
+    // ============================================================================
+    // 灵魂态感染者直接切生还者前，先按引擎的“灵魂态退出”路径进入观察者状态。
+    //
+    // 源码依据（terrorplayer.cpp / cs_player.cpp）：
+    //   1. CTerrorPlayer::ChangeTeam(newTeam) 在换队前先调用 ReplaceWithBot()；
+    //   2. ReplaceWithBot() 对“(!IsAlive() || IsGhost()) && TEAM_ZOMBIE”直接返回 NULL，
+    //      不会为真正的灵魂态玩家生成 AI 特感；
+    //   3. 但若先把 m_isGhost 清 0 而玩家仍存活，ReplaceWithBot() 会进入僵尸分支，
+    //      创建同职业的 AI 特感 Bot，并用 ZombieReplacement::Restore() 让该 AI Bot
+    //      在玩家原地 State_Transition(STATE_ACTIVE) + Spawn() ——
+    //      即“感染者原地复活成实体 AI 特感”；
+    //   4. 反之，带着 m_isGhost=1 直接 ChangeTeam(生还者)，CCSPlayer::ChangeTeam()
+    //      调用的 OnTeamChanged()（CTerrorPlayer 实现）会因 FPlayerCanRespawn()
+    //      走 Spawn() 分支，不经过 State_Leave_GHOST / OnLeaveGhostState()，
+    //      m_isGhost 会残留在生还者身上（状态错位）。
+    //
+    // 正确做法：按 CTerrorPlayer::CommitSuicide() 对灵魂态的专门处理
+    //   （if (IsGhost()) { State_Transition(STATE_OBSERVER_MODE); return; }）
+    // 先执行 State_Transition(STATE_OBSERVER_MODE)：
+    //   - State_Leave_GHOST → OnLeaveGhostState() → m_isGhost=false，退出灵魂态；
+    //   - 进入观察者后 IsAlive()=false，随后 ChangeTeam/ReplaceWithBot() 因 !IsAlive()
+    //     返回 NULL，不会生成/实体化 AI 特感；
+    //   - 随后直接接管生还者 Bot 或直接加入生还者阵营，无需再把玩家切到旁观者队伍中转。
+    // ============================================================================
     if (GetClientTeam(client) == 3 && GetEntProp(client, Prop_Send, "m_isGhost") == 1)
         L4D_State_Transition(client, STATE_OBSERVER_MODE);
 
@@ -2159,12 +2176,13 @@ void ChangeTeamToSurvivor(int client)
     ChangeClientTeam(client, 2);
 }
 
-// 切换到感染者队伍：直接换队
-//   - 生还者 → 感染者：CTerrorPlayer::ChangeTeam() 的 ReplaceWithBot() 会为生还者队伍
-//     生成 AI 生还者 Bot 接管原角色；随后 OnTeamChanged() 因新队伍不是生还者而执行
-//     State_Transition(STATE_OBSERVER_MODE)，原有生还者状态被正常清理。
-//   - 旁观者/未分配 → 感染者：直接进入观察者状态，等待正常入鬼/复活流程。
+// 切换到感染者队伍：直接换队，不再经旁观者中转
+//   - 生还者 → 感染者：CTerrorPlayer::ChangeTeam() 的 ReplaceWithBot() 会先为生还者队伍
+//     生成 AI 生还者 Bot 接管原角色（与旧版先切旁观者时触发的是同一替换），随后
+//     OnTeamChanged() 因新队伍不是生还者而执行 State_Transition(STATE_OBSERVER_MODE)，
+//     原有生还者状态被正常清理；不会触发“灵魂态切生还者”的 OnTeamChanged→Spawn 分支。
 //   - 感染者 → 感染者：菜单已排除，不会进入。
+//   - 旁观者/未分配 → 感染者：同样直接进入观察者状态，等待正常入鬼/复活流程。
 void ChangeTeamToInfected(int client)
 {
     ChangeClientTeam(client, 3);
@@ -2453,28 +2471,21 @@ void PageExitBack(int client, int func, int item)
 //   也就是说：前置弹匣缺多少，就直接加进备弹，让"弹夹 + 备弹"达到最大总量。
 //   并且只有总量没满时才执行 —— 所以反复调用不会让备弹无限增长。
 //
-// ★ MaxCarry 不对 SourceMod 开放，但逆向确认它是弹药的固定属性值（与玩家无关）。
-//   这里每张图首次需要时探测一次：GiveAmmo 会把备弹截断到 MaxCarry，
-//   探测完就缓存，之后直接用缓存值。
+// ★ 服务器装有 xiaolinRM_weaponammo 时，MaxCarry 会按“当前武器 + 自定义 cvar”
+//   动态变化，不再适合用 GiveAmmo(9999) 探测并按 ammo type 永久缓存。
+//   这里直接调用 Left4DHooks 的 AmmoDef.MaxCarry_Call(ammoType, client)：
+//   它会真正调用引擎 CAmmoDef::MaxCarry（经过 xiaolinRM 的 detour），
+//   只读取上限、不改变备弹，也不受切枪/换人/ratio 变化影响。
 // ============================================================================
-int g_iMaxCarry[64];      // 按弹药类型缓存的 MaxCarry（0 = 尚未探测）
-
 stock int MaxCarryOf(int client, int ammotype)
 {
 	if (ammotype < 0 || ammotype >= 64)
 		return 0;
 
-	if (g_iMaxCarry[ammotype] <= 0)
-	{
-		if (g_hSDK_GiveAmmo == null)
-			return 0;
+	if (client < 1 || client > MaxClients)
+		client = -1;
 
-		// 探测：GiveAmmo 会把备弹补到（或截断到）MaxCarry
-		SDKCall(g_hSDK_GiveAmmo, client, 9999, ammotype, false);
-		g_iMaxCarry[ammotype] = GetEntProp(client, Prop_Data, "m_iAmmo", _, ammotype);
-	}
-
-	return g_iMaxCarry[ammotype];
+	return AmmoDef.MaxCarry_Call(ammotype, client);
 }
 
 /**
@@ -2483,7 +2494,7 @@ stock int MaxCarryOf(int client, int ammotype)
  */
 stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 {
-	if (weapon <= 0 || ammotype < 0 || g_hSDK_GiveAmmo == null)
+	if (weapon <= 0 || ammotype < 0)
 		return false;
 
 	// 武器最大弹匣容量（双持翻倍）
@@ -2498,11 +2509,21 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 		maxClip *= 2;
 
 	int maxCarry = MaxCarryOf(client, ammotype);
-	if (maxCarry <= 0)
+	// -2 = xiaolinRM_weaponammo 的无限弹药；0/负数 = 不可携带，均不补
+	if (maxCarry == -2 || maxCarry <= 0)
 		return false;
 
 	int clip    = GetEntProp(weapon, Prop_Data, "m_iClip1");
 	int reserve = GetEntProp(client, Prop_Data, "m_iAmmo", _, ammotype);
+
+	// 复刻 CWeaponAmmoSpawn::Use：弹匣里的升级弹药不算普通子弹，
+	// 计算总量时要从当前弹匣扣除，否则会少补/多补。
+	if (HasEntProp(weapon, Prop_Send, "m_nUpgradedPrimaryAmmoLoaded"))
+	{
+		int upgraded = GetEntProp(weapon, Prop_Send, "m_nUpgradedPrimaryAmmoLoaded", 1);
+		if (upgraded > 0)
+			clip -= upgraded;
+	}
 
 	// 与引擎一致：总量已满就什么都不做（幂等）
 	if (maxCarry + maxClip <= clip + reserve)
@@ -2515,79 +2536,18 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 
 void ReloadAmmo(int client)
 {
-    // ★ 改用引擎自身的补弹函数。
-    //
-    //   旧实现只处理 M60 / 榴弹发射器且写死 convar 数值，其它武器不补；
-    //   GiveAmmo 内部按 GetAmmoDef()->MaxCarry() 截断，传大数值即等于补满，
-    //   与游戏内拾取子弹是同一套逻辑（连音效都是 AmmoPickup）。
-    if (g_hSDK_GiveAmmo != null)
-    {
-        int wpn = GetPlayerWeaponSlot(client, 0);
-        if (wpn > MaxClients && IsValidEntity(wpn))
-        {
-            int at = GetEntProp(wpn, Prop_Data, "m_iPrimaryAmmoType");
-            if (at >= 0)
-            {
-                // 完全复刻引擎拾取子弹的算法：
-                //   备弹 = MaxCarry + 最大弹匣 - 当前弹夹（总量已满则不动）
-                FillAmmoToMax(client, wpn, at);
-
-                return;
-            }
-        }
-    }
-
-    // —— 以下为旧逻辑，仅在 SDKCall 创建失败时兜底 ——
+    // 按引擎弹药堆公式补满主武器：
+    //   reserve = MaxCarry + 最大弹匣 - 有效弹匣（总量已满则不动）
+    // MaxCarry 通过 Left4DHooks 调用 CAmmoDef::MaxCarry，会经过 xiaolinRM_weaponammo 的 detour。
     int weapon = GetPlayerWeaponSlot(client, 0);
     if (weapon <= MaxClients || !IsValidEntity(weapon))
         return;
 
-    int m_iPrimaryAmmoType = GetEntProp(weapon, Prop_Send, "m_iPrimaryAmmoType");
-    if (m_iPrimaryAmmoType == -1)
+    int ammotype = GetEntProp(weapon, Prop_Data, "m_iPrimaryAmmoType");
+    if (ammotype < 0)
         return;
 
-    char cls[32];
-    GetEntityClassname(weapon, cls, sizeof cls);
-    if (strcmp(cls, "weapon_rifle_m60") == 0)
-    {
-        static ConVar cM60;
-        if (!cM60)
-            cM60 = FindConVar("ammo_m60_max");
-
-        SetEntProp(weapon, Prop_Send, "m_iClip1", L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize));
-        SetEntProp(client, Prop_Send, "m_iAmmo", cM60.IntValue, _, m_iPrimaryAmmoType);
-    }
-    else if (strcmp(cls, "weapon_grenade_launcher") == 0) {
-        static ConVar cGrenadelau;
-        if (!cGrenadelau)
-            cGrenadelau = FindConVar("ammo_grenadelauncher_max");
-
-        SetEntProp(weapon, Prop_Send, "m_iClip1", L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize));
-        SetEntProp(client, Prop_Send, "m_iAmmo", cGrenadelau.IntValue, _, m_iPrimaryAmmoType);
-    }
-    else
-    {
-        // 通用武器：与 All_round_safety_zone 相同的做法。
-        //
-        //   以前的实现只处理 M60 和榴弹发射器，其它武器补弹靠 "give ammo"
-        //   这种【固定数量】的方式；一旦服务器改过弹匣容量（备用弹匣），
-        //   就补不满。这里改成按引擎实际弹夹容量计算需要补多少，
-        //   再补足【一个弹匣的量】，与配置的弹匣大小保持一致。
-        int clip = L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize);
-        if (clip <= 0)
-            return;
-
-        if (GetEntProp(weapon, Prop_Send, "m_isDualWielding", 1))
-            clip *= 2;
-
-        // 需要补的备弹 = 一个弹匣 - 弹夹里现有的
-        int want = clip - GetEntProp(weapon, Prop_Data, "m_iClip1");
-        if (want <= 0)
-            return;
-
-        int cur = GetEntProp(client, Prop_Data, "m_iAmmo", _, m_iPrimaryAmmoType);
-        SetEntProp(client, Prop_Data, "m_iAmmo", cur + want, _, m_iPrimaryAmmoType);
-    }
+    FillAmmoToMax(client, weapon, ammotype);
 }
 
 void CheatCommand(int client, const char[] command)
@@ -2631,36 +2591,36 @@ void InitData()
     char sPath[PLATFORM_MAX_PATH];
     BuildPath(Path_SM, sPath, sizeof sPath, "gamedata/%s.txt", GAMEDATA);
     if (!FileExists(sPath))
-        SetFailState("\n==========\n缺少必需的文件：\"%s\"\n==========", sPath);
+        SetFailState("\n==========\nMissing required file: \"%s\".\n==========", sPath);
 
     GameData hGameData = new GameData(GAMEDATA);
     if (!hGameData)
-        SetFailState("加载 \"%s.txt\" gamedata 失败。", GAMEDATA);
+        SetFailState("Failed to load \"%s.txt\" gamedata.", GAMEDATA);
 
     g_iOff_m_nFallenSurvivors = hGameData.GetOffset("m_nFallenSurvivors");
     if (g_iOff_m_nFallenSurvivors == -1)
-        SetFailState("找不到偏移：m_nFallenSurvivors");
+        SetFailState("Failed to find offset: m_nFallenSurvivors");
 
     g_iOff_m_FallenSurvivorTimer = hGameData.GetOffset("m_FallenSurvivorTimer");
     if (g_iOff_m_FallenSurvivorTimer == -1)
-        SetFailState("找不到偏移：m_FallenSurvivorTimer");
+        SetFailState("Failed to find offset: m_FallenSurvivorTimer");
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "TerrorNavMesh::GetLastCheckpoint"))
-        LogError("找不到签名：\"TerrorNavMesh::GetLastCheckpoint\"");
+        LogError("Failed to find signature: \"TerrorNavMesh::GetLastCheckpoint\"");
     else {
         PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
         if (!(g_hSDK_TerrorNavMesh_GetLastCheckpoint = EndPrepSDKCall()))
-            LogError("创建 SDKCall 失败：\"TerrorNavMesh::GetLastCheckpoint\"");
+            LogError("Failed to create SDKCall: \"TerrorNavMesh::GetLastCheckpoint\"");
     }
 
     StartPrepSDKCall(SDKCall_Raw);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, "Checkpoint::GetLargestArea"))
-        LogError("找不到签名：\"Checkpoint::GetLargestArea\"");
+        LogError("Failed to find signature: \"Checkpoint::GetLargestArea\"");
     else {
         PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
         if (!(g_hSDK_Checkpoint_GetLargestArea = EndPrepSDKCall()))
-            LogError("创建 SDKCall 失败：\"Checkpoint::GetLargestArea\"");
+            LogError("Failed to create SDKCall: \"Checkpoint::GetLargestArea\"");
     }
 
     Address pReplaceWithBot = hGameData.GetAddress("NextBotCreatePlayerBot.jumptable");
@@ -2671,26 +2631,6 @@ void InitData()
 
     InitPatchs(hGameData);
 
-    // 引擎原生补弹函数（见 gamedata/All_round_give_ammo.txt）
-    {
-        GameData hAmmo = new GameData("All_round_give_ammo");
-        if (hAmmo)
-        {
-            StartPrepSDKCall(SDKCall_Player);
-            if (PrepSDKCall_SetFromConf(hAmmo, SDKConf_Signature, "CBaseCombatCharacter::GiveAmmo"))
-            {
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // amount
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // ammoType
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // suppressSound
-                PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-                g_hSDK_GiveAmmo = EndPrepSDKCall();
-            }
-            delete hAmmo;
-        }
-        if (g_hSDK_GiveAmmo == null)
-            LogError("[补弹] 无法创建 CBaseCombatCharacter::GiveAmmo 调用，补弹功能将退回旧逻辑");
-    }
-
     delete hGameData;
 }
 
@@ -2698,20 +2638,20 @@ void InitPatchs(GameData hGameData = null)
 {
     int iOffset = hGameData.GetOffset("RoundRespawn_Offset");
     if (iOffset == -1)
-        SetFailState("找不到偏移：RoundRespawn_Offset");
+        SetFailState("Failed to find offset: RoundRespawn_Offset");
 
     int iByteMatch = hGameData.GetOffset("RoundRespawn_Byte");
     if (iByteMatch == -1)
-        SetFailState("找不到字节：RoundRespawn_Byte");
+        SetFailState("Failed to find byte: RoundRespawn_Byte");
 
     g_pStatsCondition = hGameData.GetMemSig("CTerrorPlayer::RoundRespawn");
     if (!g_pStatsCondition)
-        SetFailState("找不到地址：CTerrorPlayer::RoundRespawn");
+        SetFailState("Failed to find address: CTerrorPlayer::RoundRespawn");
 
     g_pStatsCondition += view_as<Address>(iOffset);
     int iByteOrigin = LoadFromAddress(g_pStatsCondition, NumberType_Int8);
     if (iByteOrigin != iByteMatch)
-        SetFailState("加载 'CTerrorPlayer::RoundRespawn' 失败，字节不匹配 @ %d（0x%02X != 0x%02X）", iOffset, iByteOrigin, iByteMatch);
+        SetFailState("Failed to load 'CTerrorPlayer::RoundRespawn', byte mis-match @ %d (0x%02X != 0x%02X)", iOffset, iByteOrigin, iByteMatch);
 }
 
 // https://forums.alliedmods.net/showthread.php?t=323220
@@ -2750,7 +2690,7 @@ Handle PrepCreateBotCallFromAddress(StringMap SiFuncHashMap, const char[] SIName
     Address pAddr;
     StartPrepSDKCall(SDKCall_Static);
     if (!SiFuncHashMap.GetValue(SIName, pAddr) || !PrepSDKCall_SetAddress(pAddr))
-        SetFailState("在内存中找不到 NextBotCreatePlayer<%s> 的地址。", SIName);
+        SetFailState("Unable to find NextBotCreatePlayer<%s> address in memory.", SIName);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     return EndPrepSDKCall();
@@ -2759,123 +2699,123 @@ Handle PrepCreateBotCallFromAddress(StringMap SiFuncHashMap, const char[] SIName
 void PrepWindowsCreateBotCalls(Address pJumpTableAddr)
 {
     StringMap hashMap = new StringMap();
-    // 我们已经拿到跳转表的地址：它从第一个 PUSH 指令开始，按以下模式重复：
-    // PUSH mem32（5 字节）
-    // CALL rel32（5 字节）
-    // JUMP rel8（2 字节）
-    // 反复出现。
+    // We have the address of the jump table, starting at the first PUSH instruction of the
+    // PUSH mem32 (5 bytes)
+    // CALL rel32 (5 bytes)
+    // JUMP rel8 (2 bytes)
+    // repeated pattern.
 
-    // 每个 PUSH 都是把某个字符串的地址压栈。我们取出这些字符串，以识别各个 case。
-    // 例如 "Hunter" / "Smoker" 等。
+    // Each push is pushing the address of a string onto the stack. Let's grab these strings to identify each case.
+    // "Hunter" / "Smoker" / etc.
     for (int i; i < 7; i++)
     {
-        // PUSH32、CALL32、JMP8 合计 12 字节。
+        // 12 bytes in PUSH32, CALL32, JMP8.
         Address pCaseBase     = pJumpTableAddr + view_as<Address>(i * 12);
         Address pSIStringAddr = view_as<Address>(LoadFromAddress(pCaseBase + view_as<Address>(1), NumberType_Int32));
         char    SIName[32];
         LoadStringFromAdddress(pSIStringAddr, SIName, sizeof SIName);
 
-        Address pFuncRefAddr                 = pCaseBase + view_as<Address>(6);    // CALL 的第 2 字节，5+1 字节偏移。
+        Address pFuncRefAddr                 = pCaseBase + view_as<Address>(6);    // 2nd byte of call, 5+1 byte offset.
         int     funcRelOffset                = LoadFromAddress(pFuncRefAddr, NumberType_Int32);
-        Address pCallOffsetBase              = pCaseBase + view_as<Address>(10);    // CALL 指令之后下一条指令的首字节
+        Address pCallOffsetBase              = pCaseBase + view_as<Address>(10);    // first byte of next instruction after the CALL instruction
         Address pNextBotCreatePlayerBotTAddr = pCallOffsetBase + view_as<Address>(funcRelOffset);
-        DebugPrint("找到 NextBotCreatePlayerBot<%s>() @ %08x", SIName, pNextBotCreatePlayerBotTAddr);
+        DebugPrint("Found NextBotCreatePlayerBot<%s>() @ %08x", SIName, pNextBotCreatePlayerBotTAddr);
         hashMap.SetValue(SIName, pNextBotCreatePlayerBotTAddr);
     }
 
     g_hSDK_NextBotCreatePlayerBot_Smoker = PrepCreateBotCallFromAddress(hashMap, "Smoker");
     if (!g_hSDK_NextBotCreatePlayerBot_Smoker)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateSmoker);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateSmoker);
 
     g_hSDK_NextBotCreatePlayerBot_Boomer = PrepCreateBotCallFromAddress(hashMap, "Boomer");
     if (!g_hSDK_NextBotCreatePlayerBot_Boomer)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateBoomer);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateBoomer);
 
     g_hSDK_NextBotCreatePlayerBot_Hunter = PrepCreateBotCallFromAddress(hashMap, "Hunter");
     if (!g_hSDK_NextBotCreatePlayerBot_Hunter)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateHunter);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateHunter);
 
     g_hSDK_NextBotCreatePlayerBot_Spitter = PrepCreateBotCallFromAddress(hashMap, "Spitter");
     if (!g_hSDK_NextBotCreatePlayerBot_Spitter)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateSpitter);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateSpitter);
 
     g_hSDK_NextBotCreatePlayerBot_Jockey = PrepCreateBotCallFromAddress(hashMap, "Jockey");
     if (!g_hSDK_NextBotCreatePlayerBot_Jockey)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateJockey);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateJockey);
 
     g_hSDK_NextBotCreatePlayerBot_Charger = PrepCreateBotCallFromAddress(hashMap, "Charger");
     if (!g_hSDK_NextBotCreatePlayerBot_Charger)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateCharger);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateCharger);
 
     g_hSDK_NextBotCreatePlayerBot_Tank = PrepCreateBotCallFromAddress(hashMap, "Tank");
     if (!g_hSDK_NextBotCreatePlayerBot_Tank)
-        SetFailState("无法初始化 %s SDKCall，地址查找失败。", NAME_CreateTank);
+        SetFailState("Cannot initialize %s SDKCall, address lookup failed.", NAME_CreateTank);
 }
 
 void PrepLinuxCreateBotCalls(GameData hGameData = null)
 {
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateSmoker))
-        SetFailState("找不到签名：%s", NAME_CreateSmoker);
+        SetFailState("Failed to find signature: %s", NAME_CreateSmoker);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Smoker = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Smoker)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateSmoker);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateSmoker);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateBoomer))
-        SetFailState("找不到签名：%s", NAME_CreateBoomer);
+        SetFailState("Failed to find signature: %s", NAME_CreateBoomer);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Boomer = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Boomer)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateBoomer);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateBoomer);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateHunter))
-        SetFailState("找不到签名：%s", NAME_CreateHunter);
+        SetFailState("Failed to find signature: %s", NAME_CreateHunter);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Hunter = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Hunter)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateHunter);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateHunter);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateSpitter))
-        SetFailState("找不到签名：%s", NAME_CreateSpitter);
+        SetFailState("Failed to find signature: %s", NAME_CreateSpitter);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Spitter = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Spitter)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateSpitter);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateSpitter);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateJockey))
-        SetFailState("找不到签名：%s", NAME_CreateJockey);
+        SetFailState("Failed to find signature: %s", NAME_CreateJockey);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Jockey = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Jockey)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateJockey);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateJockey);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateCharger))
-        SetFailState("找不到签名：%s", NAME_CreateCharger);
+        SetFailState("Failed to find signature: %s", NAME_CreateCharger);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Charger = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Charger)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateCharger);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateCharger);
 
     StartPrepSDKCall(SDKCall_Static);
     if (!PrepSDKCall_SetFromConf(hGameData, SDKConf_Signature, NAME_CreateTank))
-        SetFailState("找不到签名：%s", NAME_CreateTank);
+        SetFailState("Failed to find signature: %s", NAME_CreateTank);
     PrepSDKCall_AddParameter(SDKType_String, SDKPass_Pointer);
     PrepSDKCall_SetReturnInfo(SDKType_CBasePlayer, SDKPass_Pointer);
     g_hSDK_NextBotCreatePlayerBot_Tank = EndPrepSDKCall();
     if (!g_hSDK_NextBotCreatePlayerBot_Tank)
-        SetFailState("创建 SDKCall 失败：%s", NAME_CreateTank);
+        SetFailState("Failed to create SDKCall: %s", NAME_CreateTank);
 }
 
 public Action L4D_OnGrabWithTongue(int victim, int attacker)
@@ -2915,20 +2855,20 @@ public Action L4D2_OnPummelVictim(int attacker, int victim)
     if (!g_bIgnoreAbility[victim])
         return Plugin_Continue;
 
-    // 来自 "left4dhooks_test.sp"
+    // from "left4dhooks_test.sp"
     DataPack dPack = new DataPack();
     dPack.WriteCell(GetClientUserId(attacker));
     dPack.WriteCell(GetClientUserId(victim));
     RequestFrame(OnPummelTeleport, dPack);
 
-    // 下面两行用于屏蔽踉跄动画（已启用）：
+    // The following 2 lines block the stumble animation (already enabled):
     AnimHookEnable(victim, OnPummelOnAnimPre, INVALID_FUNCTION);
     CreateTimer(0.3, TimerOnPummelResetAnim, victim);
 
     return Plugin_Handled;
 }
 
-// 为解决卡住不动的问题，使用下面的做法：
+// To fix getting stuck use this:
 void OnPummelTeleport(DataPack dPack)
 {
     dPack.Reset();
@@ -2950,7 +2890,7 @@ void OnPummelTeleport(DataPack dPack)
     AcceptEntityInput(victim, "ClearParent");
 }
 
-// 要屏蔽踉跄动画，使用下面两个函数：
+// To block the stumble animation use the next two functions:
 Action OnPummelOnAnimPre(int client, int &anim)
 {
     if (anim == L4D2_ACT_TERROR_SLAMMED_WALL || anim == L4D2_ACT_TERROR_SLAMMED_GROUND)
@@ -2962,7 +2902,7 @@ Action OnPummelOnAnimPre(int client, int &anim)
     return Plugin_Continue;
 }
 
-// 不需要校验客户端 userID，因为这里只是直接移除，不会做验证
+// Don't need client userID since it's not going to be validated just removed
 Action TimerOnPummelResetAnim(Handle timer, any victim)
 {
     AnimHookDisable(victim, OnPummelOnAnimPre);
@@ -2971,11 +2911,11 @@ Action TimerOnPummelResetAnim(Handle timer, any victim)
 }
 
 // ====================================================================================================
-//					武器处理
+//					WEAPON HANDLING
 // ====================================================================================================
 public void WH_OnMeleeSwing(int client, int weapon, float &speedmodifier)
 {
-    speedmodifier = SpeedModifier(client, speedmodifier);    // 传入 speedmodifier 供后续修改
+    speedmodifier = SpeedModifier(client, speedmodifier);    // send speedmodifier to be modified
 }
 
 public void WH_OnStartThrow(int client, int weapon, L4D2WeaponType weapontype, float &speedmodifier)
@@ -3012,7 +2952,7 @@ public void WH_OnDeployModifier(int client, int weapon, L4D2WeaponType weapontyp
 float SpeedModifier(int client, float speedmodifier)
 {
     if (g_fSpeedUp[client] > 1.0)
-        speedmodifier = speedmodifier * g_fSpeedUp[client];    // 在现有倍率上相乘，避免覆盖已有的任何倍率修正
+        speedmodifier = speedmodifier * g_fSpeedUp[client];    // multiply current modifier to not overwrite any existing modifiers already
 
     return speedmodifier;
 }

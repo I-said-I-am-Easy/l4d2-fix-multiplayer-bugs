@@ -27,7 +27,7 @@ Languages: [English](English/) | [简体中文](简体中文版/)
 | [Force-Finale-Start-Fix](English/Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](English/Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](English/Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
-| [rygive](English/rygive/) | Admin item/give menu; fixes ghost-state infected switching to survivor spawning an AI infected, and idle menu display. |
+| [rygive](English/rygive/) | Admin item/give menu; fixes ghost-state infected switching to survivor spawning an AI infected and idle menu display; reads per-weapon reserve caps accurately. |
 | [Transition-Wrest-Fix](English/Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](English/Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 

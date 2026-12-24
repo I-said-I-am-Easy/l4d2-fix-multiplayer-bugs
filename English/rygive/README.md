@@ -6,8 +6,14 @@
 
 - Plugin: `rygive.smx`
 - Source: `rygive.sp`
-- Version: `1.2.6`
+- Version: `1.2.7`
 - Author: sorallll
+
+## Fixes / Changes (1.2.7)
+
+- **Reserve ammo cap lookup**: uses Left4DHooks `AmmoDef.MaxCarry_Call` to read the current weapon's MaxCarry at runtime, so per-weapon caps configured by `xiaolinRM_weaponammo` are respected (M16/AK47/SCAR/SG552 can differ even when they share an ammo type) instead of relying on a permanent per-ammo-type cache that becomes stale after weapon swaps.
+- **Removed old probe/fallback**: removed the `GiveAmmo(9999)` probe, the permanent per-ammo-type cache, the old GiveAmmo fallback code, and the `All_round_give_ammo.txt` gamedata dependency.
+- **Refill formula**: matches `CWeaponAmmoSpawn::Use` and subtracts upgraded rounds (`m_nUpgradedPrimaryAmmoLoaded`) from the effective clip before computing `MaxCarry + max clip - effective clip`; when `xiaolinRM_weaponammo` is set to `-2` (infinite ammo), no refill is performed.
 
 ## Fixes (1.2.6)
 
@@ -33,7 +39,6 @@
 1. Merge the `left4dead2` folder in this directory into the server root directory, resulting in:
    - `left4dead2/addons/sourcemod/plugins/rygive.smx`
    - `left4dead2/addons/sourcemod/gamedata/rygive.txt`
-   - `left4dead2/addons/sourcemod/gamedata/All_round_give_ammo.txt` (optional ammo-refill feature)
 2. After starting the server, run:
 
 ```text

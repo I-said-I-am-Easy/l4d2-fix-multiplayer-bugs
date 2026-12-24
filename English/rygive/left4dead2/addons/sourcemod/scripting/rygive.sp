@@ -7,17 +7,12 @@
 // Its .inc is not included in the source to avoid a hard compile-time dependency.
 native void BlockAutoIdle_AllowOnce(int client);
 
-// Engine native ammo-refill function (CBaseCombatCharacter::GiveAmmo)
-//   Passing a large value refills completely: internally clamped by GetAmmoDef()->MaxCarry(),
-//   the same logic the game uses when picking up ammo (even the AmmoPickup sound is identical).
-//   gamedata: All_round_give_ammo.txt
-Handle g_hSDK_GiveAmmo;
 ConVar g_hDebug;
 
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "Multi-purpose item menu"
-#define PLUGIN_VERSION     "1.2.6"
+#define PLUGIN_VERSION     "1.2.7"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -2456,28 +2451,21 @@ void PageExitBack(int client, int func, int item)
 //   In other words: however much the front clip is missing is added straight into the reserve, making "clip + reserve" reach the max total.
 //   And it only runs when the total is not full — so repeated calls will not grow the reserve without bound.
 //
-// ★ MaxCarry is not exposed to SourceMod, but reverse engineering confirms it is a fixed ammo attribute value (independent of the player).
-//   Here it is probed once per map the first time it is needed: GiveAmmo clamps the reserve to MaxCarry,
-//   once probed it is cached, and the cached value is used from then on.
+// ★ When xiaolinRM_weaponammo is installed, MaxCarry is resolved dynamically from the
+//   current weapon + its custom cvar, so probing with GiveAmmo(9999) and caching by ammo type is inaccurate.
+//   Call Left4DHooks AmmoDef.MaxCarry_Call(ammoType, client) instead: it calls the real
+//   engine CAmmoDef::MaxCarry (through xiaolinRM's detour), only reads the limit, does not change
+//   reserve ammo, and follows weapon swaps / player changes / ratio changes.
 // ============================================================================
-int g_iMaxCarry[64];      // MaxCarry cached per ammo type (0 = not yet probed)
-
 stock int MaxCarryOf(int client, int ammotype)
 {
 	if (ammotype < 0 || ammotype >= 64)
 		return 0;
 
-	if (g_iMaxCarry[ammotype] <= 0)
-	{
-		if (g_hSDK_GiveAmmo == null)
-			return 0;
+	if (client < 1 || client > MaxClients)
+		client = -1;
 
-		// Probe: GiveAmmo tops up (or clamps) the reserve ammo to MaxCarry
-		SDKCall(g_hSDK_GiveAmmo, client, 9999, ammotype, false);
-		g_iMaxCarry[ammotype] = GetEntProp(client, Prop_Data, "m_iAmmo", _, ammotype);
-	}
-
-	return g_iMaxCarry[ammotype];
+	return AmmoDef.MaxCarry_Call(ammotype, client);
 }
 
 /**
@@ -2486,7 +2474,7 @@ stock int MaxCarryOf(int client, int ammotype)
  */
 stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 {
-	if (weapon <= 0 || ammotype < 0 || g_hSDK_GiveAmmo == null)
+	if (weapon <= 0 || ammotype < 0)
 		return false;
 
 	// Weapon's maximum clip capacity (doubled when dual-wielding)
@@ -2501,11 +2489,21 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 		maxClip *= 2;
 
 	int maxCarry = MaxCarryOf(client, ammotype);
-	if (maxCarry <= 0)
+	// -2 = xiaolinRM_weaponammo infinite ammo; 0/negative = cannot carry; do not refill
+	if (maxCarry == -2 || maxCarry <= 0)
 		return false;
 
 	int clip    = GetEntProp(weapon, Prop_Data, "m_iClip1");
 	int reserve = GetEntProp(client, Prop_Data, "m_iAmmo", _, ammotype);
+
+	// Replicate CWeaponAmmoSpawn::Use: upgraded rounds in the clip are not regular ammo
+	// and must be subtracted from the current clip when computing the total.
+	if (HasEntProp(weapon, Prop_Send, "m_nUpgradedPrimaryAmmoLoaded"))
+	{
+		int upgraded = GetEntProp(weapon, Prop_Send, "m_nUpgradedPrimaryAmmoLoaded", 1);
+		if (upgraded > 0)
+			clip -= upgraded;
+	}
 
 	// Match the engine: do nothing if the total is already full (idempotent)
 	if (maxCarry + maxClip <= clip + reserve)
@@ -2518,79 +2516,18 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 
 void ReloadAmmo(int client)
 {
-    // ★ Switched to the engine's own ammo refill function.
-    //
-    //   The old implementation only handled the M60 / grenade launcher and hardcoded convar values, other weapons got no ammo;
-    //   GiveAmmo internally clamps by GetAmmoDef()->MaxCarry(), so passing a large value is equivalent to a full refill,
-    //   the same logic used when picking up ammo in-game (even the sound effect is AmmoPickup).
-    if (g_hSDK_GiveAmmo != null)
-    {
-        int wpn = GetPlayerWeaponSlot(client, 0);
-        if (wpn > MaxClients && IsValidEntity(wpn))
-        {
-            int at = GetEntProp(wpn, Prop_Data, "m_iPrimaryAmmoType");
-            if (at >= 0)
-            {
-                // Fully replicate the engine's ammo pickup algorithm:
-                //   reserve = MaxCarry + max clip - current clip (leave untouched if the total is already full)
-                FillAmmoToMax(client, wpn, at);
-
-                return;
-            }
-        }
-    }
-
-    // —— The following is the old logic, only a fallback when SDKCall creation fails ——
+    // Refill the primary weapon using the engine ammo-pile formula:
+    //   reserve = MaxCarry + max clip - effective clip (leave untouched if the total is already full)
+    // MaxCarry is read through Left4DHooks AmmoDef.MaxCarry_Call, which goes through xiaolinRM_weaponammo's detour.
     int weapon = GetPlayerWeaponSlot(client, 0);
     if (weapon <= MaxClients || !IsValidEntity(weapon))
         return;
 
-    int m_iPrimaryAmmoType = GetEntProp(weapon, Prop_Send, "m_iPrimaryAmmoType");
-    if (m_iPrimaryAmmoType == -1)
+    int ammotype = GetEntProp(weapon, Prop_Data, "m_iPrimaryAmmoType");
+    if (ammotype < 0)
         return;
 
-    char cls[32];
-    GetEntityClassname(weapon, cls, sizeof cls);
-    if (strcmp(cls, "weapon_rifle_m60") == 0)
-    {
-        static ConVar cM60;
-        if (!cM60)
-            cM60 = FindConVar("ammo_m60_max");
-
-        SetEntProp(weapon, Prop_Send, "m_iClip1", L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize));
-        SetEntProp(client, Prop_Send, "m_iAmmo", cM60.IntValue, _, m_iPrimaryAmmoType);
-    }
-    else if (strcmp(cls, "weapon_grenade_launcher") == 0) {
-        static ConVar cGrenadelau;
-        if (!cGrenadelau)
-            cGrenadelau = FindConVar("ammo_grenadelauncher_max");
-
-        SetEntProp(weapon, Prop_Send, "m_iClip1", L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize));
-        SetEntProp(client, Prop_Send, "m_iAmmo", cGrenadelau.IntValue, _, m_iPrimaryAmmoType);
-    }
-    else
-    {
-        // Generic weapon: same approach as All_round_safety_zone.
-        //
-        //   The previous implementation only handled the M60 and the grenade launcher, other weapons were refilled via "give ammo"
-        //   with a [fixed amount]; once the server changed the clip capacity (reserve magazines),
-        //   they could not be filled up. Here the amount needed is computed from the engine's actual clip capacity,
-        //   then [one magazine's worth] is topped up, staying consistent with the configured magazine size.
-        int clip = L4D2_GetIntWeaponAttribute(cls, L4D2IWA_ClipSize);
-        if (clip <= 0)
-            return;
-
-        if (GetEntProp(weapon, Prop_Send, "m_isDualWielding", 1))
-            clip *= 2;
-
-        // Reserve ammo needed = one magazine - what is currently in the clip
-        int want = clip - GetEntProp(weapon, Prop_Data, "m_iClip1");
-        if (want <= 0)
-            return;
-
-        int cur = GetEntProp(client, Prop_Data, "m_iAmmo", _, m_iPrimaryAmmoType);
-        SetEntProp(client, Prop_Data, "m_iAmmo", cur + want, _, m_iPrimaryAmmoType);
-    }
+    FillAmmoToMax(client, weapon, ammotype);
 }
 
 void CheatCommand(int client, const char[] command)
@@ -2673,26 +2610,6 @@ void InitData()
         PrepLinuxCreateBotCalls(hGameData);
 
     InitPatchs(hGameData);
-
-    // Engine native ammo refill function (see gamedata/All_round_give_ammo.txt)
-    {
-        GameData hAmmo = new GameData("All_round_give_ammo");
-        if (hAmmo)
-        {
-            StartPrepSDKCall(SDKCall_Player);
-            if (PrepSDKCall_SetFromConf(hAmmo, SDKConf_Signature, "CBaseCombatCharacter::GiveAmmo"))
-            {
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // amount
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // ammoType
-                PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);   // suppressSound
-                PrepSDKCall_SetReturnInfo(SDKType_PlainOldData, SDKPass_Plain);
-                g_hSDK_GiveAmmo = EndPrepSDKCall();
-            }
-            delete hAmmo;
-        }
-        if (g_hSDK_GiveAmmo == null)
-            LogError("[Ammo] Unable to create CBaseCombatCharacter::GiveAmmo call, ammo refill will fall back to the old logic");
-    }
 
     delete hGameData;
 }

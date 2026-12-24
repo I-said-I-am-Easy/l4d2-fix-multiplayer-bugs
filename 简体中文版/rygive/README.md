@@ -4,8 +4,14 @@
 
 - 插件：`rygive.smx`
 - 源码：`rygive.sp`
-- 版本：`1.2.6`
+- 版本：`1.2.7`
 - 作者：sorallll
+
+## 修复/调整（1.2.7）
+
+- **备弹上限读取**：改用 Left4DHooks 的 `AmmoDef.MaxCarry_Call` 实时读取当前武器的 MaxCarry，兼容 `xiaolinRM_weaponammo` 按武器类名分别配置的备弹上限（同一 ammo type 的 M16/AK47/SCAR/SG552 可不同），不再因切枪或永久缓存导致补弹数量不准。
+- **移除旧探测/兜底**：删除 `GiveAmmo(9999)` 探测、按 ammo type 永久缓存、旧 GiveAmmo 兜底逻辑，以及 `All_round_give_ammo.txt` gamedata 依赖。
+- **补满公式**：按引擎 `CWeaponAmmoSpawn::Use` 扣除升级弹药 `m_nUpgradedPrimaryAmmoLoaded` 后计算 `MaxCarry + 最大弹匣 - 有效弹匣`；`xiaolinRM_weaponammo` 配置为 `-2`（无限弹药）时不补。
 
 ## 修复内容（1.2.6）
 
@@ -31,7 +37,6 @@
 1. 将本目录中的 `left4dead2` 合并到服务器根目录，得到：
    - `left4dead2/addons/sourcemod/plugins/rygive.smx`
    - `left4dead2/addons/sourcemod/gamedata/rygive.txt`
-   - `left4dead2/addons/sourcemod/gamedata/All_round_give_ammo.txt`（可选补弹功能）
 2. 启动服务器后执行：
 
 ```text
