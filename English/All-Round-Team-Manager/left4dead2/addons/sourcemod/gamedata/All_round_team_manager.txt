@@ -18,7 +18,7 @@
 		"Functions"
 		{
 			/* CTerrorPlayer::ClientCommand(CCommand const&)
-			 * Player console command entry point; both the named and unnamed jointeam 2 branches are handled here.
+			 * Player console command entry; both the named and unnamed jointeam 2 branches live here.
 			 */
 			"CTerrorPlayer::ClientCommand"
 			{
@@ -143,6 +143,56 @@
 						"type"	"int"
 					}
 				}
+			}
+
+			/* CTerrorPlayer::OnEndChangeLevel()
+			 * Restoration entry after a transitioning player from the previous chapter connects; returning true continues restoration and skips
+			 * the normal new-player init block in FinishClientPutInServer.
+			 * This plugin does not intercept normal restoration; it only unbinds the placeholder Bot (keeping the Bot entity)
+			 * before restoring a timed-out player whose returning-player phase has ended and who has lost returning-player status,
+			 * so TakeOverBot cannot kick the placeholder Bot.
+			 */
+			"DD::CTerrorPlayer::OnEndChangeLevel"
+			{
+				"signature"	"CTerrorPlayer::OnEndChangeLevel"
+				"callconv"	"thiscall"
+				"return"	"bool"
+				"this"		"entity"
+			}
+
+			/* CDirector::JoinNewPlayer(DirectorNewPlayerType_t &data)
+			 * In UpdateNewPlayers(), the engine automatically chooses a team for human players still in
+			 * TEAM_UNASSIGNED and may take over a Bot. When automatic team handling is enabled the plugin
+			 * handles assignment centrally; we Supercede in the Pre phase here to avoid the engine binding a Bot
+			 * first and causing duplicate occupancy. */
+			"DD::CDirector::JoinNewPlayer"
+			{
+				"signature"	"CDirector::JoinNewPlayer"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"address"
+				"arguments"
+				{
+					"data"
+					{
+						"type"	"int"
+					}
+				}
+			}
+
+			/* CBasePlayer::UnlockPlayer()
+			 * When the opening freeze (director_min_start_players) ends, CDirectorSessionManager::
+			 * UnfreezeTeam calls UnlockPlayer() on all players including spectators via PlayerCollector(DEAD);
+			 * its internal SetMoveType(MOVETYPE_WALK) overwrites the MOVETYPE_OBSERVER set by the initial
+			 * spectator view with WALK (m_iObserverMode remains 6, appearing as move=2).
+			 * In the Post phase, after unlocking finishes: initial spectators not bound to a Bot get the initial view;
+			 * idle spectators already attached to a Bot resync observer mode and restore MOVETYPE_OBSERVER. */
+			"DD::CBasePlayer::UnlockPlayer"
+			{
+				"signature"	"CBasePlayer::UnlockPlayer"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
 			}
 		}
 		
@@ -318,14 +368,11 @@
 			}
 
 			/* SurvivorBot::ResetHumanSpectator(SurvivorBot *__hidden this) */
-			/* Engine-provided "clear idle spectator binding" function: fully resets
-			   the Bot's spectator association. It clears three fields in sequence
-			   and marks the edict changed (|= 0x101) after each clear to force
-			   network synchronization. If only m_humanSpectatorUserID is cleared
-			   with SetEntProp("m_humanSpectatorUserID", 0), the engine's proxy
-			   entity for the idle player loses its owner and is never reclaimed,
-			   leaving an invisible ghost entity that blocks survivors and makes a
-			   hit sound when shoved. */
+			/* The engine's built-in "release idle spectator binding" function: resets the spectator association on the Bot as a whole.
+			   The implementation clears three fields in sequence, marking the edict changed (|= 0x101) after each clear to force network sync.
+			   If only manual SetEntProp("m_humanSpectatorUserID", 0) is used to clear one of the fields,
+			   the proxy entity the engine uses for the idler loses ownership and is never reclaimed,
+			   leaving an invisible ghost entity in place that blocks survivors and produces hit sounds when shoved. */
 			"SurvivorBot::ResetHumanSpectator"
 			{
 				"library"	"server"
@@ -351,6 +398,31 @@
 				"linux"		"@_ZN11CBasePlayer17StartObserverModeEi"
 				"windows"	"\x55\x8B\xEC\x83\xEC\x0C\x56\x8B\xF1\x8B\x86\x24\x1D\x00\x00\xC1\xE8\x03\xA8\x01\x75\x2A\x8B\x8E\x38\x01\x00\x00\xC1\xE9\x0B\xF6\xC1\x01"
 				/* 55 8B EC 83 EC 0C 56 8B F1 8B 86 24 1D 00 00 C1 E8 03 A8 01 75 ?? 8B 8E 38 01 00 00 C1 E9 0B F6 C1 01 */
+			}
+
+			/* CBasePlayer::StopObserverMode(void)
+			 * Linux: 2155/2243 server_srv.so both export the same-named symbol;
+			 * Windows: byte signature (verified unique in the current server.dll);
+			 * used before the initial-spectator no-survivor fallback to clear the engine's m_bForcedObserverMode,
+			 * preventing CheckObserverSettings from automatically calling SetObserverTarget once transition
+			 * placeholder Bots/survivors appear and JumptoPosition-ing the ROAMING camera behind the target (-64 offset). */
+			"CBasePlayer::StopObserverMode"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer16StopObserverModeEv"
+				"windows"	"\x56\x8B\xF1\x8B\x86\x68\x1D\x00\x00\x83\xA6\x24\x1D\x00\x00\xF7\xC6\x86\x84\x1D\x00\x00\x00\x85\xC0\x74\x2A\x83\xF8\x01"
+				/* 56 8B F1 8B 86 68 1D 00 00 83 A6 24 1D 00 00 F7 C6 86 84 1D 00 00 00 85 C0 74 ?? 83 F8 01 */
+			}
+
+			/* CBasePlayer::UnlockPlayer(void)
+			 * Linux: 2155/2243 server_srv.so both export the same-named symbol;
+			 * Windows: byte signature (verified unique in the current server.dll). */
+			"CBasePlayer::UnlockPlayer"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer12UnlockPlayerEv"
+				"windows"	"\x56\x8B\xF1\x83\xBE\x80\x1F\x00\x00\x00\x74\x2A\x68\x20\x40\x00\x00\xE8\x2A\x2A\x2A\x2A\x6A\x00\x6A\x02\x8B\xCE\xE8\x2A\x2A\x2A\x2A\xC7\x86\x80\x1F\x00\x00\x00\x00\x00\x00\x5E\xC3"
+				/* 56 8B F1 83 BE 80 1F 00 00 00 74 ?? 68 20 40 00 00 E8 ?? ?? ?? ?? 6A 00 6A 02 8B CE E8 ?? ?? ?? ?? C7 86 80 1F 00 00 00 00 00 00 5E C3 */
 			}
 
 
@@ -411,6 +483,24 @@
 				"linux"		"@_Z31RestoreTransitionedSurvivorBotsv"
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x83\x2A\x2A\x85\x2A\x0F\x84\x2A\x2A\x2A\x2A\x53\x56\x57\x50\x68"
 				/* ? ? ? ? ? ? ? ? 83 ? ? 85 ? 0F 84 ? ? ? ? 53 56 57 50 68 */
+			}
+
+			/* CTerrorPlayer::OnEndChangeLevel(void) */
+			"CTerrorPlayer::OnEndChangeLevel"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer16OnEndChangeLevelEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x2A\x2A\x8B\x0D"
+				/* ? ? ? ? ? ? 53 56 57 8B ? E8 ? ? ? ? 8B ? ? 8B 0D (from Psykotikism/L4D1-2_Signatures; verified unique in the current server.dll) */
+			}
+
+			/* CDirector::JoinNewPlayer(DirectorNewPlayerType_t &) */
+			"CDirector::JoinNewPlayer"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9CDirector13JoinNewPlayerER23DirectorNewPlayerType_t"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x44\x8B\x15\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x7D\x08\x8B\x07\x8B\xD9\x89\x5D\xF8\x83\xF8\xFF"
+				/* 55 8B EC 83 EC 44 8B 15 ? ? ? ? 53 56 57 8B 7D 08 8B 07 8B D9 89 5D F8 83 F8 FF (verified unique in the current server.dll) */
 			}
 		}
         }

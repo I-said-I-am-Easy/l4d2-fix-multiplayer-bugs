@@ -15,10 +15,12 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
+Current version: **1.0.13**
+
 ## Supported Environment
 
 - Game: Left 4 Dead 2 dedicated server (Windows / Linux)
-- Version: **2243** verified (Windows signatures are based on the 2243 `server.dll`); Linux uses symbol names
+- Version: **2243** verified (all Windows signatures were verified for a unique match in the 2243 `server.dll`); Linux uses symbol names
 - SourceMod: **1.11+** (1.12 recommended; DHooks is required, and SM 1.11+ usually ships with it — if `sm exts list` does not list dhooks, install it separately)
 - MetaMod:Source: **1.11+**
 
@@ -39,6 +41,19 @@ Load `left4dhooks` first, then this plugin; `All_round_block_auto_idle` is optio
 |---|---|---|
 | Windows / Linux | `left4dead2/addons/sourcemod/plugins/All_round_team_manager.smx` | `left4dead2/addons/sourcemod/gamedata/All_round_team_manager.txt` |
 
+By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_team_manager.cfg` (the standard SourceMod path); the translation file is at `left4dead2/addons/sourcemod/translations/All_round_team_manager.phrases.txt`.
+
+## Main Features
+
+- Survivor / infected / spectator player-count limits and automatic correction of team caps under `All_round_server_max_players`;
+- `sm_away` / `sm_join` / `sm_join2` / `sm_join3` / `sm_timer` commands and `jointeam` interception;
+- Dynamic Bot management (create / revive / kick Bots) and equipment distribution by slot settings or average primary-weapon quality;
+- Returning-player team recording and restoration across maps (SteamID / IP), covering both chapter-end and map-change scenarios;
+- **Initial spectator view on first join**: a player first placed in spectators gets a one-time ROAMING view timed to the opening sequence — if a living survivor exists, follow that target; if no survivor is alive, clear the engine's forced observer state and teleport to the survivor spawn point; ordinary idling (2→1) does not trigger it;
+- **Automatic idle for returning idlers at chapter end**: once the engine restores a returning player recorded as an idler to the survivor team, the plugin automatically converts them back to idle;
+- AFK auto-move to spectators and AFK timeout kicking (admins exempt / admins included, configurable);
+- Diagnostic commands: `sm_collstate` (always prints) and `sm_afk_state` (controlled by `All_round_debug_log`).
+
 ## Console Variables
 
 | cvar | Default | Description |
@@ -48,25 +63,26 @@ Load `left4dhooks` first, then this plugin; `All_round_block_auto_idle` is optio
 | `All_round_survivor_number_of_players` | `4` | Maximum number of real players the survivor team can have (0: joining forbidden); the survivor portion of the server's total slots is calculated from this value |
 | `All_round_survivor_target_number_of_players` | `4` | Configured total number of survivors (real players + Bots); the effective value is the larger of `number_of_players` and this entry, and the configured value itself is not overwritten; determines `survivor_limit` and SpawnCheck |
 | `All_round_spectator_number_of_players` | `0` | Maximum number of players the spectator team can have |
-| `All_round_server_max_players` | `0` | Upper limit on the total number of players the server allows (0: no limit); anything above it is corrected automatically. This limits the per-team player cap settings: if a team's player setting exceeds this value, it is corrected automatically |
-| `All_round_auto_faction_enable` | `1` | Master switch for automatic team handling (0: none of this feature set runs, everything is left entirely to the game itself, and it must be disabled for non-campaign modes! \| 1: enabled) |
+| `All_round_server_max_players` | `0` | Upper limit on the total number of players the server allows (0: no limit); excess values automatically correct team caps. This limits the per-team player cap settings: if the sum of all teams' settings exceeds this value, it is corrected automatically |
+| `All_round_auto_faction_enable` | `1` | Master switch for automatic team handling (0: joining interception / returning-player handling / new-player assignment do not run; teams are left to the game itself \| 1: enabled). This also applies to versus and medic campaign modes, preventing faster-connecting players from taking slots |
 | `All_round_automatic_faction` | `1` | New-player handling module: the strategy for assigning joining players to a team (0: no assignment (joining players stay spectators) \| 1: survivors first \| 2: infected first \| 3: balanced (the side with fewer players first)) |
-| `All_round_old_process_check_time` | `30` | Maximum number of seconds the old-player team restoration lasts |
+| `All_round_old_process_check_time` | `120` | Maximum number of seconds the returning-player handling phase lasts (players still unfinished at the deadline move to the new-player flow) |
+| `All_round_old_process_calm_time` | `45` | After how many seconds of the returning-player handling phase to unlock team changes, idling, sm commands and leaving the safe area |
 | `All_round_old_player_match_mode` | `1` | What old players' teams are recorded by (1: Steamid \| 2: IP (suitable for cracked servers) \| 0: off) |
-| `All_round_give_slot0` | `0` | What primary weapon is given: 0: none \| 31071: all; 7: SMG; 1560: shotgun; 30720: sniper; 31: Tier1, 32736: Tier2, 98304: Tier0 |
+| `All_round_give_slot0` | `0` | What primary weapon is given: 0: none \| 131071: all \| 7: SMG \| 1560: shotgun \| 30720: sniper \| 31: Tier1 \| 32736: Tier2 \| 98304: M60/grenade launcher |
 | `All_round_give_slot1` | `0` | What secondary weapon is given: 0: none \| 131071: all (if a melee weapon is selected and that melee weapon is not unlocked on the current map, a random one is given instead) |
 | `All_round_give_slot2` | `0` | What throwable is given: 0: none \| 7: all |
 | `All_round_give_slot3` | `0` | What medical item is given: 0: none \| 15: all |
 | `All_round_give_slot4` | `0` | What medication is given: 0: none \| 3: all |
-| `All_round_give_type` | `0` | What the players' equipment is based on: 0: none; 1: the setting for each slot \| 2: the average equipment quality of the currently living survivors (primary and secondary weapons only) |
-| `All_round_give_time` | `1` | When players are given equipment: 0: on every spawn, 1: only when this plugin creates a Bot or respawns a player |
-| `All_round_director_afk_timeout` | `45` | Number of seconds of player inactivity before the player is moved to spectators (0: disables the feature and releases the lock on director_afk_timeout) |
+| `All_round_give_type` | `0` | What the players' equipment is based on: 0: none; 1: the setting for each slot \| 2: the average primary-weapon quality of other living survivors (primary weapon only; secondary weapons still use their slot setting) |
+| `All_round_give_time` | `1` | When players are given equipment: 0: on every spawn \| 1: only when this plugin creates a Bot |
+| `All_round_director_afk_timeout` | `45` | Number of seconds of player inactivity before the player is moved to spectators (0: disables the feature) |
 | `All_round_afk_kick` | `2` | Enables idle-timeout kicking of regular players or admins (master switch; once disabled, the command switch is also unavailable) (0: disabled \| 1: enabled (admins exempt) \| 2: enabled (including admins)) |
 | `All_round_afk_kick_switch` | `1` | Sets whether automatic kicking of players or admins is on or off by default? (enter the !timer command to turn it off or on) (0: off \| 1: on) |
 | `All_round_afk_player_kick_time` | `600` | Sets the idle-timeout kick time for regular players (seconds; values below 300 seconds are not recommended) |
 | `All_round_afk_player_kick_time_admin` | `1800` | Sets the idle-timeout kick time for admins (seconds; values below 300 seconds are not recommended) |
 | `All_round_setleast` | `1` | Whether to keep characters from repeating as much as possible when survivors are removed (0: no \| 1: yes). Requires l4d2_survivor_identity_manager and l4d2_survivor_identity_setleast |
-| `All_round_debug_log` | `0` | Whether to output plugin debug logs (0: off (normal operation) \| 1: on (use when troubleshooting)) |
+| `All_round_debug_log` | `0` | Whether to output plugin debug logs (0: off (normal operation) \| 1: on (use when troubleshooting)); startup/error-level messages are not controlled by this switch |
 
 > AFK timing pauses during camera cutscenes and while the player is controlled by a Special Infected (Hunter / Jockey / Smoker / Charger).
 > Both the automatic spectator move and the inactivity kick timers pause, so this time is not counted as AFK.
@@ -76,12 +92,12 @@ Load `left4dhooks` first, then this plugin; `All_round_block_auto_idle` is optio
 | Command | Access | Description |
 |---|---|---|
 | `sm_away` | Everyone | Switch to spectators |
-| `sm_join` | Everyone | Automatic team assignment (spectators are assigned to survivors first, then to infected) |
+| `sm_join` | Everyone | Automatic team assignment (survivors first; when all survivor Bots are gone and infected slots are free, infected first) |
 | `sm_join2` | Everyone | Join the survivors |
 | `sm_join3` | Everyone | Join the infected |
 > `jointeam 3` is handed to the plugin's `sm_join3` logic only in modes where the game natively allows players to play as the infected (Versus / Scavenge / Team Versus / Team Scavenge / related mutations); in regular campaign, realism, survival and similar modes it is handed to the game's native handling. The `sm_join3` command itself can still be used in campaign mode together with `control_zombies`.
 | `sm_timer` | Everyone | Admin turns idle-timeout kicking of regular players on or off. |
-| `sm_afk_state` | Everyone | Diagnostic: prints each player's AFK timing status (used for the respawn-idle check) |
+| `sm_afk_state` | Everyone | Diagnostic: prints each player's AFK timing status (used for the respawn-idle check); controlled by `All_round_debug_log`, only replies to the requester when off |
 | `sm_collstate` | Everyone | Diagnostic: prints each player's collision status (ghost-entity troubleshooting) |
 
 ## Compiling (Optional)
@@ -90,7 +106,7 @@ Load `left4dhooks` first, then this plugin; `All_round_block_auto_idle` is optio
 spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i left4dead2/addons/sourcemod/scripting/include -o left4dead2/addons/sourcemod/plugins/All_round_team_manager.smx
 ```
 
-Compile dependency: `-i left4dead2/addons/sourcemod/scripting/include` (the required .inc files are already included in the package).
+Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `dhooks.inc`, and the bundled `colors.inc`; point `-i` at the server's `addons/sourcemod/scripting/include` (and additionally this plugin's `scripting/include`).
 
 ## Setting Up a Windows Test Environment
 
@@ -103,11 +119,16 @@ Compile dependency: `-i left4dead2/addons/sourcemod/scripting/include` (the requ
 7. **Load/reload**: in the console run `sm plugins load <plugin name>` (or change the map), then check the status with `sm plugins list`.
 8. **Check the logs**: a failed gamedata load triggers `SetFailState`, and the error appears in `left4dead2/addons/sourcemod/logs/errors_*.log`.
 
-> **The Windows signatures only match the 2243 version of `server.dll`.** When a server update makes the signatures invalid, they need to be regenerated.
+> **The Windows signatures only match the 2243 version of `server.dll`.** The current gamedata contains and verifies all 23 Windows byte signatures (`StopObserverMode`, `UnlockPlayer`, `OnEndChangeLevel`, `JoinNewPlayer`, etc.); if a server update invalidates them, they must be regenerated.
 
 ## Testing Checklist
 
-- Check automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`; also place a stale `All_round_team_restore.txt` before a fresh server start and verify that the first load removes it so the first player does not wait for old returning players.
+- Initial spectator view: with a living survivor it should follow the target; with no living survivor it should teleport to the survivor spawn point and not land at `(-64, 0, 0)`, with `move` not equal to `2`; ordinary idling (2→1) must not trigger the initial-view flow;
+- Chapter-end idlers: a returning player recorded as an idler (bound to a Bot) should automatically return to idle after the engine restores them to the survivor team;
+- Slow-restoring returning players: a returning player who loads/connects late after a chapter transition should keep retrying and eventually finish instead of being stuck in spectators;
+- Automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`;
+- Place a stale `All_round_team_restore.txt` before a fresh server start and verify that the first load removes it so the first player does not wait for old returning players;
+- With `All_round_debug_log 1`, check `[InitialSpectator]` / `[OldPhase]` / `[ForceGoAway]` logs and the output of `sm_afk_state` / `sm_collstate`.
 
 ## Notes
 
@@ -124,3 +145,10 @@ The AFK countdown and kick reasons also use this translation file; time units ar
 ## Open-Source Notes
 
 This plugin provides team assignment, player count limits, AFK management, and equipment distribution. It also serves as an example of survivor creation: when a Bot is kicked, `sm_setleast` is executed automatically to clean up the characters.
+
+## Version History (Excerpt)
+
+- **1.0.13**: comprehensive log/comment cleanup; added Windows byte signatures (`StopObserverMode`, `UnlockPlayer`, `OnEndChangeLevel`, `JoinNewPlayer`); fixed four logic defects (chapter-end idler auto-idle, pending-idle retry timer, retry when chapter-end restoration is not ready, etc.);
+- **1.0.12**: fixed the initial-spectator no-survivor fallback landing at `(-64, 0, 0)` (clear the forced observer state and re-enter ROAMING);
+- **1.0.10**: stable rollback baseline;
+- **1.0.1**: automatically delete the stale persistence file left by the previous server lifecycle on first load.

@@ -7,13 +7,6 @@
 		"en"	"The survivor team is full!"
 		"jp"	"サバイバーチームは満員です！"
 	}
-	"NoRoleBot"
-	{
-		"chi"	"场上没有对应角色的生还者bot了"
-		"zho"	"場上沒有對應角色的生還者bot了"
-		"en"	"There is no survivor bot with that character on the field."
-		"jp"	"そのキャラクターのサバイバーBotは場にいません。"
-	}
 	"Join2Hint"
 	{
 		"chi"	"你可以在聊天框输入!join2接管存活的机器人"
@@ -289,10 +282,10 @@
 	}
 	"AfkKickDisabled"
 	{
-		"chi"	"普通玩家闲置超时踢出已禁用，请在 CFG 中设置后启用。"
-		"zho"	"普通玩家閒置逾時踢出已停用，請在 CFG 中設定後啟用。"
-		"en"	"AFK timeout kick for regular players is disabled. Enable it in the CFG."
-		"jp"	"一般プレイヤーのAFKキックは無効です。CFGで有効にしてください。"
+		"chi"	"自动踢出挂机玩家已禁用，请在 CFG 中设置后启用。"
+		"zho"	"自動踢出掛機玩家已停用，請在 CFG 中設定後啟用。"
+		"en"	"AFK auto-kick is disabled. Enable it in the CFG."
+		"jp"	"AFK自動キックは無効です。CFGで有効にしてください。"
 	}
 	"AfkKickOffPlayer"
 	{

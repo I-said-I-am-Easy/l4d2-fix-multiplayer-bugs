@@ -1,4 +1,4 @@
-// 感谢 Psykotikism 分享 Windows 签名（https://github.com/Psykotikism/L4D1-2_Signatures）
+// Many thanks to Psykotikism for sharing the Windows signature (https://github.com/Psykotikism/L4D1-2_Signatures)
 "Games"
 {
 	"#default"
@@ -142,6 +142,54 @@
 					}
 				}
 			}
+
+			/* CTerrorPlayer::OnEndChangeLevel()
+			 * 上一关过渡玩家连接后的恢复入口；返回 true 表示继续执行恢复并跳过
+			 * FinishClientPutInServer 的普通新玩家初始化块。
+			 * 当前插件不拦截正常恢复；仅在“老玩家阶段已结束且已失去老玩家身份”的
+			 * 超时玩家恢复前解除其占位 Bot 绑定（保留 Bot 实体），防止 TakeOverBot 踢掉占位 Bot。
+			 */
+			"DD::CTerrorPlayer::OnEndChangeLevel"
+			{
+				"signature"	"CTerrorPlayer::OnEndChangeLevel"
+				"callconv"	"thiscall"
+				"return"	"bool"
+				"this"		"entity"
+			}
+
+			/* CDirector::JoinNewPlayer(DirectorNewPlayerType_t &data)
+			 * 引擎在 UpdateNewPlayers() 中给仍在 TEAM_UNASSIGNED 的真人玩家
+			 * 自动选队并可能接管 Bot。自动阵营处理开启时由插件统一分配，
+			 * 这里在 Pre 阶段 Supercede，避免引擎抢先绑定 Bot 造成重复占用。 */
+			"DD::CDirector::JoinNewPlayer"
+			{
+				"signature"	"CDirector::JoinNewPlayer"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"address"
+				"arguments"
+				{
+					"data"
+					{
+						"type"	"int"
+					}
+				}
+			}
+
+			/* CBasePlayer::UnlockPlayer()
+			 * 开场冻结（director_min_start_players）结束时，CDirectorSessionManager::
+			 * UnfreezeTeam 会通过 PlayerCollector(DEAD) 对包括旁观者在内的所有玩家调用
+			 * UnlockPlayer()；其内部 SetMoveType(MOVETYPE_WALK) 会把初始旁观视角设置的
+			 * MOVETYPE_OBSERVER 覆盖为 WALK（m_iObserverMode 仍为 6，表现为 move=2）。
+			 * 在 Post 阶段等解锁完成后：未绑定 Bot 的初始旁观者设置初始视角；
+			 * 已自动附属 Bot 的闲置旁观者重新同步观察者模式，恢复 MOVETYPE_OBSERVER。 */
+			"DD::CBasePlayer::UnlockPlayer"
+			{
+				"signature"	"CBasePlayer::UnlockPlayer"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
 		}
 		
 		"Addresses"
@@ -174,9 +222,9 @@
 				}
 			}
 
-			/* 2155 Linux：+63 处为 mov eax, [abs32]（2243 Linux 为 +57）。
-			 * 由于 RestoreTransitionedSurvivorBots 的入口可能被 detour，
-			 * 插件改用函数中段稳定的指令字节来选择此条目。 */
+			/* 2155 Linux: mov eax, [abs32] at +63 (2243 Linux uses +57).
+			 * The plugin selects this entry from stable mid-function instruction bytes,
+			 * since RestoreTransitionedSurvivorBots may be detoured at its entry. */
 			"SavedSurvivorBotsCount_2155"
 			{
 				"linux"
@@ -272,10 +320,10 @@
 				/* 55 8B EC 83 EC 18 A1 ?? ?? ?? ?? 53 33 DB 89 5D F8 89 5D FC 57 8B F9 39 58 08 74 */
 			}
 			/**
-			* C++ 函数：		CBaseEntity* __cdecl NextBotCreatePlayerBotSurvivorBot(const char *src)
-			* 搜索字符串：	CreatePlayerBot: Could not Instance() from the bot edict
+			* C++ Function:		CBaseEntity* __cdecl NextBotCreatePlayerBotSurvivorBot(const char *src)
+			* Search string:	CreatePlayerBot: Could not Instance() from the bot edict
 			*
-			* 调用位置：
+			* Where call this function:
 			* RestoreTransitionedSurvivorBots(void);	CDirector::AddSurvivorBot(SurvivorCharacterType)
 			**/
 			"NextBotCreatePlayerBot<SurvivorBot>"
@@ -284,8 +332,8 @@
 				"linux"		"@_Z22NextBotCreatePlayerBotI11SurvivorBotEPT_PKc"
 				"windows"	"\xE8\x2A\x2A\x2A\x2A\x83\x2A\x2A\x85\x2A\x74\x2A\x8B\x2A\x8B\x92"
 				/* E8 ? ? ? ? 83 ? ? 85 ? 74 ? 8B ? 8B 92 */
-				/* (addr+5) + *(addr+1) = 调用函数地址 -> 该签名指向 <CDirector::AddSurvivorBot> */
-				/* 签名应指向 "call" 操作码 E8，而不是函数开头 */
+				/* (addr+5) + *(addr+1) = call function addr -> this  signature into <CDirector::AddSurvivorBot> */
+				/* Sig. should point to "call" opcode E8, not to the func. start */
 			}
 
 			/* CTerrorPlayer::RoundRespawn(void) */
@@ -348,6 +396,31 @@
 				/* 55 8B EC 83 EC 0C 56 8B F1 8B 86 24 1D 00 00 C1 E8 03 A8 01 75 ?? 8B 8E 38 01 00 00 C1 E9 0B F6 C1 01 */
 			}
 
+			/* CBasePlayer::StopObserverMode(void)
+			 * Linux：2155/2243 server_srv.so 均导出同名符号；
+			 * Windows：字节签名（在当前 server.dll 中验证唯一匹配）；
+			 * 用于在初始旁观无生还者兜底前清除引擎 m_bForcedObserverMode，
+			 * 避免 CheckObserverSettings 在过渡占位/生还者出现后自动 SetObserverTarget
+			 * 并把 ROAMING 镜头 JumptoPosition 到目标后方（-64 偏移）。 */
+			"CBasePlayer::StopObserverMode"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer16StopObserverModeEv"
+				"windows"	"\x56\x8B\xF1\x8B\x86\x68\x1D\x00\x00\x83\xA6\x24\x1D\x00\x00\xF7\xC6\x86\x84\x1D\x00\x00\x00\x85\xC0\x74\x2A\x83\xF8\x01"
+				/* 56 8B F1 8B 86 68 1D 00 00 83 A6 24 1D 00 00 F7 C6 86 84 1D 00 00 00 85 C0 74 ?? 83 F8 01 */
+			}
+
+			/* CBasePlayer::UnlockPlayer(void)
+			 * Linux：2155/2243 server_srv.so 均导出同名符号；
+			 * Windows：字节签名（在当前 server.dll 中验证唯一匹配）。 */
+			"CBasePlayer::UnlockPlayer"
+			{
+				"library"	"server"
+				"linux"		"@_ZN11CBasePlayer12UnlockPlayerEv"
+				"windows"	"\x56\x8B\xF1\x83\xBE\x80\x1F\x00\x00\x00\x74\x2A\x68\x20\x40\x00\x00\xE8\x2A\x2A\x2A\x2A\x6A\x00\x6A\x02\x8B\xCE\xE8\x2A\x2A\x2A\x2A\xC7\x86\x80\x1F\x00\x00\x00\x00\x00\x00\x5E\xC3"
+				/* 56 8B F1 83 BE 80 1F 00 00 00 74 ?? 68 20 40 00 00 E8 ?? ?? ?? ?? 6A 00 6A 02 8B CE E8 ?? ?? ?? ?? C7 86 80 1F 00 00 00 00 00 00 5E C3 */
+			}
+
 
 			/* CTerrorPlayer::GiveDefaultItems(CTerrorPlayer *__hidden this) */
 			"CTerrorPlayer::GiveDefaultItems"
@@ -406,6 +479,24 @@
 				"linux"		"@_Z31RestoreTransitionedSurvivorBotsv"
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x83\x2A\x2A\x85\x2A\x0F\x84\x2A\x2A\x2A\x2A\x53\x56\x57\x50\x68"
 				/* ? ? ? ? ? ? ? ? 83 ? ? 85 ? 0F 84 ? ? ? ? 53 56 57 50 68 */
+			}
+
+			/* CTerrorPlayer::OnEndChangeLevel(void) */
+			"CTerrorPlayer::OnEndChangeLevel"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer16OnEndChangeLevelEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x8B\x2A\x2A\x8B\x0D"
+				/* ? ? ? ? ? ? 53 56 57 8B ? E8 ? ? ? ? 8B ? ? 8B 0D（来自 Psykotikism/L4D1-2_Signatures，已在当前 server.dll 验证唯一匹配） */
+			}
+
+			/* CDirector::JoinNewPlayer(DirectorNewPlayerType_t &) */
+			"CDirector::JoinNewPlayer"
+			{
+				"library"	"server"
+				"linux"		"@_ZN9CDirector13JoinNewPlayerER23DirectorNewPlayerType_t"
+				"windows"	"\x55\x8B\xEC\x83\xEC\x44\x8B\x15\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x7D\x08\x8B\x07\x8B\xD9\x89\x5D\xF8\x83\xF8\xFF"
+				/* 55 8B EC 83 EC 44 8B 15 ? ? ? ? 53 56 57 8B 7D 08 8B 07 8B D9 89 5D F8 83 F8 FF（在当前 server.dll 验证唯一匹配） */
 			}
 		}
         }

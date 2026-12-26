@@ -19,7 +19,7 @@ Languages: [English](English/) | [简体中文](简体中文版/)
 | [4_Actions-Extension](English/4_Actions-Extension/) | Actions extension required by Witch Pursuit Manager; includes 3.9.2 and 4.0.1 builds and sources. |
 | [4_Witch-Pursuit-Manager](English/4_Witch-Pursuit-Manager/) | Fixes abnormal Witch targeting when multiple survivors use the same character. |
 | [All-Round-Go-Away](English/All-Round-Go-Away/) | Controls idle/takeover delays and free-look behavior for idle management. |
-| [All-Round-Team-Manager](English/All-Round-Team-Manager/) | Team assignment, player and survivor limits, AFK handling, and equipment distribution. |
+| [All-Round-Team-Manager](English/All-Round-Team-Manager/) | Team assignment, player and survivor limits, returning-player restoration, initial spectator view, AFK handling, and equipment distribution. |
 | [Block-Auto-Idle](English/Block-Auto-Idle/) | Blocks engine auto-idle and exposes an API for forced-idle plugins. |
 | [Fix-Charger-Collision-With-Duplicate-Survivors](English/Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
 | [Mixed-Characters-Mirroring](English/Mixed-Characters-Mirroring/) | Mirrors mixed-character lookup/display names and multi-survivor cameras by counterpart pairing (based on Forgetest's `l4d2_fix_character_mixed`). |
