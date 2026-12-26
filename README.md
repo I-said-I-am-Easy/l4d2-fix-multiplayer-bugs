@@ -27,7 +27,7 @@ Languages: [English](English/) | [简体中文](简体中文版/)
 | [Force-Finale-Start-Fix](English/Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](English/Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](English/Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
-| [rygive](English/rygive/) | Admin item/give menu; adds the chainsaw to the melee list, teleports to hanging survivors at their ledge stand position, fills reserve ammo from ammo items, and includes team-control fixes. |
+| [rygive](English/rygive/) | Admin item/give menu; chainsaw in the melee list, hanging-survivor teleport via ledge stand position, full reserve ammo from ammo items; fixes ghost-state infected switching to survivor spawning an AI infected. |
 | [Transition-Wrest-Fix](English/Transition-Wrest-Fix/) | Fixes faster-connecting players stealing transition placeholder bots. |
 | [Vote-Execution-CFG-and-Native-Vote-Library](English/Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 
