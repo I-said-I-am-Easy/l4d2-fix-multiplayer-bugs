@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.13
+// Plugin version: 1.0.15
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -50,7 +50,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.13"
+#define PLUGIN_VERSION           "1.0.15"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -248,6 +248,7 @@ bool      g_bInitialSpectatorFlow[MAXPLAYERS + 1]; // First time this join is pl
 bool      g_bInitialSpectatorPending[MAXPLAYERS + 1]; // Initial-join spectator: queued to wait for the intro unlock / run the one-shot initial view on the next frame
 bool      g_bClientFullyConnected[MAXPLAYERS + 1]; // This connection has received player_connect_full (the engine has completed its intro lock/unlock decision at this point)
 bool      g_bInitialUnlockHookReady;            // Whether the CBasePlayer::UnlockPlayer Post hook is available (sets the initial spectator view after the intro unfreezes the player)
+bool      g_bStartupBotsHandled;                // Whether this map has completed "bootstrap Bots when the map starts with no survivors" (at most once per map)
 bool      g_bClientDisconnecting[MAXPLAYERS + 1];  // Disconnecting: after OnClientDisconnect the engine may still fire ChangeTeam(0), so it must not be handled as a new player
 Handle    g_hHintTimer[MAXPLAYERS + 1];         // Repeated spectator hint timer (independent per client)
 int       g_iHintCounter[MAXPLAYERS + 1];       // Hint counter (stops once the limit is reached)
@@ -1522,6 +1523,7 @@ public MRESReturn Hook_ClientCommand_Pre(int pThis, DHookReturn hReturn, DHookPa
 public void OnMapStart()
 {
     g_bMapTransition = false;
+    g_bStartupBotsHandled = false;
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2195,6 +2197,8 @@ public Action Timer_RetryGoAwayWhenSurvivor(Handle timer, int userid)
     return Plugin_Continue;
 }
 
+forward void TryBootstrapStartupSurvivorBots(int client, const char[] reason);
+
 /**
  * Player fully connected (player_connect_full):
  * Only at this point (SIGNONSTATE_FULL) does the engine fire OnPlayerFullyConnected → LockPlayerInPlace,
@@ -2212,6 +2216,11 @@ void Event_PlayerConnectFull(Event event, const char[] name, bool dontBroadcast)
 
     if (g_bClientDisconnecting[client] || !IsClientInGame(client))
         return;
+
+    // Startup Bot bootstrap: does not depend on which team the first player ends up on (spectator/infected/survivor).
+    // Must run before the initial spectator view so that a successful spawn is directly found as the view target.
+    TryBootstrapStartupSurvivorBots(client, "player_connect_full");
+
     if (g_bInitialSpectatorFlow[client] && g_bInitialSpectatorPending[client])
         TryQueueInitialSpectatorAfterConnect(client, "player_connect_full");
 }
@@ -2607,7 +2616,7 @@ void CreateConVars()
     g_hCvars[Cvar_SetLeast]            = CreateConVar("All_round_setleast", "1", "=== Whether to keep survivor characters non-duplicated as much as possible when removing survivors (0: no | 1: yes) === \n=== Requires l4d2_survivor_identity_manager and l4d2_survivor_identity_setleast === ", CVAR_FLAGS, true, 0.0, true, 1.0);
 
     // ---- Debug ----
-    // Controls plugin-internal diagnostic logs ([Scenario]/[OldPhase]/[InitialSpectator]/[NewPlayer]/[Join2]/
+    // Controls plugin-internal diagnostic logs ([Scenario]/[OldPhase]/[InitialSpectator]/[StartupBots]/[NewPlayer]/[Join2]/
     // [ChangeTeam]/[PlayerTeam]/[SpawnCheck]/[SafeArea]/[Unify]/[AFK]/[ForceGoAway]/[EnsureBot], etc.;
     // startup/error-level messages are excluded).
     // Set to 1 when troubleshooting; set to 0 in normal operation to avoid log spam.
@@ -2919,18 +2928,95 @@ void PrepareInitialSpectatorFlow(int client)
 }
 
 /**
+ * Finds a coop/campaign-usable info_survivor_position.
+ *
+ * Selection rules (targetname is NOT read; map authors can name it freely, so it is unreliable):
+ *   1) Exclude mode-specific positions whose GameMode is not coop/realism (e.g. survival/scavenge);
+ *   2) If Left4DHooks provides the nav-area natives, require the nearest nav area to have SPAWN_CHECKPOINT
+ *      (matching the engine's GetPlayerSpawnPosition filter for general survivor positions);
+ *   3) If no checkpoint position is found, return 0 so the caller falls back to info_player_start.
+ *
+ * Only when an old Left4DHooks lacks the nav-area natives does this degrade to returning the first general position.
+ *
+ * @return usable info_survivor_position entity index, or 0
+ */
+int FindCoopSurvivorSpawnPosition()
+{
+    bool hasNavSupport = (GetFeatureStatus(FeatureType_Native, "L4D_GetNearestNavArea") == FeatureStatus_Available)
+                      && (GetFeatureStatus(FeatureType_Native, "L4D_GetNavArea_SpawnAttributes") == FeatureStatus_Available);
+    if (!hasNavSupport)
+        DebugLog("[InitialSpectator] Left4DHooks lacks the nav-area natives; info_survivor_position selection degrades to class name/GameMode only");
+
+    int firstGeneral = 0;
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "info_survivor_position")) != -1)
+    {
+        // GameMode is the CSurvivorPosition engine keyfield; empty = general position, survival/scavenge = mode-specific
+        char mode[32];
+        if (HasEntProp(ent, Prop_Data, "m_iszGameMode"))
+            GetEntPropString(ent, Prop_Data, "m_iszGameMode", mode, sizeof(mode));
+        else
+            mode[0] = '\0';
+
+        if (mode[0] != '\0'
+            && !StrEqual(mode, "coop", false)
+            && !StrEqual(mode, "realism", false))
+        {
+            continue;
+        }
+
+        if (firstGeneral == 0)
+            firstGeneral = ent;
+
+        if (!hasNavSupport)
+            continue;
+
+        float pos[3];
+        GetEntPropVector(ent, Prop_Data, "m_vecOrigin", pos);
+        Address area = L4D_GetNearestNavArea(pos);
+        if (area == Address_Null)
+            continue;
+
+        if (L4D_GetNavArea_SpawnAttributes(area) & NAV_SPAWN_CHECKPOINT)
+            return ent;
+    }
+
+    if (!hasNavSupport)
+        return firstGeneral;
+
+    return 0;
+}
+
+/**
  * When there is no living survivor on the field, teleport the spectator client's actual position to the map start (survivor spawn point).
  * Only handled once, with no later retries.
+ *
+ * Spawn-point priority:
+ *   1) General/non-mode-specific info_survivor_position (prefer nav checkpoint areas);
+ *   2) info_player_start / info_player_start_red / info_player_start_blue;
+ *   3) If none exist, keep the current position in ROAMING.
  */
 void TeleportInitialSpectatorToStart(int client)
 {
-    int spawn = FindEntityByClassname(-1, "info_player_start");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_player_start_red");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_player_start_blue");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_survivor_position");
+    int spawn = FindCoopSurvivorSpawnPosition();
+    if (spawn > 0)
+    {
+        DebugLog("[InitialSpectator] client=%d no living survivor: selected info_survivor_position entity=%d as the survivor spawn point",
+                 client, spawn);
+    }
+    else
+    {
+        spawn = FindEntityByClassname(-1, "info_player_start");
+        if (spawn <= 0)
+            spawn = FindEntityByClassname(-1, "info_player_start_red");
+        if (spawn <= 0)
+            spawn = FindEntityByClassname(-1, "info_player_start_blue");
+
+        if (spawn > 0)
+            DebugLog("[InitialSpectator] client=%d no living survivor: no usable info_survivor_position found; falling back to general spawn entity=%d",
+                     client, spawn);
+    }
+
     if (spawn <= 0)
     {
         DebugLog("[InitialSpectator] client=%d no living survivor and no survivor spawn point entity found; keeping current position in ROAMING", client);
@@ -3058,6 +3144,10 @@ void ApplyInitialSpectatorOnce(int client, bool forceReady, const char[] trigger
     // Consume once: whether a target exists or not, no retries/guards afterwards
     g_bInitialSpectatorFlow[client] = false;
     g_bInitialSpectatorPending[client] = false;
+
+    // If player_connect_full could not bootstrap (e.g. a guard was still active at that moment),
+    // try once more before the initial view; after a successful spawn the target scan picks a survivor Bot.
+    TryBootstrapStartupSurvivorBots(client, trigger);
 
     int target = 0;
     int currentTarget = GetEntPropEnt(client, Prop_Send, "m_hObserverTarget");
@@ -5532,6 +5622,19 @@ bool OnEndScenario()
 }
 
 /**
+ * Whether the engine is currently in a level transition (m_isTransitioning / m_isTransitionPause).
+ *
+ * Difference from PrepRestoreBots(): PrepRestoreBots() also requires saved transition Bots for this map;
+ * this only checks the engine transition state. Any "startup Bot bootstrap" logic must pass this check first;
+ * even if no transition Bots were saved, SpawnCheck must never be called during a transition.
+ */
+bool IsDirectorInTransition()
+{
+    return (g_hSDK_CDirector_IsInTransition != null)
+        && SDKCall(g_hSDK_CDirector_IsInTransition, g_pDirector);
+}
+
+/**
  * Checks whether a level transition (Loading) is in progress
  * If the director is transitioning and a Bot count has been saved, Bots must not be created/kicked on a whim
  * @return true=transition in progress; Bot management should be paused
@@ -7478,6 +7581,78 @@ bool IsOldPhaseActive()
 bool IsOldPhaseRestrictionActive()
 {
     return g_iOldPhaseState != OLD_PHASE_OFF && !g_bOldPhaseCalm;
+}
+
+/**
+ * Attempts to fill survivor Bots via SpawnCheck when the map starts with no survivors.
+ *
+ * Runs at most once per map during the "startup" window (g_bStartupBotsHandled);
+ * called from player_connect_full (covering a first player entering spectator/infected/survivor)
+ * and before the initial spectator view is set; this ensures survivor Bots are created even if
+ * the first player directly enters infected with no initial spectator flow.
+ *
+ * [Highest priority] Never call SpawnCheck during a level transition:
+ *   - IsDirectorInTransition(): the engine is in m_isTransitioning / m_isTransitionPause;
+ *   - PrepRestoreBots(): the engine is restoring the previous map's Bots from transition info;
+ *   - g_bMapTransition: a map change is in progress;
+ * If any is true, abort this trigger (do not consume g_bStartupBotsHandled; later call sites may safely retry
+ * after the transition/returning-player phase is over if there are still no survivors).
+ *
+ * Bot filling for the returning-player phase is handled by FinishOldPhase → Timer_UnlockSpawnCheck;
+ * this function also skips that phase to avoid creating Bots before the engine/returning players restore.
+ */
+public void TryBootstrapStartupSurvivorBots(int client, const char[] reason)
+{
+    if (g_bStartupBotsHandled)
+        return;
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+        return;
+    if (g_bClientDisconnecting[client])
+        return;
+
+    // When the automatic team handling master switch is off, leave everything to the game itself
+    if (!IsAutoFactionAllowed())
+        return;
+
+    // Highest priority: never call SpawnCheck during a level transition / engine Bot restoration
+    bool inTransition = IsDirectorInTransition();
+    bool prepRestore  = PrepRestoreBots();
+    if (g_bMapTransition || inTransition || prepRestore)
+    {
+        DebugLog("[StartupBots] skipped: level transition / engine restoring previous-map Bots (client=%d reason=%s mapTransition=%d inTransition=%d prepRestore=%d)",
+                 client, reason, g_bMapTransition, inTransition, prepRestore);
+        return;
+    }
+
+    // Returning-player phase and its 1-second post-phase lock: FinishOldPhase handles Bot filling via its own SpawnCheck
+    if (IsOldPhaseActive() || g_bSpawnCheckLocked)
+    {
+        DebugLog("[StartupBots] skipped: returning-player phase / unlock delay in progress (client=%d reason=%s oldPhase=%d locked=%d)",
+                 client, reason, IsOldPhaseActive(), g_bSpawnCheckLocked);
+        return;
+    }
+
+    if (!g_bRoundStart || OnEndScenario())
+        return;
+
+    int target = GetEffectiveSurvivorTarget();
+    if (target <= 0)
+    {
+        g_bStartupBotsHandled = true;
+        return;
+    }
+
+    // A human or Bot survivor already exists: no startup fill needed; do not trigger again for this map
+    if (GetTeamPlayers(TEAM_SURVIVOR, true) > 0)
+    {
+        g_bStartupBotsHandled = true;
+        return;
+    }
+
+    g_bStartupBotsHandled = true;
+    DebugLog("[StartupBots] map starts with no survivors: SpawnCheck bootstrap triggered by %s (client=%d target=%d)",
+             reason, client, target);
+    SpawnCheck();
 }
 
 /**

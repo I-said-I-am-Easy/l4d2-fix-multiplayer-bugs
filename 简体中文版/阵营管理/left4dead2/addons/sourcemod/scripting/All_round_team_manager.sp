@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.13
+// 插件版本：1.0.15
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -50,7 +50,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.13"
+#define PLUGIN_VERSION           "1.0.15"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -248,6 +248,7 @@ bool      g_bInitialSpectatorFlow[MAXPLAYERS + 1]; // 本次进服首次被放�
 bool      g_bInitialSpectatorPending[MAXPLAYERS + 1]; // 首次进服旁观者：已排队等待开场解锁/下一帧执行一次性初始视角
 bool      g_bClientFullyConnected[MAXPLAYERS + 1]; // 本次连接已收到 player_connect_full（此时引擎已完成开场锁定/未锁定判定）
 bool      g_bInitialUnlockHookReady;            // CBasePlayer::UnlockPlayer Post 钩子是否可用（开场解冻后设置初始旁观视角）
+bool      g_bStartupBotsHandled;                // 本图是否已完成"开局无生还者时补建 Bot"的处理（每图最多一次）
 bool      g_bClientDisconnecting[MAXPLAYERS + 1];  // 正在断开：OnClientDisconnect 后引擎可能补发 ChangeTeam(0)，不能当新玩家处理
 Handle    g_hHintTimer[MAXPLAYERS + 1];         // 旁观者提示重复定时器（每个客户端独立）
 int       g_iHintCounter[MAXPLAYERS + 1];       // 提示次数计数器（达到上限后停止）
@@ -1522,6 +1523,7 @@ public MRESReturn Hook_ClientCommand_Pre(int pThis, DHookReturn hReturn, DHookPa
 public void OnMapStart()
 {
     g_bMapTransition = false;
+    g_bStartupBotsHandled = false;
 
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -2195,6 +2197,8 @@ public Action Timer_RetryGoAwayWhenSurvivor(Handle timer, int userid)
     return Plugin_Continue;
 }
 
+forward void TryBootstrapStartupSurvivorBots(int client, const char[] reason);
+
 /**
  * 玩家完全连接（player_connect_full）：
  * 引擎在此时（SIGNONSTATE_FULL）才触发 OnPlayerFullyConnected → LockPlayerInPlace，
@@ -2212,6 +2216,11 @@ void Event_PlayerConnectFull(Event event, const char[] name, bool dontBroadcast)
 
     if (g_bClientDisconnecting[client] || !IsClientInGame(client))
         return;
+
+    // 开局补 Bot：不依赖首位玩家最终进入哪个阵营（旁观者/感染者/生还者均可触发）。
+    // 必须在初始旁观视角之前执行，成功后初始视角会直接找到生还者 Bot。
+    TryBootstrapStartupSurvivorBots(client, "player_connect_full");
+
     if (g_bInitialSpectatorFlow[client] && g_bInitialSpectatorPending[client])
         TryQueueInitialSpectatorAfterConnect(client, "player_connect_full");
 }
@@ -2607,7 +2616,7 @@ void CreateConVars()
     g_hCvars[Cvar_SetLeast]            = CreateConVar("All_round_setleast", "1", "=== 是否在删除生还者时尽可能保证角色不重复（0：否 | 1：是） === \n=== 需要 l4d2_survivor_identity_manager 和 l4d2_survivor_identity_setleast === ", CVAR_FLAGS, true, 0.0, true, 1.0);
 
     // ---- 调试 ----
-    // 控制插件内部诊断日志（[Scenario]/[OldPhase]/[InitialSpectator]/[NewPlayer]/[Join2]/
+    // 控制插件内部诊断日志（[Scenario]/[OldPhase]/[InitialSpectator]/[StartupBots]/[NewPlayer]/[Join2]/
     // [ChangeTeam]/[PlayerTeam]/[SpawnCheck]/[SafeArea]/[Unify]/[AFK]/[ForceGoAway]/[EnsureBot] 等；
     // 启动/错误级提示除外）。
     // 排查问题时设为 1，正常运营设为 0 避免刷屏。
@@ -2919,18 +2928,95 @@ void PrepareInitialSpectatorFlow(int client)
 }
 
 /**
+ * 寻找 coop/战役可用的 info_survivor_position。
+ *
+ * 选取条件（不读取 targetname；targetname 可被地图作者自由命名，不可靠）：
+ *   1) 排除带 GameMode 且不是 coop/realism 的模式专属位置（如 survival/scavenge）；
+ *   2) 若 Left4DHooks 提供导航区域原生，则要求最近导航区域带 SPAWN_CHECKPOINT
+ *      （与引擎 GetPlayerSpawnPosition 对通用生还者位置的筛选一致）；
+ *   3) 找不到 checkpoint 位置时返回 0，由调用方回退 info_player_start。
+ *
+ * 只有 Left4DHooks 旧版本缺少导航区域原生时，才退化为返回第一个通用位置。
+ *
+ * @return 可用的 info_survivor_position 实体索引，或 0
+ */
+int FindCoopSurvivorSpawnPosition()
+{
+    bool hasNavSupport = (GetFeatureStatus(FeatureType_Native, "L4D_GetNearestNavArea") == FeatureStatus_Available)
+                      && (GetFeatureStatus(FeatureType_Native, "L4D_GetNavArea_SpawnAttributes") == FeatureStatus_Available);
+    if (!hasNavSupport)
+        DebugLog("[InitialSpectator] Left4DHooks 缺少导航区域原生，info_survivor_position 退化为仅按类名/GameMode 选择");
+
+    int firstGeneral = 0;
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, "info_survivor_position")) != -1)
+    {
+        // GameMode 是 CSurvivorPosition 的引擎 keyfield；空 = 通用位置，survival/scavenge = 模式专属
+        char mode[32];
+        if (HasEntProp(ent, Prop_Data, "m_iszGameMode"))
+            GetEntPropString(ent, Prop_Data, "m_iszGameMode", mode, sizeof(mode));
+        else
+            mode[0] = '\0';
+
+        if (mode[0] != '\0'
+            && !StrEqual(mode, "coop", false)
+            && !StrEqual(mode, "realism", false))
+        {
+            continue;
+        }
+
+        if (firstGeneral == 0)
+            firstGeneral = ent;
+
+        if (!hasNavSupport)
+            continue;
+
+        float pos[3];
+        GetEntPropVector(ent, Prop_Data, "m_vecOrigin", pos);
+        Address area = L4D_GetNearestNavArea(pos);
+        if (area == Address_Null)
+            continue;
+
+        if (L4D_GetNavArea_SpawnAttributes(area) & NAV_SPAWN_CHECKPOINT)
+            return ent;
+    }
+
+    if (!hasNavSupport)
+        return firstGeneral;
+
+    return 0;
+}
+
+/**
  * 场上没有存活生还者时，把旁观者客户端实际位置传送到地图起点（生还者出生点）。
  * 只处理一次，不做后续重试。
+ *
+ * 出生点优先级：
+ *   1) 通用/非模式专属的 info_survivor_position（优先导航 checkpoint 区域）；
+ *   2) info_player_start / info_player_start_red / info_player_start_blue；
+ *   3) 都没有则保持当前位置 ROAMING。
  */
 void TeleportInitialSpectatorToStart(int client)
 {
-    int spawn = FindEntityByClassname(-1, "info_player_start");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_player_start_red");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_player_start_blue");
-    if (spawn <= 0)
-        spawn = FindEntityByClassname(-1, "info_survivor_position");
+    int spawn = FindCoopSurvivorSpawnPosition();
+    if (spawn > 0)
+    {
+        DebugLog("[InitialSpectator] client=%d 场上无存活生还者：选用 info_survivor_position 实体=%d 作为生还者出生点",
+                 client, spawn);
+    }
+    else
+    {
+        spawn = FindEntityByClassname(-1, "info_player_start");
+        if (spawn <= 0)
+            spawn = FindEntityByClassname(-1, "info_player_start_red");
+        if (spawn <= 0)
+            spawn = FindEntityByClassname(-1, "info_player_start_blue");
+
+        if (spawn > 0)
+            DebugLog("[InitialSpectator] client=%d 场上无存活生还者：未找到可用的 info_survivor_position，回退通用出生点实体=%d",
+                     client, spawn);
+    }
+
     if (spawn <= 0)
     {
         DebugLog("[InitialSpectator] client=%d 场上无存活生还者，且未找到生还者出生点实体；保持当前位置 ROAMING", client);
@@ -3058,6 +3144,10 @@ void ApplyInitialSpectatorOnce(int client, bool forceReady, const char[] trigger
     // 一次性消费：无论目标是否存在，都不再重试/保护
     g_bInitialSpectatorFlow[client] = false;
     g_bInitialSpectatorPending[client] = false;
+
+    // 若 player_connect_full 时未能补建（例如当时仍处于守卫条件中），
+    // 在设置初始视角前再尝试一次；成功补建后下方 target 扫描会直接选中生还者 Bot。
+    TryBootstrapStartupSurvivorBots(client, trigger);
 
     int target = 0;
     int currentTarget = GetEntPropEnt(client, Prop_Send, "m_hObserverTarget");
@@ -5532,6 +5622,19 @@ bool OnEndScenario()
 }
 
 /**
+ * 引擎是否正处于关卡过渡（包含 m_isTransitioning / m_isTransitionPause）。
+ *
+ * 与 PrepRestoreBots() 的区别：PrepRestoreBots() 还要求本关保存了过渡 Bot 数量；
+ * 这里只判断引擎过渡状态。任何"开局补 Bot"逻辑都必须先通过本检查，
+ * 即使本关没有保存的过渡 Bot，也绝不能在过渡阶段调用 SpawnCheck。
+ */
+bool IsDirectorInTransition()
+{
+    return (g_hSDK_CDirector_IsInTransition != null)
+        && SDKCall(g_hSDK_CDirector_IsInTransition, g_pDirector);
+}
+
+/**
  * 检测是否处于关卡过渡（Loading）阶段
  * 如果导演系统正在过渡，且保存了 Bot 数量，则不应擅自创建/踢出 Bot
  * @return true=处于过渡中，应暂停 Bot 管理
@@ -7478,6 +7581,78 @@ bool IsOldPhaseActive()
 bool IsOldPhaseRestrictionActive()
 {
     return g_iOldPhaseState != OLD_PHASE_OFF && !g_bOldPhaseCalm;
+}
+
+/**
+ * 开局无生还者时，尝试通过 SpawnCheck 补建生还者 Bot。
+ *
+ * 只在一张地图的"开局"窗口内触发一次（g_bStartupBotsHandled），
+ * 由 player_connect_full（覆盖首位玩家进入旁观者/感染者/生还者的情况）
+ * 及初始旁观视角设置前调用；这样即使首位玩家直接进入感染者、没有初始旁观流程，
+ * 也能补出生还者 Bot。
+ *
+ * 【最高原则】绝不可以在关卡过渡阶段调用：
+ *   - IsDirectorInTransition()：引擎处于 m_isTransitioning / m_isTransitionPause；
+ *   - PrepRestoreBots()：引擎正在按过渡信息恢复上一关 Bot；
+ *   - g_bMapTransition：地图切换中；
+ * 以上任一为真立刻放弃本次触发（不消耗 g_bStartupBotsHandled；
+ * 若后续调用点在过渡/老玩家阶段结束后再次进入且仍无生还者，可安全再尝试）。
+ *
+ * 老玩家处置阶段的补 Bot 由 FinishOldPhase → Timer_UnlockSpawnCheck 负责，
+ * 这里同样跳过，避免抢在引擎/老玩家恢复之前创建 Bot。
+ */
+public void TryBootstrapStartupSurvivorBots(int client, const char[] reason)
+{
+    if (g_bStartupBotsHandled)
+        return;
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client))
+        return;
+    if (g_bClientDisconnecting[client])
+        return;
+
+    // 自动阵营处理总开关关闭时，整套功能交给游戏本身处理
+    if (!IsAutoFactionAllowed())
+        return;
+
+    // 最高原则：关卡过渡 / 引擎恢复上一关 Bot 期间绝不调用 SpawnCheck
+    bool inTransition = IsDirectorInTransition();
+    bool prepRestore  = PrepRestoreBots();
+    if (g_bMapTransition || inTransition || prepRestore)
+    {
+        DebugLog("[StartupBots] 跳过：关卡过渡/引擎恢复上一关 Bot 中（client=%d reason=%s mapTransition=%d inTransition=%d prepRestore=%d）",
+                 client, reason, g_bMapTransition, inTransition, prepRestore);
+        return;
+    }
+
+    // 老玩家处置阶段及结束后的 1 秒锁：由 FinishOldPhase 自己的 SpawnCheck 补 Bot
+    if (IsOldPhaseActive() || g_bSpawnCheckLocked)
+    {
+        DebugLog("[StartupBots] 跳过：老玩家处置阶段/解禁延迟中（client=%d reason=%s oldPhase=%d locked=%d）",
+                 client, reason, IsOldPhaseActive(), g_bSpawnCheckLocked);
+        return;
+    }
+
+    if (!g_bRoundStart || OnEndScenario())
+        return;
+
+    int target = GetEffectiveSurvivorTarget();
+    if (target <= 0)
+    {
+        g_bStartupBotsHandled = true;
+        return;
+    }
+
+    // 场上已有真人或 Bot 生还者：不需要开局补建；本图后续也不再触发
+    if (GetTeamPlayers(TEAM_SURVIVOR, true) > 0)
+    {
+        g_bStartupBotsHandled = true;
+        return;
+    }
+
+    g_bStartupBotsHandled = true;
+    DebugLog("[StartupBots] 开局无生还者：由 %s 触发 SpawnCheck 补齐（client=%d 目标=%d）",
+             reason, client, target);
+    SpawnCheck();
 }
 
 /**

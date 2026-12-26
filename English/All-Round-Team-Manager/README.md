@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.13**
+Current version: **1.0.15**
 
 ## Supported Environment
 
@@ -49,7 +49,8 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 - `sm_away` / `sm_join` / `sm_join2` / `sm_join3` / `sm_timer` commands and `jointeam` interception;
 - Dynamic Bot management (create / revive / kick Bots) and equipment distribution by slot settings or average primary-weapon quality;
 - Returning-player team recording and restoration across maps (SteamID / IP), covering both chapter-end and map-change scenarios;
-- **Initial spectator view on first join**: a player first placed in spectators gets a one-time ROAMING view timed to the opening sequence — if a living survivor exists, follow that target; if no survivor is alive, clear the engine's forced observer state and teleport to the survivor spawn point; ordinary idling (2→1) does not trigger it;
+- **Initial spectator view on first join**: a player first placed in spectators gets a one-time ROAMING view timed to the opening sequence — if a living survivor exists, follow that target; if no survivor is alive, clear the engine's forced observer state and teleport to the survivor spawn point (prefer a general `info_survivor_position`, filtered by `GameMode` and nav checkpoint areas, then fall back to `info_player_start`); ordinary idling (2→1) does not trigger it;
+- **Startup Bot bootstrap when no survivor exists**: when the first real player fully connects / before the initial spectator view, if there are no survivors on the field, `SpawnCheck` is called to create Bots; this does not check `All_round_automatic_faction` and does not filter game modes, and it works whether the first player ends up in spectators/infected/survivors; **it is never called during a level transition or while the engine is restoring the previous map's Bots**; the returning-player phase keeps its existing Bot filling; at most once per map and still gated by the `All_round_auto_faction_enable` master switch;
 - **Automatic idle for returning idlers at chapter end**: once the engine restores a returning player recorded as an idler to the survivor team, the plugin automatically converts them back to idle;
 - AFK auto-move to spectators and AFK timeout kicking (admins exempt / admins included, configurable);
 - Diagnostic commands: `sm_collstate` (always prints) and `sm_afk_state` (controlled by `All_round_debug_log`).
@@ -123,7 +124,9 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 
 ## Testing Checklist
 
-- Initial spectator view: with a living survivor it should follow the target; with no living survivor it should teleport to the survivor spawn point and not land at `(-64, 0, 0)`, with `move` not equal to `2`; ordinary idling (2→1) must not trigger the initial-view flow;
+- Initial spectator view: with a living survivor it should follow the target; with no living survivor it should teleport to the real survivor spawn point (`info_survivor_position`) and not land at `(-64, 0, 0)`, with `move` not equal to `2`; ordinary idling (2→1) must not trigger the initial-view flow;
+- Startup Bot bootstrap: when the first player on a fresh map is a spectator or directly enters infected, `[StartupBots]` and `[SpawnCheck]` should create 4 survivor Bots; if Bots exist, the initial view should follow a Bot; during chapter-end/returning-player phases, `[StartupBots] 跳过` should appear and no Bots should be created early;
+- Maps without `info_survivor_position`: fall back to `info_player_start`; if neither exists, keep the current position in ROAMING;
 - Chapter-end idlers: a returning player recorded as an idler (bound to a Bot) should automatically return to idle after the engine restores them to the survivor team;
 - Slow-restoring returning players: a returning player who loads/connects late after a chapter transition should keep retrying and eventually finish instead of being stuck in spectators;
 - Automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`;
@@ -148,6 +151,8 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.15**: added startup Bot bootstrap when the map starts with no survivors (`player_connect_full` and before the initial spectator view call `SpawnCheck`; never during a level transition / engine Bot restoration; independent of `All_round_automatic_faction` and game mode; at most once per map);
+- **1.0.14**: fixed spawn-point selection for the no-survivor fallback: prefer general `info_survivor_position` (filtered by `GameMode` and nav checkpoint, never by targetname), then fall back to `info_player_start`;
 - **1.0.13**: comprehensive log/comment cleanup; added Windows byte signatures (`StopObserverMode`, `UnlockPlayer`, `OnEndChangeLevel`, `JoinNewPlayer`); fixed four logic defects (chapter-end idler auto-idle, pending-idle retry timer, retry when chapter-end restoration is not ready, etc.);
 - **1.0.12**: fixed the initial-spectator no-survivor fallback landing at `(-64, 0, 0)` (clear the forced observer state and re-enter ROAMING);
 - **1.0.10**: stable rollback baseline;

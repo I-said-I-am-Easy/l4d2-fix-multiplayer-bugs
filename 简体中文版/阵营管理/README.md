@@ -13,7 +13,7 @@
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.13**
+当前版本：**1.0.15**
 
 ## 支持环境
 
@@ -47,7 +47,8 @@
 - `sm_away` / `sm_join` / `sm_join2` / `sm_join3` / `sm_timer` 指令与 `jointeam` 拦截；
 - Bot 数量动态管理、创建 / 复活 / 踢出 Bot，以及按槽位或平均主武器质量分配装备；
 - 老玩家跨地图阵营记录与恢复（SteamID / IP），支持过关与换图两种场景；
-- **首次进服旁观视角**：首次被放到旁观者的玩家按开场时序设置一次性 ROAMING 视角——有存活生还者时跟随目标；无存活生还者时清除引擎强制观察状态并传送到生还者出生点；普通闲置（2→1）不触发；
+- **首次进服旁观视角**：首次被放到旁观者的玩家按开场时序设置一次性 ROAMING 视角——有存活生还者时跟随目标；无存活生还者时清除引擎强制观察状态并传送到生还者出生点（优先通用 `info_survivor_position`，按 `GameMode` 与导航 checkpoint 区域筛选，再回退 `info_player_start`）；普通闲置（2→1）不触发；
+- **开局无生还者补 Bot**：首位真人完全连接时/初始旁观视角前，若场上没有生还者，则调用 `SpawnCheck` 补建 Bot；不看 `All_round_automatic_faction`，不做模式检测，首位玩家最终进入旁观者/感染者/生还者均可触发；**绝不在关卡过渡或引擎恢复上一关 Bot 期间调用**，老玩家阶段仍由原有流程补 Bot；每图最多一次，受 `All_round_auto_faction_enable` 总开关约束；
 - **过关闲置者自动闲置**：记录为闲置者的老玩家在引擎恢复生还者后，由插件自动执行闲置转换；
 - AFK 自动移旁观、AFK 超时踢出（管理员免疫 / 包含管理员可配置）；
 - 诊断命令：`sm_collstate`（始终输出）与 `sm_afk_state`（受 `All_round_debug_log` 控制）。
@@ -121,7 +122,9 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 
 ## 测试要点
 
-- 首次旁观视角：有存活生还者时应跟随目标；无存活生还者时应传送到生还者出生点且不落到 `(-64, 0, 0)`，`move` 不为 `2`；普通闲置（2→1）不应触发首次视角；
+- 首次旁观视角：有存活生还者时应跟随目标；无存活生还者时应传送到真实生还者出生点（`info_survivor_position`）且不落到 `(-64, 0, 0)`，`move` 不为 `2`；普通闲置（2→1）不应触发首次视角；
+- 开局无生还者补 Bot：首图首位玩家旁观或直接进入感染者时，应看到 `[StartupBots]` 与 `[SpawnCheck]` 补出 4 个生还者 Bot；初始视角有 Bot 时应跟随 Bot；过关/老玩家阶段应看到 `[StartupBots] 跳过`，不会提前补 Bot；
+- 无 `info_survivor_position` 的地图：应回退 `info_player_start`；两者都没有时保持当前位置 ROAMING；
 - 过关闲置者：上一关为闲置者（绑定 Bot）的老玩家，下一关引擎恢复生还者后应自动回到闲置者；
 - 慢恢复老玩家：过关后延迟恢复/连接的老玩家应持续重试并最终完成，不会一直卡在旁观者；
 - 进服自动分配、人数上限、踢 Bot 后角色整理、AFK 计时，以及 `sm_join*` / `sm_away` 行为；
@@ -146,6 +149,8 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.15**：新增“开局无生还者补 Bot”：`player_connect_full` 与初始旁观视角前调用 `SpawnCheck`；最高原则为关卡过渡/引擎恢复上一关 Bot 期间绝不调用；不依赖 `All_round_automatic_faction`、不做模式检测；每图仅一次；
+- **1.0.14**：修复无生还者兜底出生点选择：优先通用 `info_survivor_position`（`GameMode` + 导航 checkpoint 过滤，不读取 targetname），再回退 `info_player_start`；
 - **1.0.13**：日志与注释全面清理；补齐 Windows 字节签名（`StopObserverMode`、`UnlockPlayer`、`OnEndChangeLevel`、`JoinNewPlayer`）；修正过关闲置者自动闲置、待闲置重试定时器、过关未恢复重试等 4 处逻辑缺陷；
 - **1.0.12**：修复初始旁观无生还者兜底后实际位置落到 `(-64, 0, 0)`（清除 forced observer 状态并重新进入 ROAMING）；
 - **1.0.10**：稳定回退基线；
