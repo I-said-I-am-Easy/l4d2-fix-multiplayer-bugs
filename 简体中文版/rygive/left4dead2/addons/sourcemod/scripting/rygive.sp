@@ -2483,11 +2483,11 @@ void PageExitBack(int client, int func, int item)
 //   也就是说：前置弹匣缺多少，就直接加进备弹，让"弹夹 + 备弹"达到最大总量。
 //   并且只有总量没满时才执行 —— 所以反复调用不会让备弹无限增长。
 //
-// ★ 服务器装有 xiaolinRM_weaponammo 时，MaxCarry 会按“当前武器 + 自定义 cvar”
-//   动态变化，不再适合用 GiveAmmo(9999) 探测并按 ammo type 永久缓存。
+// ★ 当备弹上限按“当前武器 + 自定义设置”动态变化时，不再适合用 GiveAmmo(9999)
+//   探测并按 ammo type 永久缓存。
 //   这里直接调用 Left4DHooks 的 AmmoDef.MaxCarry_Call(ammoType, client)：
-//   它会真正调用引擎 CAmmoDef::MaxCarry（经过 xiaolinRM 的 detour），
-//   只读取上限、不改变备弹，也不受切枪/换人/ratio 变化影响。
+//   它会真正调用引擎 CAmmoDef::MaxCarry，只读取上限、不改变备弹，
+//   也不受切枪/换人/ratio 变化影响。
 // ============================================================================
 stock int MaxCarryOf(int client, int ammotype)
 {
@@ -2521,7 +2521,7 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 		maxClip *= 2;
 
 	int maxCarry = MaxCarryOf(client, ammotype);
-	// -2 = xiaolinRM_weaponammo 的无限弹药；0/负数 = 不可携带，均不补
+	// -2 = 无限弹药；0/负数 = 不可携带，均不补
 	if (maxCarry == -2 || maxCarry <= 0)
 		return false;
 
@@ -2550,7 +2550,7 @@ void ReloadAmmo(int client)
 {
     // 按引擎弹药堆公式补满主武器：
     //   reserve = MaxCarry + 最大弹匣 - 有效弹匣（总量已满则不动）
-    // MaxCarry 通过 Left4DHooks 调用 CAmmoDef::MaxCarry，会经过 xiaolinRM_weaponammo 的 detour。
+    // MaxCarry 通过 Left4DHooks 的 AmmoDef.MaxCarry_Call 实时读取。
     int weapon = GetPlayerWeaponSlot(client, 0);
     if (weapon <= MaxClients || !IsValidEntity(weapon))
         return;

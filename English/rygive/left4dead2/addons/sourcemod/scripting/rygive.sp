@@ -2464,11 +2464,11 @@ void PageExitBack(int client, int func, int item)
 //   In other words: however much the front clip is missing is added straight into the reserve, making "clip + reserve" reach the max total.
 //   And it only runs when the total is not full — so repeated calls will not grow the reserve without bound.
 //
-// ★ When xiaolinRM_weaponammo is installed, MaxCarry is resolved dynamically from the
-//   current weapon + its custom cvar, so probing with GiveAmmo(9999) and caching by ammo type is inaccurate.
+// ★ When MaxCarry is changed dynamically per weapon (custom settings), probing with
+//   GiveAmmo(9999) and caching by ammo type is inaccurate.
 //   Call Left4DHooks AmmoDef.MaxCarry_Call(ammoType, client) instead: it calls the real
-//   engine CAmmoDef::MaxCarry (through xiaolinRM's detour), only reads the limit, does not change
-//   reserve ammo, and follows weapon swaps / player changes / ratio changes.
+//   engine CAmmoDef::MaxCarry, only reads the limit, does not change reserve ammo, and
+//   follows weapon swaps / player changes / ratio changes.
 // ============================================================================
 stock int MaxCarryOf(int client, int ammotype)
 {
@@ -2502,7 +2502,7 @@ stock bool FillAmmoToMax(int client, int weapon, int ammotype)
 		maxClip *= 2;
 
 	int maxCarry = MaxCarryOf(client, ammotype);
-	// -2 = xiaolinRM_weaponammo infinite ammo; 0/negative = cannot carry; do not refill
+	// -2 = infinite ammo; 0/negative = cannot carry; do not refill
 	if (maxCarry == -2 || maxCarry <= 0)
 		return false;
 
@@ -2531,7 +2531,7 @@ void ReloadAmmo(int client)
 {
     // Refill the primary weapon using the engine ammo-pile formula:
     //   reserve = MaxCarry + max clip - effective clip (leave untouched if the total is already full)
-    // MaxCarry is read through Left4DHooks AmmoDef.MaxCarry_Call, which goes through xiaolinRM_weaponammo's detour.
+    // MaxCarry is read at runtime through Left4DHooks AmmoDef.MaxCarry_Call.
     int weapon = GetPlayerWeaponSlot(client, 0);
     if (weapon <= MaxClients || !IsValidEntity(weapon))
         return;

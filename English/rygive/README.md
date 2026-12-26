@@ -10,7 +10,7 @@ Admin give/item menu plugin for Left 4 Dead 2 servers.
 
 - **Chainsaw moved into the melee list**: The chainsaw uses the primary weapon slot and is absent from the engine's `meleeweapons` table; it is now added to the melee menu with a localized name so it can be given directly.
 - **Hanging-survivor teleport landing**: Admin teleports and post-respawn teleports targeting a survivor hanging from a ledge prefer `m_hangStandPos` (the stand position after being pulled up), avoiding a drop into the air behind the hanging body. Normal targets land 10 units behind their eye direction; if `m_hangStandPos` is invalid, the plugin falls back to the target's current position.
-- **Ammo item fills reserve ammo directly**: Items → Ammo fills the primary weapon's clip + reserve to the engine's ammo-pile cap, reading the per-weapon `MaxCarry` at runtime. Compatible with per-weapon caps and infinite-ammo settings from `xiaolinRM_weaponammo`.
+- **Ammo item fills reserve ammo directly**: Items → Ammo fills the primary weapon's clip + reserve to the engine's ammo-pile cap, reading the per-weapon `MaxCarry` at runtime, so per-weapon caps and infinite-ammo settings are respected.
 - **No materialized AI special infected when switching a ghost infected to survivor**: Moving a ghost-state infected player to the survivor team via team control no longer creates a materialized AI special infected at the player's position.
 
 ## Features
