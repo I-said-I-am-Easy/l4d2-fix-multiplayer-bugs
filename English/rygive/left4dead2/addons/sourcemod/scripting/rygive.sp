@@ -3,6 +3,7 @@
 #include <sourcemod>
 #include <colors>
 #include <left4dhooks>
+#include <l4d2_survivor_teleport_origin>
 // Optional dependency: the allow-once interface of [L4D2] Block Auto Idle.
 // Its .inc is not included in the source to avoid a hard compile-time dependency.
 native void BlockAutoIdle_AllowOnce(int client);
@@ -12,7 +13,7 @@ ConVar g_hDebug;
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "Multi-purpose item menu"
-#define PLUGIN_VERSION     "1.2.7"
+#define PLUGIN_VERSION     "1.2.9"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -1353,10 +1354,14 @@ void TeleportToSurvivor(int client)
 
     if (target)
     {
-        ForceCrouch(client);
         float vPos[3];
-        GetClientAbsOrigin(target, vPos);
-        TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
+        // Mirror SurvivorBot: normal targets land 10 units behind their eye direction;
+        // hanging targets use their ledge stand position.
+        if (GetSurvivorTeleportOrigin(target, vPos))
+        {
+            ForceCrouch(client);
+            TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
+        }
     }
 }
 
@@ -1534,8 +1539,16 @@ int iTeleportTarget_MenuHandler(Menu menu, MenuAction action, int client, int pa
                 int target = GetClientOfUserId(StringToInt(info[1]));
                 if (target && IsClientInGame(target))
                 {
-                    GetClientAbsOrigin(target, vOrigin);
-                    allow = true;
+                    if (GetClientTeam(target) == 2)
+                    {
+                        // Survivor destination: behind the target, or its ledge stand position when hanging.
+                        allow = GetSurvivorTeleportOrigin(target, vOrigin);
+                    }
+                    else
+                    {
+                        GetClientAbsOrigin(target, vOrigin);
+                        allow = true;
+                    }
                 }
             }
 

@@ -3,6 +3,7 @@
 #include <sourcemod>
 #include <colors>
 #include <left4dhooks>
+#include <l4d2_survivor_teleport_origin>
 // 可选依赖：[L4D2] Block Auto Idle 的放行接口。
 // 不在源码中 include 它的 .inc，避免编译期硬依赖。
 native void BlockAutoIdle_AllowOnce(int client);
@@ -12,7 +13,7 @@ ConVar g_hDebug;
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "多功能物品菜单"
-#define PLUGIN_VERSION     "1.2.7"
+#define PLUGIN_VERSION     "1.2.9"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -1353,10 +1354,13 @@ void TeleportToSurvivor(int client)
 
     if (target)
     {
-        ForceCrouch(client);
         float vPos[3];
-        GetClientAbsOrigin(target, vPos);
-        TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
+        // 复刻原版 SurvivorBot：普通目标传到眼睛朝向后方 10 单位，挂边目标传到其被拉起后的站立位置
+        if (GetSurvivorTeleportOrigin(target, vPos))
+        {
+            ForceCrouch(client);
+            TeleportEntity(client, vPos, NULL_VECTOR, NULL_VECTOR);
+        }
     }
 }
 
@@ -1534,8 +1538,16 @@ int iTeleportTarget_MenuHandler(Menu menu, MenuAction action, int client, int pa
                 int target = GetClientOfUserId(StringToInt(info[1]));
                 if (target && IsClientInGame(target))
                 {
-                    GetClientAbsOrigin(target, vOrigin);
-                    allow = true;
+                    if (GetClientTeam(target) == 2)
+                    {
+                        // 目的地是生还者：普通目标落到身后，挂边目标落到其站立平台
+                        allow = GetSurvivorTeleportOrigin(target, vOrigin);
+                    }
+                    else
+                    {
+                        GetClientAbsOrigin(target, vOrigin);
+                        allow = true;
+                    }
                 }
             }
 

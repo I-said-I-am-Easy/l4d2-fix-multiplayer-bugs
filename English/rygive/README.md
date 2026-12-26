@@ -1,76 +1,47 @@
-# All-Around Campaign Server Personal-Use rygive
+# rygive
 
-> **Translator's note:** Because my English is very limited, this English pack was translated entirely by DeepSeek and may differ slightly from the original meaning. Please forgive any inaccuracies.
+Admin give/item menu plugin for Left 4 Dead 2 servers.
 
-> A multi-purpose give/item menu plugin for personal use on all-around campaign servers.
-
-- Plugin: `rygive.smx`
-- Source: `rygive.sp`
-- Version: `1.2.7`
+- Version: `1.2.9`
 - Author: sorallll
+- Source: `rygive.sp` · Compiled: `rygive.smx`
 
-## Fixes / Changes (1.2.7)
+## Key improvements
 
-- **Reserve ammo cap lookup**: uses Left4DHooks `AmmoDef.MaxCarry_Call` to read the current weapon's MaxCarry at runtime, so per-weapon caps configured by `xiaolinRM_weaponammo` are respected (M16/AK47/SCAR/SG552 can differ even when they share an ammo type) instead of relying on a permanent per-ammo-type cache that becomes stale after weapon swaps.
-- **Removed old probe/fallback**: removed the `GiveAmmo(9999)` probe, the permanent per-ammo-type cache, the old GiveAmmo fallback code, and the `All_round_give_ammo.txt` gamedata dependency.
-- **Refill formula**: matches `CWeaponAmmoSpawn::Use` and subtracts upgraded rounds (`m_nUpgradedPrimaryAmmoLoaded`) from the effective clip before computing `MaxCarry + max clip - effective clip`; when `xiaolinRM_weaponammo` is set to `-2` (infinite ammo), no refill is performed.
+- **Chainsaw moved into the melee list**: The chainsaw uses the primary weapon slot and is absent from the engine's `meleeweapons` table; it is now added to the melee menu with a localized name so it can be given directly.
+- **Hanging-survivor teleport landing**: Admin teleports and post-respawn teleports targeting a survivor hanging from a ledge prefer `m_hangStandPos` (the stand position after being pulled up), avoiding a drop into the air behind the hanging body. Normal targets land 10 units behind their eye direction; if `m_hangStandPos` is invalid, the plugin falls back to the target's current position.
+- **Ammo item fills reserve ammo directly**: Items → Ammo fills the primary weapon's clip + reserve to the engine's ammo-pile cap, reading the per-weapon `MaxCarry` at runtime. Compatible with per-weapon caps and infinite-ammo settings from `xiaolinRM_weaponammo`.
 
-## Fixes (1.2.6)
+## Features
 
-- **Ghost-state infected switched to survivor**: switching a ghost-state infected player to the survivor team through team control no longer spawns a materialized AI special infected at the player's position.
-- **Idle menu display**: after setting a survivor to idle through team control, the immediately reopened target-player menu now shows that player as idle instead of still showing them as a survivor.
+Provides Weapons (guns / melee), Items, Infected, Misc, and Team Control menus; a Weapon Handling menu appears when the WeaponHandling extension is installed. Team control switches players between idle, spectator, survivor, and infected, and fixes ghost-state infected switching to survivor spawning an AI infected and the target menu not refreshing immediately after switching to idle.
 
-## Supported Environment
+## Installation and dependencies
 
-- Left 4 Dead 2 dedicated server (Windows / Linux)
-- SourceMod 1.11+ (1.12 recommended)
-- MetaMod:Source 1.11+
-- Requires DHooks (usually bundled with SourceMod 1.11+)
+Merge this directory's `left4dead2` folder into the server root (includes `plugins/rygive.smx`, `gamedata/rygive.txt`, and `translations/rygive.phrases.txt`), then run `sm plugins load rygive` or restart the server.
 
-## Dependencies
+| Component | Notes |
+|---|---|
+| Left 4 Dead 2 + MetaMod:Source 1.11+ + SourceMod 1.11+ (1.12 recommended) | Runtime (Windows / Linux dedicated server) |
+| Left4DHooks | Required |
+| `All_round_block_auto_idle` | Optional; used for the one-shot idle allowance, skipped automatically when missing |
+| WeaponHandling | Optional; enables the Weapon Handling menu |
 
-| Plugin | Purpose | Required |
+## Commands and cvars
+
+| Type | Name | Description |
 |---|---|---|
-| `left4dhooks` | Engine functions and survivor-related natives | Required |
-| `All_round_block_auto_idle` | Allows one plugin-initiated idle when using team-control idle | Optional; skipped automatically when missing |
-
-## Installation
-
-1. Merge the `left4dead2` folder in this directory into the server root directory, resulting in:
-   - `left4dead2/addons/sourcemod/plugins/rygive.smx`
-   - `left4dead2/addons/sourcemod/gamedata/rygive.txt`
-2. After starting the server, run:
-
-```text
-sm plugins load rygive
-sm plugins list
-```
-
-
-## Commands
-
-| Command | Permission | Description |
-|---|---|---|
-| `sm_rygive` | `ADMFLAG_ROOT` | Opens the Give Item Menu |
-
-## Console Variables
-
-| cvar | Default Value | Description |
-|---|---|---|
-| `rygive_debug` | `0` | Debug logging (0: off; 1: on) |
+| Command | `sm_rygive` (`ADMFLAG_ROOT`) | Opens the main menu |
+| cvar | `rygive_debug` (default `0`) | Debug logging (0: off; 1: on) |
 
 ## Compiling
-
-Run the following in this plugin directory:
 
 ```text
 spcomp64.exe left4dead2/addons/sourcemod/scripting/rygive.sp -i left4dead2/addons/sourcemod/scripting/include -o left4dead2/addons/sourcemod/plugins/rygive.smx
 ```
 
-`left4dhooks` and the standard SourceMod includes are provided by the compilation environment.
+Requires Left4DHooks and the standard SourceMod includes. The shared teleport helper `l4d2_survivor_teleport_origin.inc` is bundled in `scripting/include/`.
 
-## Translations
+## Translations and license
 
-left4dead2/addons/sourcemod/translations/rygive.phrases.txt
-
-Supports Simplified Chinese (chi), Traditional Chinese (zho), English (en), and Japanese (jp); SourceMod selects the language automatically based on the client's language.
+Translations live in `translations/rygive.phrases.txt` and cover Simplified Chinese, Traditional Chinese, English, and Japanese (selected automatically by client language). License: GPL-3.0-or-later; see the repository root `LICENSE` and `THIRD_PARTY_NOTICES.md`.
