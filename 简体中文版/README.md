@@ -4,6 +4,18 @@
 
 [返回项目首页](../README.md) · [English](../English/)
 
+## 最近修复
+
+### v1.0.1 — 电锯持续攻击卡顿（`l4d2_survivor_set_manager`）
+
+**现象：** 按住电锯左键持续攻击约 2 秒后，服务器 CPU 占用明显飙升；松开左键后立刻恢复。场上没有感染者或攻击目标时也会出现，与电锯攻击间隔无关。
+
+**原因：** 游戏引擎的 `CChainsaw` 在进入 ACTIVE 状态 2 秒后，会每帧重试 `ChainsawUsed` 语音。每次语音都会通过 `CTerrorPlayer::ModifyOrAppendCriteria` 收集响应条件，并反复调用 `CTerrorGameRules::FastGetSurvivorSet`。v1.0.0 的 `l4d2_survivor_set_manager` 钩子每次被调用都会执行 `ReadMissionSet()`，其中包含 `GetMissionInfo` / `KeyValues::GetInt` 两次 SDKCall，导致频繁读取 mission 并拖高 CPU。（vprof 采样：56,003 次调用，83 秒样本中 detour 自身耗时约 13.6 秒。）
+
+**修复：** 缓存地图 mission 的原始 `survivor_set` 值与当前生效索引池；在换图（`OnMapEnd` / `OnMapStart` / `OnConfigsExecuted`）以及 `Identity_of_l4d2_in_l4d1_map` 变化时失效缓存。`FastGetSurvivorSet` 热路径只读取缓存，不再执行 SDKCall 或 mission 读取。
+
+**功能影响：** 纯性能修复，不改变原有功能。公共 native/forward、cvar、配置路径、索引池规则以及生还者身份/选角等功能均未改动；客户端无需更新。理论上，更新前后的功能表现完全一致。唯一理论差异是：如果在一张地图中途直接修改 mission 的 `survivor_set` 值，需要等换图或重载插件才会生效；正常游戏中不会发生这种情况。
+
 ## 插件列表
 
 | 插件 | 作用 |

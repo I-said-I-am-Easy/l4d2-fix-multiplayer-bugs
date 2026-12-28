@@ -67,6 +67,15 @@ Compile dependency: `-i left4dead2/addons/sourcemod/scripting/include` (the requ
 
 - After switching `Identity_of_l4d2_in_l4d1_map`, the character pool and cleanup behavior should change immediately; `sm_setleast` remains available.
 
+## Bug Fixes
+
+### v1.0.1 — Chainsaw continuous-attack stutter
+
+- **Symptom:** Holding the Chainsaw's primary attack for about 2 seconds causes server CPU usage to spike; releasing the attack restores it. It happens even without Infected or an attack target, and is independent of the Chainsaw attack interval.
+- **Cause:** The engine retries the `ChainsawUsed` speech line every frame from 2 seconds after `CChainsaw` enters ACTIVE. The resulting response-criteria collection (`CTerrorPlayer::ModifyOrAppendCriteria`) calls `FastGetSurvivorSet` repeatedly. In v1.0.0, the `FastGetSurvivorSet` hook ran `ReadMissionSet()` (two SDKCalls) on every call, causing the spike. In a vprof sample: 56,003 calls, ~13.6 s of self time in 83 s.
+- **Fix:** Cache the map mission's original `survivor_set` value and the effective index pool. The caches are invalidated on map changes and when `Identity_of_l4d2_in_l4d1_map` changes; the hot hook path reads cached values only.
+- **Functionality:** This is a performance-only change. Public natives/forwards, cvars, config paths, character-pool behavior, and the identity/selection features are unchanged; clients do not need to update. In theory, functionality is identical before and after the update.
+
 ## Notes
 
 - Mutually hard-dependent with `l4d2_survivor_identity_setleast`; changing the cvar automatically triggers one round of character cleanup.

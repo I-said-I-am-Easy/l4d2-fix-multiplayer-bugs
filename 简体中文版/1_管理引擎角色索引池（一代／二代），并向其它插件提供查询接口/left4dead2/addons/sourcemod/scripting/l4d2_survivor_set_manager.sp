@@ -16,6 +16,9 @@
  * 实现：
  *   · 挂钩 CTerrorGameRules::GetSurvivorSet / FastGetSurvivorSet
  *     在 Post 阶段显式覆盖返回值：开关开启（且地图已就绪）→ 2；关闭 → 地图 mission 原始值
+ *   · 性能：mission 原始值按地图只读一次并缓存；
+ *     FastGetSurvivorSet 会被 CTerrorPlayer::ModifyOrAppendCriteria 高频调用，
+ *     不能在钩子回调里反复 SDKCall 读取 mission。
  *   · 对外提供：
  *       native  L4D2_SurvivorSet_GetEffective()   // 1=一代 / 2=二代
  *       forward L4D2_OnSurvivorSetChanged(int)    // 索引池变化
@@ -31,7 +34,7 @@
 #include <dhooks>
 #include <l4d2_survivor_set>
 
-#define PLUGIN_VERSION "1.0.0"
+#define PLUGIN_VERSION "1.0.1"
 #define LOG_TAG        "[SurvivorSet]"
 
 ConVar g_cvEnable;
@@ -46,6 +49,8 @@ Handle g_hSDK_KeyValues_GetInt;
 
 bool   g_bMapReady;    // 地图就绪：OnMapStart 起生效，OnConfigsExecuted 再补一次（late load 容错）
 int    g_iLastEffective = -1;
+int    g_iMissionSet = -1;      // 地图 mission 的 survivor_set 原始值缓存（每张图只读一次）
+int    g_iEffectiveSet = -1;    // 当前生效索引池缓存（地图/cvar 变化时失效重算）
 
 public Plugin myinfo =
 {
@@ -91,18 +96,32 @@ public void OnMapStart()
     //   建立了角色/语音映射；之后强行改成二代池时，语音侧仍沿用旧映射，
     //   切回 0 时就会出现"角色是 Bill、说话却是 Nick"的现象。
     g_bMapReady = true;
+    g_iMissionSet = -1;
+    g_iEffectiveSet = -1;
+}
+
+public void OnMapEnd()
+{
+    // 下一张图的 mission 可能不同，进入切换阶段后先丢弃缓存；
+    // OnMapStart / OnConfigsExecuted 会重新读取并建立缓存。
+    g_iMissionSet = -1;
+    g_iEffectiveSet = -1;
 }
 
 public void OnConfigsExecuted()
 {
     // late load 容错：晚加载时 OnMapStart 不会触发，仍在此标记地图就绪
     g_bMapReady = true;
+    g_iMissionSet = -1;
+    g_iEffectiveSet = -1;
 
     NotifyIfChanged();
 }
 
 void OnEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
+    // mission 没变，只需让"生效池"重新计算；避免在读 mission 之外多做工作
+    g_iEffectiveSet = -1;
     NotifyIfChanged();
 
     // ★ 只要 Identity_of_l4d2_in_l4d1_map 发生变更（任意方向、任意值），
@@ -147,6 +166,8 @@ void LoadEngineCalls()
     delete gd;
 }
 
+// 注意：本函数包含 SDKCall，成本高；实现里只能由缓存辅助函数按地图调用，
+// 禁止在 FastGetSurvivorSet 钩子热路径里直接调用。
 int ReadMissionSet()
 {
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValues_GetInt == null)
@@ -157,6 +178,27 @@ int ReadMissionSet()
         return 2;
 
     return SDKCall(g_hSDK_KeyValues_GetInt, pMission, "survivor_set", 2);
+}
+
+int GetMissionSetCached()
+{
+    if (g_iMissionSet == -1)
+        g_iMissionSet = ReadMissionSet();
+
+    return g_iMissionSet;
+}
+
+int GetEffectiveSetCached()
+{
+    if (g_iEffectiveSet != -1)
+        return g_iEffectiveSet;
+
+    if (g_cvEnable != null && g_cvEnable.BoolValue && g_bMapReady)
+        g_iEffectiveSet = 2;
+    else
+        g_iEffectiveSet = (GetMissionSetCached() == 1) ? 1 : 2;
+
+    return g_iEffectiveSet;
 }
 
 // ============================================================================
@@ -235,7 +277,10 @@ MRESReturn HandleSurvivorSet(Handle hReturn)
     //     开启 → 2
     //     关闭 → 地图 mission 的原始值（一代图=1）
     //   这样无论引擎缓存里是什么，所有调用方拿到的都是正确值。
-    int set = (g_cvEnable.BoolValue && g_bMapReady) ? 2 : ReadMissionSet();
+    // 热路径：FastGetSurvivorSet 会被引擎的响应条件收集
+    // （CTerrorPlayer::ModifyOrAppendCriteria）在每次语音尝试时高频调用。
+    // 这里只能读缓存；若每次 SDKCall 读 mission，电锯持续攻击时会把服务器拖卡。
+    int set = GetEffectiveSetCached();
 
     DHookSetReturn(hReturn, set);
     return MRES_Supercede;
@@ -251,16 +296,14 @@ MRESReturn HandleSurvivorSet(Handle hReturn)
  */
 public int Native_GetEffective(Handle plugin, int numParams)
 {
-    // ★ 防御：插件加载顺序不定，可能在本插件 OnPluginStart 之前被调用
-    if (g_cvEnable != null && g_cvEnable.BoolValue && g_bMapReady)
-        return 2;
-
-    return (ReadMissionSet() == 1) ? 1 : 2;
+    // ★ 防御：插件加载顺序不定，可能在本插件 OnPluginStart 之前被调用；
+    //   GetEffectiveSetCached 内部会处理 g_cvEnable == null 的情况。
+    return GetEffectiveSetCached();
 }
 
 void NotifyIfChanged()
 {
-    int set = (g_cvEnable.BoolValue && g_bMapReady) ? 2 : ((ReadMissionSet() == 1) ? 1 : 2);
+    int set = GetEffectiveSetCached();
 
     if (g_cvDebug.BoolValue)
         PrintToServer("%s 索引池=%s（开关=%d 地图就绪=%d）",

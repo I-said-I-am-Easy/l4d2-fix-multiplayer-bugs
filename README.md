@@ -4,6 +4,18 @@ A collection of SourceMod plugins for Left 4 Dead 2 servers that fixes bugs whic
 
 Languages: [English](English/) | [简体中文](简体中文版/)
 
+## Recent Bug Fixes
+
+### v1.0.1 — Chainsaw continuous-attack stutter (`l4d2_survivor_set_manager`)
+
+**Symptom:** Holding the Chainsaw's primary attack for about 2 seconds raises server CPU usage sharply; releasing the attack restores it. It happens even with no Infected or attack target, and does not depend on the Chainsaw attack interval.
+
+**Cause:** The game's `CChainsaw` retries the `ChainsawUsed` speech line every frame from 2 seconds after entering the ACTIVE state. Each attempt collects response criteria through `CTerrorPlayer::ModifyOrAppendCriteria`, which repeatedly calls `CTerrorGameRules::FastGetSurvivorSet`. In v1.0.0, the `l4d2_survivor_set_manager` hook called `ReadMissionSet()` on every invocation, and each call performed SDKCall reads of `GetMissionInfo` / `KeyValues::GetInt`. This repeated mission reading caused the CPU spike (`vprof`: 56,003 calls, ~13.6 s of self time in an 83 s sample).
+
+**Fix:** Cache the map mission's original `survivor_set` value and the effective index pool. The caches are invalidated on map changes (`OnMapEnd` / `OnMapStart` / `OnConfigsExecuted`) and when `Identity_of_l4d2_in_l4d1_map` changes. The `FastGetSurvivorSet` hot path now reads cached values only, with no SDKCall or mission read.
+
+**Compatibility:** This is a performance-only fix. Public natives/forwards, cvars, config paths, index-pool rules, and the survivor identity/selection features are unchanged; clients do not need to update. In theory, existing functionality behaves exactly the same after the update. The only theoretical difference is that a mid-map change to the mission's `survivor_set` value would not be picked up until the next map or plugin reload, which does not occur in normal play.
+
 ## Plugins
 
 | Plugin | Description |

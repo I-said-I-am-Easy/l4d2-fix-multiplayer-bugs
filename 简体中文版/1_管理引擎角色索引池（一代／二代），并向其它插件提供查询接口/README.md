@@ -65,6 +65,15 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/l4d2_survivor_set_manager.sp 
 
 - 切换 `Identity_of_l4d2_in_l4d1_map` 后角色池与整理行为应立即变化；`sm_setleast` 仍可用。
 
+## BUG 修复
+
+### v1.0.1 — 电锯持续攻击卡顿
+
+- **现象：** 按住电锯左键持续攻击约 2 秒后，服务器 CPU 占用会明显飙升；松开左键后立刻恢复。场上没有感染者或攻击目标时也会出现，与电锯攻击间隔无关。
+- **原因：** 引擎的 `CChainsaw` 在进入 ACTIVE 状态 2 秒后会每帧重试 `ChainsawUsed` 语音；每次语音都会通过 `CTerrorPlayer::ModifyOrAppendCriteria` 收集响应条件，并反复调用 `FastGetSurvivorSet`。v1.0.0 的 `FastGetSurvivorSet` 钩子每次调用都会执行 `ReadMissionSet()`（包含两次 SDKCall），导致频繁读取 mission 并拖高 CPU。vprof 采样中为 56,003 次调用、83 秒样本内自身耗时约 13.6 秒。
+- **修复：** 缓存地图 mission 的原始 `survivor_set` 值与当前生效索引池；换图以及 `Identity_of_l4d2_in_l4d1_map` 变化时失效缓存；热路径只读取缓存。
+- **功能影响：** 纯性能修复，不改变原有功能。公共 native/forward、cvar、配置路径、角色池规则以及身份/选角功能均未改动；客户端无需更新。理论上更新前后功能表现完全一致。
+
 ## 备注
 
 - 与 `l4d2_survivor_identity_setleast` 互为硬依赖；cvar 改动会自动触发一次角色整理。
