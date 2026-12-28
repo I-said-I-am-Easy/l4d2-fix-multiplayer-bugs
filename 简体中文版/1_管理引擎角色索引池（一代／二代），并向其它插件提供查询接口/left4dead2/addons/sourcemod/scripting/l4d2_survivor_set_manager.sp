@@ -47,6 +47,7 @@ Handle g_hSDK_GetMissionInfo;
 Handle g_hSDK_KeyValues_GetInt;
 
 
+bool   g_bLateLoad;
 bool   g_bMapReady;    // 地图就绪：OnMapStart 起生效，OnConfigsExecuted 再补一次（late load 容错）
 int    g_iLastEffective = -1;
 int    g_iMissionSet = -1;      // 地图 mission 的 survivor_set 原始值缓存（每张图只读一次）
@@ -75,6 +76,8 @@ public void OnPluginStart()
     g_cvEnable.AddChangeHook(OnEnableChanged);
 
     LoadEngineCalls();
+    if (g_bLateLoad)
+        g_bMapReady = true;
     LoadHooks();
 }
 
@@ -102,8 +105,9 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
-    // 下一张图的 mission 可能不同，进入切换阶段后先丢弃缓存；
+    // 下一张图的 mission 可能不同，进入切换/预缓存阶段后先重置就绪标志并丢弃缓存；
     // OnMapStart / OnConfigsExecuted 会重新读取并建立缓存。
+    g_bMapReady = false;
     g_iMissionSet = -1;
     g_iEffectiveSet = -1;
 }
@@ -132,7 +136,8 @@ void OnEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue
         PrintToServer("%s Identity_of_l4d2_in_l4d1_map %s → %s：执行一次 sm_setleast 整理",
                       LOG_TAG, oldValue, newValue);
 
-    L4D2_SetLeast_Run();
+    if (GetFeatureStatus(FeatureType_Native, "L4D2_SetLeast_Run") == FeatureStatus_Available)
+        L4D2_SetLeast_Run();
 }
 
 // ============================================================================
@@ -168,16 +173,22 @@ void LoadEngineCalls()
 
 // 注意：本函数包含 SDKCall，成本高；实现里只能由缓存辅助函数按地图调用，
 // 禁止在 FastGetSurvivorSet 钩子热路径里直接调用。
-int ReadMissionSet()
+int ReadMissionSetOrZero()
 {
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValues_GetInt == null)
-        return 2;
+        return 0;
 
     Address pMission = SDKCall(g_hSDK_GetMissionInfo);
     if (pMission == Address_Null)
-        return 2;
+        return 0;
 
     return SDKCall(g_hSDK_KeyValues_GetInt, pMission, "survivor_set", 2);
+}
+
+int ReadMissionSet()
+{
+    int set = ReadMissionSetOrZero();
+    return (set == 1 || set == 2) ? set : 2;
 }
 
 int GetMissionSetCached()
@@ -210,7 +221,7 @@ void LoadHooks()
     if (gd == null)
         return;
 
-    g_hDH_GetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_THISCALL,
+    g_hDH_GetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_CDECL,
                                              ReturnType_Int, ThisPointer_Ignore);
     if (g_hDH_GetSurvivorSet != null
         && DHookSetFromConf(g_hDH_GetSurvivorSet, gd, SDKConf_Signature,
@@ -226,7 +237,7 @@ void LoadHooks()
         g_hDH_GetSurvivorSet = null;
     }
 
-    g_hDH_FastGetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_THISCALL,
+    g_hDH_FastGetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_CDECL,
                                                  ReturnType_Int, ThisPointer_Ignore);
     if (g_hDH_FastGetSurvivorSet != null
         && DHookSetFromConf(g_hDH_FastGetSurvivorSet, gd, SDKConf_Signature,
@@ -247,11 +258,31 @@ void LoadHooks()
 
 public MRESReturn Detour_GetSurvivorSet(Handle hReturn)
 {
+    if (!g_bMapReady)
+    {
+        int liveSet = DHookGetReturn(hReturn);
+        if (liveSet == 1 || liveSet == 2)
+            g_iMissionSet = liveSet;
+        return MRES_Ignored;
+    }
+
     return HandleSurvivorSet(hReturn);
 }
 
 public MRESReturn Detour_FastGetSurvivorSet(Handle hReturn)
 {
+    if (!g_bMapReady)
+    {
+        int liveSet = ReadMissionSetOrZero();
+        if (liveSet == 1 || liveSet == 2)
+        {
+            g_iMissionSet = liveSet;
+            DHookSetReturn(hReturn, liveSet);
+            return MRES_Supercede;
+        }
+        return MRES_Ignored;
+    }
+
     return HandleSurvivorSet(hReturn);
 }
 
@@ -332,6 +363,10 @@ Handle GetForwardHandle()
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
+    g_bLateLoad = late;
     CreateNative("L4D2_SurvivorSet_GetEffective", Native_GetEffective);
+    MarkNativeAsOptional("L4D2_SetLeast_Run");
+    MarkNativeAsOptional("L4D2_SetLeast_IsAvailable");
+    RegPluginLibrary("l4d2_survivor_set_manager");
     return APLRes_Success;
 }
