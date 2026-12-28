@@ -47,6 +47,7 @@ Handle g_hSDK_GetMissionInfo;
 Handle g_hSDK_KeyValues_GetInt;
 
 
+bool   g_bLateLoad;
 bool   g_bMapReady;    // Map ready: takes effect from OnMapStart, set again in OnConfigsExecuted (late-load fallback)
 int    g_iLastEffective = -1;
 int    g_iMissionSet = -1;      // Cached survivor_set value from the map mission (read once per map)
@@ -75,6 +76,8 @@ public void OnPluginStart()
     g_cvEnable.AddChangeHook(OnEnableChanged);
 
     LoadEngineCalls();
+    if (g_bLateLoad)
+        g_bMapReady = true;
     LoadHooks();
 }
 
@@ -102,8 +105,9 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
-    // The next map may have a different mission; drop the caches during the transition.
+    // The next map may have a different mission; drop the caches and disable forced overrides during precache.
     // OnMapStart / OnConfigsExecuted will read and rebuild them.
+    g_bMapReady = false;
     g_iMissionSet = -1;
     g_iEffectiveSet = -1;
 }
@@ -132,7 +136,8 @@ void OnEnableChanged(ConVar convar, const char[] oldValue, const char[] newValue
         PrintToServer("%s Identity_of_l4d2_in_l4d1_map %s → %s: running one sm_setleast reorganization",
                       LOG_TAG, oldValue, newValue);
 
-    L4D2_SetLeast_Run();
+    if (GetFeatureStatus(FeatureType_Native, "L4D2_SetLeast_Run") == FeatureStatus_Available)
+        L4D2_SetLeast_Run();
 }
 
 // ============================================================================
@@ -168,16 +173,22 @@ void LoadEngineCalls()
 
 // Note: this function contains SDKCall and is expensive. It must only be reached through the
 // cache helpers once per map, never directly from the hot FastGetSurvivorSet hook path.
-int ReadMissionSet()
+int ReadMissionSetOrZero()
 {
     if (g_hSDK_GetMissionInfo == null || g_hSDK_KeyValues_GetInt == null)
-        return 2;
+        return 0;
 
     Address pMission = SDKCall(g_hSDK_GetMissionInfo);
     if (pMission == Address_Null)
-        return 2;
+        return 0;
 
     return SDKCall(g_hSDK_KeyValues_GetInt, pMission, "survivor_set", 2);
+}
+
+int ReadMissionSet()
+{
+    int set = ReadMissionSetOrZero();
+    return (set == 1 || set == 2) ? set : 2;
 }
 
 int GetMissionSetCached()
@@ -210,7 +221,7 @@ void LoadHooks()
     if (gd == null)
         return;
 
-    g_hDH_GetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_THISCALL,
+    g_hDH_GetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_CDECL,
                                              ReturnType_Int, ThisPointer_Ignore);
     if (g_hDH_GetSurvivorSet != null
         && DHookSetFromConf(g_hDH_GetSurvivorSet, gd, SDKConf_Signature,
@@ -226,7 +237,7 @@ void LoadHooks()
         g_hDH_GetSurvivorSet = null;
     }
 
-    g_hDH_FastGetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_THISCALL,
+    g_hDH_FastGetSurvivorSet = DHookCreateDetour(Address_Null, CallConv_CDECL,
                                                  ReturnType_Int, ThisPointer_Ignore);
     if (g_hDH_FastGetSurvivorSet != null
         && DHookSetFromConf(g_hDH_FastGetSurvivorSet, gd, SDKConf_Signature,
@@ -247,11 +258,31 @@ void LoadHooks()
 
 public MRESReturn Detour_GetSurvivorSet(Handle hReturn)
 {
+    if (!g_bMapReady)
+    {
+        int liveSet = DHookGetReturn(hReturn);
+        if (liveSet == 1 || liveSet == 2)
+            g_iMissionSet = liveSet;
+        return MRES_Ignored;
+    }
+
     return HandleSurvivorSet(hReturn);
 }
 
 public MRESReturn Detour_FastGetSurvivorSet(Handle hReturn)
 {
+    if (!g_bMapReady)
+    {
+        int liveSet = ReadMissionSetOrZero();
+        if (liveSet == 1 || liveSet == 2)
+        {
+            g_iMissionSet = liveSet;
+            DHookSetReturn(hReturn, liveSet);
+            return MRES_Supercede;
+        }
+        return MRES_Ignored;
+    }
+
     return HandleSurvivorSet(hReturn);
 }
 
@@ -332,6 +363,10 @@ Handle GetForwardHandle()
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
+    g_bLateLoad = late;
     CreateNative("L4D2_SurvivorSet_GetEffective", Native_GetEffective);
+    MarkNativeAsOptional("L4D2_SetLeast_Run");
+    MarkNativeAsOptional("L4D2_SetLeast_IsAvailable");
+    RegPluginLibrary("l4d2_survivor_set_manager");
     return APLRes_Success;
 }
