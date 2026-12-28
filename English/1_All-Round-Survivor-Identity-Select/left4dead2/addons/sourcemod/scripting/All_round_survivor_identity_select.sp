@@ -83,7 +83,8 @@ int           g_iSwapMenuTargetUserId;       // UserID associated with the curre
 bool          g_bInSwap[MAXPLAYERS + 1];     // Marks whether a player is currently in a swap transaction (requesting or being requested)
 Handle        g_hSwapTimeoutTimer = null;    // 15-second swap request timeout timer
 int           g_iAdminFlags;                 // Parsed admin flags
-int           g_iOrignalSet;                 // Original survivor_set value of the current map (1 = L4D1, 2 = L4D2)
+int           g_iOrignalSet;
+bool          g_bMapStarted;                 // Original survivor_set value of the current map (1 = L4D1, 2 = L4D2)
 
 // ====================================================================================================
 // Global boolean variables
@@ -139,6 +140,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
         strcopy(error, err_max, "Plugin only supports Left 4 Dead 2");
         return APLRes_SilentFailure;
     }
+    g_bMapStarted = late;
     return APLRes_Success;
 }
 
@@ -299,8 +301,10 @@ char[] GetModelName(int client)
 int GetModelIndex(int client)
 {
     int  idx = -1;
-    char model[31];
+    char model[64];
     GetClientModel(client, model, sizeof model);
+    if (strncmp(model, "models/survivors/survivor_", 26, false) != 0 || strlen(model) <= 29)
+        return -1;
     switch (model[29])
     {
         case 'b': idx = 0;    // gambler -> Nick
@@ -758,8 +762,10 @@ void SetCharacter(int client, int victim, bool back, bool type, int character, i
  */
 bool IsGettingUp(int client)
 {
-    char model[31];
+    char model[64];
     GetClientModel(client, model, sizeof model);
+    if (strncmp(model, "models/survivors/survivor_", 26, false) != 0 || strlen(model) <= 29)
+        return false;
     switch (model[29])
     {
         case 'b':    // Nick
@@ -885,10 +891,17 @@ Action umSayText2(UserMsg msg_id, BfRead msg, const int[] players, int playersNu
  */
 public void OnMapStart()
 {
+    g_bMapStarted = true;
     GetSurvivorSetMap();
-    g_cPrecacheAllSur.IntValue = 1;
+    if (g_cPrecacheAllSur != null)
+        g_cPrecacheAllSur.IntValue = 1;
     for (int i; i < sizeof g_sSurModels; i++)
         PrecacheModel(g_sSurModels[i], true);
+}
+
+public void OnMapEnd()
+{
+    g_bMapStarted = false;
 }
 
 /**
@@ -896,6 +909,9 @@ public void OnMapStart()
  */
 int GetSurvivorSetMap()
 {
+    if (!g_bMapStarted)
+        return g_iOrignalSet;
+
     Address pMissionInfo = SDKCall(g_hSDK_CTerrorGameRules_GetMissionInfo);
     g_iOrignalSet        = pMissionInfo ? SDKCall(g_hSDK_KeyValues_GetInt, pMissionInfo, "survivor_set", 2) : 0;
     return g_iOrignalSet;
@@ -1070,6 +1086,9 @@ void SetCharacterInfo(int client, int character, int modelIndex)
     if (L4D2_SurvivorSet_GetEffective() == 1)
         character = ConvertToInternalCharacter(character);
 
+    if (modelIndex < 0 || modelIndex >= sizeof(g_sSurModels))
+        return;
+
     switch (GetClientTeam(client))
     {
         case 1:    // Idle spectator
@@ -1078,6 +1097,8 @@ void SetCharacterInfo(int client, int character, int modelIndex)
             if (iBot != 0)
             {
                 SetEntProp(iBot, Prop_Send, "m_survivorCharacter", character, 2);
+                if (!IsModelPrecached(g_sSurModels[modelIndex]))
+                    PrecacheModel(g_sSurModels[modelIndex], true);
                 SetEntityModel(iBot, g_sSurModels[modelIndex]);
                 ReEquipWeapons(iBot);
             }
@@ -1085,6 +1106,8 @@ void SetCharacterInfo(int client, int character, int modelIndex)
         case 2:    // Survivor
         {
             SetEntProp(client, Prop_Send, "m_survivorCharacter", character, 2);
+            if (!IsModelPrecached(g_sSurModels[modelIndex]))
+                PrecacheModel(g_sSurModels[modelIndex], true);
             SetEntityModel(client, g_sSurModels[modelIndex]);
 
             if (IsFakeClient(client))
