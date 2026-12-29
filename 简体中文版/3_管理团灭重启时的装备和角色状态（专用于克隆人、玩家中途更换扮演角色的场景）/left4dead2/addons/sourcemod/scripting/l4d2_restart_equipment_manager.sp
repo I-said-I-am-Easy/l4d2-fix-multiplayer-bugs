@@ -161,9 +161,16 @@ public void OnPluginEnd()
     }
 }
 
+public void OnMapEnd()
+{
+    TRF_ResetMapState();
+}
+
 void OnCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
     GetCvars();
+    if (!g_bTRF_Enabled && !g_bTRF_OnRestart && g_mpTRF_RestoreByUserId != null)
+        g_mpTRF_RestoreByUserId.Disable();
 }
 
 void GetCvars()
@@ -238,12 +245,20 @@ MRESReturn TRF_CDirector_Restart_Pre(Address pThis, DHookReturn hReturn)
 // ====================================================================================================
 MRESReturn TRF_CDirector_Restart_Post(Address pThis, DHookReturn hReturn)
 {
-    if (!g_bTRF_Enabled)
+    if (!g_bTRF_OnRestart)
         return MRES_Ignored;
 
     // ★ 引擎在 Restart 内部已经按改写后的 character 匹配并恢复了装备，
     //   这里把存档原值还原，避免影响同一张图后续的重启。
     TRF_RestoreRewrittenSaves();
+
+    if (!g_bTRF_Enabled)
+    {
+        if (g_mpTRF_RestoreByUserId != null)
+            g_mpTRF_RestoreByUserId.Disable();
+        g_bTRF_OnRestart = false;
+        return MRES_Ignored;
+    }
 
     // ★ 诊断：重启完成后输出全员装备汇总
     for (int i = 1; i <= MaxClients; i++)
@@ -277,7 +292,7 @@ MRESReturn TRF_CTerrorPlayer_TransitionRestore_Pre(int pThis, DHookReturn hRetur
 {
     if (!g_bTRF_Enabled || !g_bTRF_OnRestart)
         return MRES_Ignored;
-    if (IsFakeClient(pThis) || GetClientTeam(pThis) > 2)
+    if (pThis < 1 || pThis > MaxClients || !IsClientInGame(pThis) || IsFakeClient(pThis) || GetClientTeam(pThis) > 2)
         return MRES_Ignored;
 
     Address pData = TRF_FindPlayerDataByUserId(GetClientUserId(pThis));
@@ -311,11 +326,11 @@ MRESReturn TRF_PlayerSaveData_Restore_Pre(Address pThis, DHookParam hParams)
 {
     if (!g_bTRF_Enabled)
         return MRES_Ignored;
-    if (!g_bTRF_OnRestart)
+    if (!g_bTRF_OnRestart || pThis == Address_Null)
         return MRES_Ignored;
 
     int player = hParams.Get(1);
-    if (GetClientTeam(player) > 2)
+    if (player < 1 || player > MaxClients || !IsClientInGame(player) || GetClientTeam(player) > 2)
         return MRES_Ignored;
 
     Address pData;
@@ -445,7 +460,9 @@ MRESReturn TRF_PlayerSaveData_Restore_Pre(Address pThis, DHookParam hParams)
 
     if (!pData)
     {
-        pData = LoadFromAddress(pThis, NumberType_Int32);
+        pData = view_as<Address>(LoadFromAddress(pThis, NumberType_Int32));
+        if (pData == Address_Null)
+            return MRES_Ignored;
         char value[4];
         SDKCall(g_hTRF_KeyValues_GetString, pData, value, sizeof value, "teamNumber", "0");
         if (StringToInt(value) != 2)
@@ -459,11 +476,15 @@ MRESReturn TRF_PlayerSaveData_Restore_Pre(Address pThis, DHookParam hParams)
     strcopy(g_eTRF_SavedData.ModelName, sizeof TRF_PlayerSaveData::ModelName, ModelName);
     strcopy(g_eTRF_SavedData.character, sizeof TRF_PlayerSaveData::character, character);
 
-    // 替换为当前玩家的模型和角色
-    GetClientModel(player, ModelName, sizeof ModelName);
-    SDKCall(g_hTRF_KeyValues_SetString, pData, "ModelName", ModelName);
-    IntToString(m_survivorCharacter, character, sizeof character);
-    SDKCall(g_hSDK_KeyValues_SetInt, pData, "character", m_survivorCharacter);
+    // 仅在实体属于生还者阵营时替换为当前模型与角色，避免旁观者数据写入存档
+    if (GetClientTeam(player) == 2)
+    {
+        GetClientModel(player, ModelName, sizeof ModelName);
+        if (ModelName[0] != '\0')
+            SDKCall(g_hTRF_KeyValues_SetString, pData, "ModelName", ModelName);
+        if (m_survivorCharacter >= 0 && m_survivorCharacter <= 7)
+            SDKCall(g_hSDK_KeyValues_SetInt, pData, "character", m_survivorCharacter);
+    }
 
     // 触发全局前向
     Call_StartForward(g_hTRF_PlayerSaveDataRestorePre);
@@ -529,8 +550,8 @@ MRESReturn TRF_PlayerSaveData_Restore_Post(Address pThis, DHookParam hParams)
 
     if (g_eTRF_SavedData.character[0])
     {
-        Address pData = LoadFromAddress(pThis, NumberType_Int32);
-        if (pData)
+        Address pData = (pThis != Address_Null) ? view_as<Address>(LoadFromAddress(pThis, NumberType_Int32)) : Address_Null;
+        if (pData != Address_Null)
         {
             SDKCall(g_hTRF_KeyValues_SetString, pData, "ModelName", g_eTRF_SavedData.ModelName);
             SDKCall(g_hSDK_KeyValues_SetInt, pData, "character", StringToInt(g_eTRF_SavedData.character));
@@ -1116,10 +1137,56 @@ void TRF_RestoreRewrittenSaves()
         if (g_pRewrittenSave[k] == Address_Null) continue;
         SDKCall(g_hSDK_KeyValues_SetInt, g_pRewrittenSave[k], "character", StringToInt(g_sRewrittenChar[k]));
         SDKCall(g_hTRF_KeyValues_SetString, g_pRewrittenSave[k], "ModelName", g_sRewrittenModel[k]);
+        g_pRewrittenSave[k] = Address_Null;
     }
     if (g_iRewrittenCount > 0)
         TRFLog("[TRF] 团灭重启补装备：已还原 %d 份存档的 character / ModelName", g_iRewrittenCount);
     g_iRewrittenCount = 0;
+}
+
+void TRF_ResetMapState()
+{
+    g_bTRF_OnRestart = false;
+    if (g_mpTRF_RestoreByUserId != null)
+        g_mpTRF_RestoreByUserId.Disable();
+
+    g_pTRF_This = Address_Null;
+    g_pTRF_Data = Address_Null;
+    g_eTRF_SavedData.ModelName[0] = '\0';
+    g_eTRF_SavedData.character[0] = '\0';
+
+    if (g_aTRF_BotData != null)
+        g_aTRF_BotData.Clear();
+
+    for (int i = 0; i < g_iConsumedCount && i < sizeof(g_pConsumedSaves); i++)
+        g_pConsumedSaves[i] = Address_Null;
+    g_iConsumedCount = 0;
+
+    for (int i = 0; i < g_iPtrCount && i < TRF_MAX_PTR; i++)
+    {
+        g_pPtr[i]          = Address_Null;
+        g_iPtrChar[i]      = 0;
+        g_iPtrUid[i]       = 0;
+        g_iPtrSrc[i]       = 0;
+        g_iAssignEntity[i] = 0;
+        g_iReservedUid[i]  = 0;
+    }
+    g_iPtrCount = 0;
+
+    for (int i = 0; i < g_iRewrittenCount && i < TRF_MAX_SAVED_ENTRIES; i++)
+    {
+        g_pRewrittenSave[i]     = Address_Null;
+        g_sRewrittenChar[i][0]  = '\0';
+        g_sRewrittenModel[i][0] = '\0';
+    }
+    g_iRewrittenCount = 0;
+
+    for (int i = 0; i <= MaxClients; i++)
+    {
+        g_iEntChar[i]     = -1;
+        g_iEntKind[i]     = 3;
+        g_bEntAssigned[i] = false;
+    }
 }
 
 void InitGameDataTransitionFix()
