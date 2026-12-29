@@ -4,17 +4,30 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 [Back to project root](../README.md) · [简体中文版](../简体中文版/)
 
+## Latest Update — 2026-12-29 (v1.0.2)
+
+Six plugins were updated from PRs #2–#6 and have passed in-game testing. Old versions are preserved under `Old-Versions/`; both archived and updated plugin directories carry version numbers.
+
+- `1_Survivor-Set-Manager(v1.0.2)`: CDECL detour convention, cross-map precache consistency, optional setleast natives, late-load handling; the v1.0.1 chainsaw fix remains.
+- `1_Survivor-Identity-Setleast(v1.0.1)`: model index bounds checks and runtime precache.
+- `1_Survivor-Identity-Manager(v1.1.2)`: empty/infected fallback-model repair; Linux direct-join flag cleanup.
+- `1_All-Round-Survivor-Identity-Select(v1.0.1)`: safe standard-model path parsing, bounds checks, precache, map-ready guards.
+- `3_Restart-Equipment-Manager(v1.0.1)`: map-end cache cleanup, live-disable safety, infected-model filtering.
+- `Force-Finale-Start-Fix(v1.0.1)`: map-change CNavArea cache cleanup and generation-guarded restore.
+
+Full update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md) · [简体中文更新说明](../简体中文版/README_更新_2026-12-29.md) · Old versions: [Old-Versions/](Old-Versions/)
+
 ## Plugins
 
 | Plugin | Description |
 |---|---|
-| [1_Survivor-Set-Manager](1_Survivor-Set-Manager/) | Manages the survivor character index pool and exposes natives for other plugins. |
-| [1_Survivor-Identity-Setleast](1_Survivor-Identity-Setleast/) | Provides `sm_setleast` and `L4D2_SetLeast_*` to keep survivor characters unique. |
-| [1_Survivor-Identity-Manager](1_Survivor-Identity-Manager/) | Preserves each survivor's identity and model through spawn, defibrillator revival, and wipe restart. |
-| [1_All-Round-Survivor-Identity-Select](1_All-Round-Survivor-Identity-Select/) | Lets players choose their survivor character with `sm_csm`. |
+| [1_Survivor-Set-Manager(v1.0.2)](<1_Survivor-Set-Manager(v1.0.2)/>) | Manages the survivor character index pool and exposes natives for other plugins. |
+| [1_Survivor-Identity-Setleast(v1.0.1)](<1_Survivor-Identity-Setleast(v1.0.1)/>) | Provides `sm_setleast` and `L4D2_SetLeast_*` to keep survivor characters unique. |
+| [1_Survivor-Identity-Manager(v1.1.2)](<1_Survivor-Identity-Manager(v1.1.2)/>) | Preserves each survivor's identity and model through spawn, defibrillator revival, and wipe restart. |
+| [1_All-Round-Survivor-Identity-Select(v1.0.1)](<1_All-Round-Survivor-Identity-Select(v1.0.1)/>) | Lets players choose their survivor character with `sm_csm`. |
 | [2_Defibrillator-Fix](2_Defibrillator-Fix/) | Fixes defibrillator revivals selecting the wrong survivor by character index and forwards corpse events. |
 | [2_Remove-Survivor-Death-Model](2_Remove-Survivor-Death-Model/) | Removes the survivor death model left by defibrillator/signature revivals. |
-| [3_Restart-Equipment-Manager](3_Restart-Equipment-Manager/) | Restores equipment and character state after a wipe restart, including clone and mid-game character-swap cases. |
+| [3_Restart-Equipment-Manager(v1.0.1)](<3_Restart-Equipment-Manager(v1.0.1)/>) | Restores equipment and character state after a wipe restart, including clone and mid-game character-swap cases. |
 | [3_Source-Scramble-Extension](3_Source-Scramble-Extension/) | Source Scramble extension and manager for loading assembly patches. |
 | [4_Actions-Extension](4_Actions-Extension/) | Actions extension required by Witch Pursuit Manager; includes 3.9.2 and 4.0.1 builds and sources. |
 | [4_Witch-Pursuit-Manager](4_Witch-Pursuit-Manager/) | Fixes abnormal Witch targeting when multiple survivors use the same character. |
@@ -24,7 +37,7 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 | [Fix-Charger-Collision-With-Duplicate-Survivors](Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
 | [Mixed-Characters-Mirroring](Mixed-Characters-Mirroring/) | Mirrors mixed-character lookup/display names and multi-survivor cameras by counterpart pairing (based on Forgetest's `l4d2_fix_character_mixed`). |
 | [Fix-Non-ASCII-CFG](Fix-Non-ASCII-CFG/) | Fixes cfg lines containing non-ASCII characters being ignored. |
-| [Force-Finale-Start-Fix](Force-Finale-Start-Fix/) | Fixes rescue/finale start getting stuck. |
+| [Force-Finale-Start-Fix(v1.0.1)](<Force-Finale-Start-Fix(v1.0.1)/>) | Fixes rescue/finale start getting stuck. |
 | [Idle-Fix](Idle-Fix/) | Fixes same-character idle players being turned into spectators. |
 | [Prevent-Input-Kill](Prevent-Input-Kill/) | Prevents `InputKill` from wrongly removing survivor or infected players. |
 | [rygive](rygive/) | Admin item/give menu; fixes ghost-state infected switching to survivor spawning an AI infected, and idle menu display. |
@@ -32,6 +45,8 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 | [Vote-Execution-CFG-and-Native-Vote-Library](Vote-Execution-CFG-and-Native-Vote-Library/) | Config-driven vote execution and a native vote library with examples. |
 
 > Plugins prefixed with `1_` are a group: install them together with the other `1_` plugins. The same applies to the `2_` plugins.
+
+> Previous versions of the six updated plugins are preserved under [`Old-Versions/`](Old-Versions/), with their old version numbers in the directory names. See [README_Update_2026-12-29.md](README_Update_2026-12-29.md) for full update notes.
 
 ## Installation
 
