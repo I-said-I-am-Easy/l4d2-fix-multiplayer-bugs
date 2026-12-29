@@ -3531,6 +3531,8 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
             && !IsFakeClient(pThis) && GetClientTeam(pThis) != 2)
         {
             g_bDirectJoinPending[pThis] = true;
+            if (!ServerIsWindows())
+                RequestFrame(Frame_ClearDirectJoinPending, GetClientUserId(pThis));
             if (DebugOn())
                 DebugPrint("[IdentityFix] 直接加入生还者：ent=%d（SetCharacter 前置登记）", pThis);
 
@@ -3585,6 +3587,14 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
     }
 
     return MRES_Ignored;
+}
+
+// Linux 下若 HandleCommand_JoinTeam 失败未进入 CCSChangeTeam，下一帧清理残留的直接加入标记
+public void Frame_ClearDirectJoinPending(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client >= 1 && client <= MaxClients)
+        g_bDirectJoinPending[client] = false;
 }
 
 // 出生流程跑完后清除记录（一次出生会连续多次调用 SetCharacter）

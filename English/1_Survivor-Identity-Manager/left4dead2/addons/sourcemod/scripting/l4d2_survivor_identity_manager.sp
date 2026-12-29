@@ -3531,6 +3531,8 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
             && !IsFakeClient(pThis) && GetClientTeam(pThis) != 2)
         {
             g_bDirectJoinPending[pThis] = true;
+            if (!ServerIsWindows())
+                RequestFrame(Frame_ClearDirectJoinPending, GetClientUserId(pThis));
             if (DebugOn())
                 DebugPrint("[IdentityFix] direct survivor join: ent=%d (pre-SetCharacter registration)", pThis);
 
@@ -3585,6 +3587,14 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
     }
 
     return MRES_Ignored;
+}
+
+// Clear stale direct-join flag on Linux if HandleCommand_JoinTeam fails without entering CCSChangeTeam
+public void Frame_ClearDirectJoinPending(int userid)
+{
+    int client = GetClientOfUserId(userid);
+    if (client >= 1 && client <= MaxClients)
+        g_bDirectJoinPending[client] = false;
 }
 
 // Clear the record after the spawn sequence finishes (one spawn calls SetCharacter several times in a row)
