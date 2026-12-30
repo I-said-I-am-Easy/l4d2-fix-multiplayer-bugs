@@ -234,6 +234,8 @@ Requires `l4d2_survivor_set.inc` provided by `l4d2_survivor_set_manager`, plus t
 - Runtime priority: explicit config > handover pending > current model already belonging to the target character > learned model > map default model;
 - If precaching fails, the plugin falls back to the default model and logs an error; it never calls `SetEntityModel` with an uncached model.
 
+> **Custom model precache requirement:** Custom models must be precached while the map loads. Models configured in `l4d2_survivor_identity_manager_model_0..7` are precached automatically by this plugin in `OnMapStart` / `OnConfigsExecuted`. Models applied by another custom-model plugin must be precached by that plugin at map load; this plugin learns/reuses them after they appear and calls `EnsureModelPrecached` before applying a model itself, but that runtime check is only a safeguard and cannot replace map-load precaching. If precaching fails, the plugin logs an error and falls back to the default model. Make sure both the server and clients have the model files (server VPK/Workshop/FastDL, client Workshop/download).
+
 ## 8. In-Game Verification (Windows 2026-12-23)
 
 - Defibrillator revival: no `[DHOOKS] FATAL`, no crash; repeated revival of Louis (ent=8) ended with the correct character/model; `cleanup expired pending injection model` is normal expiry cleanup.

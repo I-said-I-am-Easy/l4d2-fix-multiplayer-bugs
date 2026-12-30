@@ -75,6 +75,8 @@
 
 每个插件目录都是独立结构，把其中的 `left4dead2` 合并到服务器根目录即可。依赖和加载顺序见各插件自己的 `README.md`。
 
+使用自定义生还者模型？请确保模型在换图阶段完成预缓存；详见[首页的自定义模型说明](../README.md#custom-survivor-models-and-precaching)以及 `1_生还者角色身份管理` / `1_整理场上的生还者角色` 的 README。
+
 SourceMod 插件组件按 GPLv3 兼容衍生作品处理；单独许可的组件见 THIRD_PARTY_NOTICES.md。
 
 ## License

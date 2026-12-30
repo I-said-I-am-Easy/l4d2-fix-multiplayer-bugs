@@ -61,6 +61,8 @@ Full update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md) ·
 
 Each plugin directory is self-contained. Merge its `left4dead2` folder into the server root and follow the plugin's own README for dependencies and load order.
 
+Using custom survivor models? Make sure they are precached at map load; see [Custom survivor models and precaching](../README.md#custom-survivor-models-and-precaching) and the `1_Survivor-Identity-Manager` / `1_Survivor-Identity-Setleast` READMEs.
+
 SourceMod plugin components are treated as GPLv3-compatible derivative works; separately licensed components are listed in THIRD_PARTY_NOTICES.md.
 
 ## License

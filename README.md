@@ -34,6 +34,15 @@ Both language editions provide the same plugins; choose the edition that matches
 2. Merge the `left4dead2/` folder of each plugin you need into your server root, or deploy the full pack.
 3. Follow each plugin's own README for dependencies, load order and configuration. Plugins prefixed with `1_` or `2_` are intended to be installed as a group with the other plugins sharing that prefix.
 
+## Custom survivor models and precaching
+
+If your server uses custom survivor models:
+
+- **Precache at map load.** Models must be precached while the map loads; do not rely on a plugin precaching a model only at the moment it is first applied.
+- **`l4d2_survivor_identity_manager`:** models configured in its `l4d2_survivor_identity_manager_model_0..7` cvars are precached automatically in `OnMapStart` / `OnConfigsExecuted`. Models applied by another custom-model plugin must be precached by that plugin at map load; the identity manager learns/reuses them after they appear and calls a guarded precache fallback before applying a model itself, but that runtime fallback is not a substitute for map-load precaching.
+- **`l4d2_survivor_identity_setleast`:** only precaches and applies standard survivor models. It does not manage or precache custom models, so no extra custom-model precache is needed for it; however, organizing survivors with it can replace custom appearances with standard models.
+- Make sure both the server and clients have the model files (server VPK/Workshop/FastDL, client Workshop/download).
+
 SourceMod plugin components are treated as GPLv3-compatible derivative works; separately licensed components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License

@@ -16,8 +16,15 @@ Plugin version: **1.0.1** (2026-12-29)
 ## What's New in v1.0.1
 
 - Added a `modelIndex` bounds check in `SetCharacterInfo`.
-- Calls `PrecacheModel` before `SetEntityModel` when the model is not precached yet.
+- Calls `PrecacheModel` before `SetEntityModel` when the standard model is not precached yet.
 - Character/model organization is unchanged: it still uses the standard survivor model table and the current index pool; custom models are outside this plugin's scope.
+
+## Custom Models and Precaching
+
+- This plugin only precaches and applies the **standard survivor models** (`g_sSurModels`); it does not manage or precache server-side custom models. No additional custom-model precache is required for this plugin itself.
+- The v1.0.1 `PrecacheModel` fallback applies only to those standard models.
+- When organizing characters (`sm_setleast` / `L4D2_SetLeast_Run`), it sets survivors to standard models and does not recognize custom models when counting duplicates; on custom-model servers this can replace custom appearances with standard models. If you need custom models preserved, do not use this plugin for organization or use a custom-model-aware setup.
+- If custom models are supplied by other plugins, those plugins must precache them at map load and clients must have the model files.
 
 ## Supported Environment
 

@@ -232,6 +232,8 @@ spcomp64.exe -E -i include -o l4d2_survivor_identity_manager.smx l4d2_survivor_i
 - 运行时覆盖优先级：显式配置 > 本次交接 pending > 当前模型已属于目标角色 > 已学习模型 > 本图默认模型；
 - 预缓存失败时回退默认模型并记录错误，不会裸调用 `SetEntityModel`。
 
+> **自定义模型预缓存提醒：** 自定义模型必须在服务器换图阶段完成预缓存。通过 `l4d2_survivor_identity_manager_model_0..7` 配置的模型，本插件会在 `OnMapStart` / `OnConfigsExecuted` 自动预缓存；由其他换模插件应用的模型，必须由该插件在换图时预缓存。本插件会在模型出现后学习/保留，并在自己应用模型前调用 `EnsureModelPrecached` 兜底，但运行时补预缓存不能替代换图阶段预缓存；若预缓存失败，插件会记录错误并回退默认模型。请确保服务器和客户端都拥有模型文件（服务器 VPK/Workshop/FastDL、客户端 Workshop/文件下载）。
+
 ## 8. 实机验证记录（Windows 2026-12-23）
 
 - 电击器复活：无 `[DHOOKS] FATAL`、不崩溃；重复电击 Louis（ent=8）最终角色/模型正确；`清理过期待注入模型` 为正常过期清理。
