@@ -24,7 +24,7 @@ Plugin version: **1.0.1** (2026-12-29)
 - This plugin only precaches and applies the **standard survivor models** (`g_sSurModels`); it does not manage or precache server-side custom models. No additional custom-model precache is required for this plugin itself.
 - The v1.0.1 `PrecacheModel` fallback applies only to those standard models.
 - When organizing characters (`sm_setleast` / `L4D2_SetLeast_Run`), it sets survivors to standard models and does not recognize custom models when counting duplicates; on custom-model servers this can replace custom appearances with standard models. If you need custom models preserved, do not use this plugin for organization or use a custom-model-aware setup.
-- If custom models are supplied by other plugins, those plugins must precache them at map load and clients must have the model files.
+- If custom models are supplied by other plugins, those plugins must precache them at map load and clients must have the model files; this may be the server's custom-model/character-selector plugin, and setleast itself does not precache custom models.
 
 ## Supported Environment
 
