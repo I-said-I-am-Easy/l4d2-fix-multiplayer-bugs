@@ -4,7 +4,16 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 [Back to project root](../README.md) · [简体中文版](../简体中文版/)
 
-## Latest Update — 2026-12-29 (v1.0.2)
+## Latest Update — 2026-12-30 (Survivor Identity Manager v1.1.4)
+
+`1_Survivor-Identity-Manager` was updated to **v1.1.4**; the previous v1.1.2 directory is archived under `Old-Versions/`.
+
+- **jointeam 3 rejection identity leak:** a dead survivor using `jointeam 3; say /join` could carry the old character/model onto the Bot taken over by `sm_join`; the temporary jointeam3 record is now ended in `HandleCommand_JoinTeam` Post, and takeover handoff contexts take priority.
+- **Windows direct-join pending cleanup:** the direct-join pending flag is now cleaned on both Linux and Windows next frame, and immediately in Post when a team 2 request does not actually enter the survivor team.
+
+Full details: [1_Survivor-Identity-Manager(v1.1.4) README](<1_Survivor-Identity-Manager(v1.1.4)/README.md>) · Old versions: [Old-Versions/](Old-Versions/) · Previous 2026-12-29 multi-plugin update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md)
+
+## Previous Update — 2026-12-29 (v1.0.2)
 
 Six plugins were updated from PRs #2–#6 and have passed in-game testing. Old versions are preserved under `Old-Versions/`; both archived and updated plugin directories carry version numbers.
 
@@ -23,7 +32,7 @@ Full update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md) ·
 |---|---|
 | [1_Survivor-Set-Manager(v1.0.2)](<1_Survivor-Set-Manager(v1.0.2)/>) | Manages the survivor character index pool and exposes natives for other plugins. |
 | [1_Survivor-Identity-Setleast(v1.0.1)](<1_Survivor-Identity-Setleast(v1.0.1)/>) | Provides `sm_setleast` and `L4D2_SetLeast_*` to keep survivor characters unique. |
-| [1_Survivor-Identity-Manager(v1.1.2)](<1_Survivor-Identity-Manager(v1.1.2)/>) | Preserves each survivor's identity and model through spawn, defibrillator revival, and wipe restart. |
+| [1_Survivor-Identity-Manager(v1.1.4)](<1_Survivor-Identity-Manager(v1.1.4)/>) | Preserves each survivor's identity and model through spawn, takeover, defibrillator revival, and wipe restart; handles jointeam 3 rejection and direct-join cleanup. |
 | [1_All-Round-Survivor-Identity-Select(v1.0.1)](<1_All-Round-Survivor-Identity-Select(v1.0.1)/>) | Lets players choose their survivor character with `sm_csm`. |
 | [2_Defibrillator-Fix](2_Defibrillator-Fix/) | Fixes defibrillator revivals selecting the wrong survivor by character index and forwards corpse events. |
 | [2_Remove-Survivor-Death-Model](2_Remove-Survivor-Death-Model/) | Removes the survivor death model left by defibrillator/signature revivals. |
@@ -46,7 +55,7 @@ Full update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md) ·
 
 > Plugins prefixed with `1_` are a group: install them together with the other `1_` plugins. The same applies to the `2_` plugins.
 
-> Previous versions of the six updated plugins are preserved under [`Old-Versions/`](Old-Versions/), with their old version numbers in the directory names. See [README_Update_2026-12-29.md](README_Update_2026-12-29.md) for full update notes.
+> Previous versions are preserved under [`Old-Versions/`](Old-Versions/), with their old version numbers in the directory names: Survivor Identity Manager v1.1.2 plus the six plugins updated in v1.0.2. See [README_Update_2026-12-29.md](README_Update_2026-12-29.md) for the v1.0.2 update notes.
 
 ## Installation
 
