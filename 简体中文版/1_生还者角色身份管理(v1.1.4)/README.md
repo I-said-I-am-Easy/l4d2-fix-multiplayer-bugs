@@ -20,8 +20,8 @@
 
 ### 1. jointeam 3 被拒绝时，旧身份泄漏到后续 Bot 接管
 
-- **现象**：死亡生还者在战役模式输入 `jointeam 3; say /join` 时，jointeam3 会被引擎拒绝，但玩家随后通过 `sm_join` 接管存活 Bot 后，仍保留原死亡生还者的角色/模型，而不是被接管 Bot 的身份。日志中会出现 `TakeOverBot ... -> 4(Bill)`，但随后又被 `沿用 jointeam3 身份 ... -> 6(Francis)` 覆盖。
-- **原因**：战役模式下 jointeam3 拒绝时，引擎会把最终队伍回退为生还者并同步调用 `SetCharacter`，插件因此记录 `g_iSavedChar`；旧代码只安排下一帧清理，且 `SetCharacter_Pre` 在接管上下文之前优先检查该记录。`jointeam 3; say /join` 两条命令在同一帧内处理，`sm_join` 的 TakeOverBot 上下文因此被旧记录覆盖。
+- **现象**：一些服务器提供“死亡时一键接管 Bot”的指令。玩家在控制台输入 `jointeam 3; say /一键接管的cmd`（`cmd` 为该服务器的一键接管指令）时，jointeam3 会被引擎拒绝并触发角色创建，但随后同一帧执行的一键接管操作会把原本死亡生还者的角色/模型直接带到被接管的 Bot 身上，而不是使用被接管 Bot 的身份。日志中会出现 `TakeOverBot ... -> 4(Bill)`，但随后又被 `沿用 jointeam3 身份 ... -> 6(Francis)` 覆盖。
+- **原因**：战役模式下 jointeam3 拒绝时，引擎会把最终队伍回退为生还者并同步调用 `SetCharacter`，插件因此记录 `g_iSavedChar`；旧代码只安排下一帧清理，且 `SetCharacter_Pre` 在接管上下文之前优先检查该记录。`jointeam 3` 与被 `say` 触发的一键接管指令在同一帧内执行时，旧记录就会覆盖接管 Bot 的交接上下文。
 - **修复**：
   - 为 `HandleCommand_JoinTeam` 增加 Post 回调，记录本次请求队伍；当请求 team3 且返回后玩家仍在生还者队（被拒绝/回切）时明确识别，并立即清除 jointeam3 记录及该玩家名下的 pending model；
   - 新的 jointeam2/接管开始和 `TakeOverBot_Pre` 会先丢弃残留的 jointeam3 记录；

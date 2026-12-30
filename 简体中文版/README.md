@@ -8,7 +8,7 @@
 
 `1_生还者角色身份管理` 更新至 **v1.1.4**，旧 v1.1.2 目录已归档到 `旧版本/`。
 
-- **jointeam 3 拒绝身份泄漏：** 死亡生还者使用 `jointeam 3; say /join` 时，接管 Bot 会带入旧死亡生还者的角色/模型；现于 `HandleCommand_JoinTeam` Post 结束本次临时记录，并让接管交接上下文优先。
+- **jointeam 3 拒绝身份泄漏：** 一些服务器提供死亡时一键接管 Bot 的指令，玩家在控制台输入 `jointeam 3; say /一键接管的cmd` 时，接管 Bot 会带入原死亡生还者的角色/模型；现于 `HandleCommand_JoinTeam` Post 结束本次临时记录，并让接管交接上下文优先。
 - **Windows direct-join 标志清理：** direct-join pending 标志现于 Linux/Windows 下一帧清理，并在 team2 请求未真正进入生还者队时由 Post 立即清除。
 
 详细说明：[1_生还者角色身份管理(v1.1.4) README](<1_生还者角色身份管理(v1.1.4)/README.md>) · 旧版本：[旧版本/](旧版本/) · 上一次多插件更新（2026-12-29）：[README_更新_2026-12-29.md](README_更新_2026-12-29.md)

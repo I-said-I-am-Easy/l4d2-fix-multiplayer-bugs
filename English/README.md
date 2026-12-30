@@ -8,7 +8,7 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 `1_Survivor-Identity-Manager` was updated to **v1.1.4**; the previous v1.1.2 directory is archived under `Old-Versions/`.
 
-- **jointeam 3 rejection identity leak:** a dead survivor using `jointeam 3; say /join` could carry the old character/model onto the Bot taken over by `sm_join`; the temporary jointeam3 record is now ended in `HandleCommand_JoinTeam` Post, and takeover handoff contexts take priority.
+- **jointeam 3 rejection identity leak:** on servers that provide a one-key Bot takeover command for dead survivors, entering `jointeam 3; say /<takeover-command>` can carry the dead survivor's character/model onto the taken-over Bot; the temporary jointeam3 record is now ended in `HandleCommand_JoinTeam` Post, and takeover handoff contexts take priority.
 - **Windows direct-join pending cleanup:** the direct-join pending flag is now cleaned on both Linux and Windows next frame, and immediately in Post when a team 2 request does not actually enter the survivor team.
 
 Full details: [1_Survivor-Identity-Manager(v1.1.4) README](<1_Survivor-Identity-Manager(v1.1.4)/README.md>) · Old versions: [Old-Versions/](Old-Versions/) · Previous 2026-12-29 multi-plugin update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md)

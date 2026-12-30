@@ -2931,8 +2931,8 @@ int ToDisplayChar(int ch)
  * 丢弃一次 jointeam3 的待用身份记录。
  *
  * 除 jointeam3 回切/离队替身的同一次出生外，这条记录不应再参与后续操作：
- * 尤其是“死亡生还者 jointeam 3; say /join”时，jointeam3 被引擎拒绝后
- * 已经触发过一次角色创建，随后 sm_join 的 TakeOverBot 应当只认被接管的 Bot。
+ * 尤其是死亡生还者使用“jointeam 3 + 一键接管 Bot 指令”时，jointeam3 被引擎拒绝后
+ * 已经触发过一次角色创建，随后同帧接管的 TakeOverBot 应当只认被接管的 Bot。
  * 如果 pending model 的拥有者正是该玩家，也一并清掉，避免残留模型污染后续出生。
  */
 void ClearJoinTeam3Record(int client)
@@ -3631,7 +3631,7 @@ bool TryEarlyInjectJoinTeam(int pThis, DHookParam hParams)
  *     ChangeTeam / 重选角色 / SetCharacter；Post 返回后立即丢弃（1 帧仅作兜底过期）
  *   · jointeam3 被拒绝/回切时（战役模式请求感染者），引擎仍会在本次调用内对当前
  *     生还者执行一次 SetCharacter；记录用于保住这次角色创建的身份，Post 后立即清除，
- *     避免同帧后续 sm_join/TakeOverBot 把旧身份带到新接管的 Bot 身上
+ *     避免同帧后续的一键接管/TakeOverBot 把旧身份带到新接管的 Bot 身上
  *
  * 对抗模式同样启用：即使玩家真的加入了感染者，Post 也会清理记录/替身由交接上下文处理，
  * 不会影响他之后重新加入生还者时的角色生成。
@@ -3655,8 +3655,8 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
     if (team == 2)
     {
         // 新的 jointeam2/接管开始：旧的 jointeam3 待用记录不得再参与本次加入。
-        // 典型场景：死亡生还者 jointeam 3; say /join，先被 jointeam3 拒绝触发角色创建，
-        // 随后 sm_join 接管另一个 Bot；此时必须只用被接管 Bot 的身份。
+        // 典型场景：死亡生还者使用“jointeam 3 + 一键接管 Bot 指令”，先被 jointeam3 拒绝导致角色创建，
+        // 随后同帧的一键接管逻辑接管另一个 Bot；此时必须只用被接管 Bot 的身份。
         if (pThis >= 1 && pThis <= MaxClients && IsClientInGame(pThis)
             && g_iSavedChar[pThis] >= 0)
         {
@@ -3741,7 +3741,7 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
  * 因此“被拒绝”表面上没有入队，但角色创建已经同步发生完毕。
  *
  * 这条 jointeam3 记录只服务这一次调用内的角色创建；调用返回后立即丢掉，
- * 这样同帧下一条命令（如 say /join → sm_join → TakeOverBot）就不会再拿到旧身份。
+ * 这样同帧下一条命令（如一键接管 Bot 指令 → TakeOverBot）就不会再拿到旧身份。
  *
  * 同时也收尾 jointeam2 的失败/回退：
  *   Engine 在满员/回退等 early return 时不会进入 ChangeTeam/CCSChangeTeam，

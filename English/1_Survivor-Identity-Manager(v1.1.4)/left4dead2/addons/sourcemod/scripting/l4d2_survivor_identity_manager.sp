@@ -2931,8 +2931,9 @@ int ToDisplayChar(int ch)
  * Discard a pending jointeam3 identity record.
  *
  * Apart from the same jointeam3 rollback/replacement spawn, this record must not affect later operations:
- * notably in "dead survivor jointeam 3; say /join", jointeam3 is rejected and still triggers a character
- * creation first; the following sm_join TakeOverBot must only use the taken-over Bot's identity.
+ * notably when a dead survivor uses "jointeam 3 + a one-key Bot takeover command", jointeam3 is rejected
+ * and still triggers a character creation first; the following same-frame takeover's TakeOverBot must
+ * only use the taken-over Bot's identity.
  * If the pending model is owned by this player, clear it too to avoid polluting later spawns.
  */
 void ClearJoinTeam3Record(int client)
@@ -3633,7 +3634,7 @@ bool TryEarlyInjectJoinTeam(int pThis, DHookParam hParams)
  *     SetCharacter in the same frame; Post discards it immediately (1 frame is only the fallback expiry)
  *   · When jointeam3 is rejected/rolled back (campaign request to infected), the engine still runs SetCharacter on the
  *     current survivor inside this call; the record preserves that creation, and Post clears it so a later
- *     sm_join/TakeOverBot in the same frame cannot carry the old identity onto the newly taken-over Bot
+ *     one-key takeover/TakeOverBot in the same frame cannot carry the old identity onto the newly taken-over Bot
  *
  * Also enabled in versus: even if the player really joins the infected, Post cleans the record / the replacement Bot
  * is handled by the handoff context, and it will not affect the character generated when he later rejoins the survivors.
@@ -3657,8 +3658,8 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
     if (team == 2)
     {
         // A new jointeam2/takeover is starting: an old jointeam3 record must not affect it.
-        // Typical case: a dead survivor runs "jointeam 3; say /join"; jointeam3 is rejected
-        // and triggers a character creation first, then sm_join takes over another Bot;
+        // Typical case: a dead survivor uses "jointeam 3 + a one-key Bot takeover command"; jointeam3 is rejected
+        // and triggers a character creation first, then the same-frame takeover command takes over another Bot;
         // only the taken-over Bot's identity may be used.
         if (pThis >= 1 && pThis <= MaxClients && IsClientInGame(pThis)
             && g_iSavedChar[pThis] >= 0)
@@ -3746,7 +3747,7 @@ public MRESReturn Hook_HandleJoinTeam_Pre(int pThis, DHookReturn hReturn, DHookP
  * So the "rejection" appears at the UI level after character creation already happened synchronously.
  *
  * The jointeam3 record only serves the character creation inside this call; discard it as soon as
- * the call returns, so the next command in the same frame (say /join -> sm_join -> TakeOverBot)
+ * the call returns, so the next command in the same frame (a one-key takeover command -> TakeOverBot)
  * can no longer see the old identity.
  *
  * Also finalizes failed/rolled-back jointeam2 requests:
