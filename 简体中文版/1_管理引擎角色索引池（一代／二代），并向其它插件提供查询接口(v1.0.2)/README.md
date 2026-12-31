@@ -39,7 +39,7 @@
 
 | cvar | 默认值 | 说明 |
 |---|---|---|
-| `Identity_of_l4d2_in_l4d1_map` | `0` | 是否在 L1D1 地图启用 L4D2 角色集合（survivor_set = 2）（0：否 \| 1：是） |
+| `Identity_of_l4d2_in_l4d1_map` | `0` | 是否在 L4D1 地图启用 L4D2 角色集合（survivor_set = 2）（0：否 \| 1：是） |
 | `l4d2_survivor_set_manager_debug` | `0` | 调试日志（0：关闭 \| 1：开启） |
 
 ## 编译（可选）

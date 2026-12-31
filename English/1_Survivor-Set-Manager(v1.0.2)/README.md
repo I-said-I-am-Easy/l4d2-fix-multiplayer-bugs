@@ -41,7 +41,7 @@ This plugin and `l4d2_survivor_identity_setleast` are **hard dependencies of eac
 
 | cvar | Default | Description |
 |---|---|---|
-| `Identity_of_l4d2_in_l4d1_map` | `0` | Whether to enable the L4D2 character set on L1D1 maps (survivor_set = 2) (0: No \| 1: Yes) |
+| `Identity_of_l4d2_in_l4d1_map` | `0` | Whether to enable the L4D2 character set on L4D1 maps (survivor_set = 2) (0: No \| 1: Yes) |
 | `l4d2_survivor_set_manager_debug` | `0` | Debug logging (0: Off \| 1: On) |
 
 ## Compiling (Optional)
