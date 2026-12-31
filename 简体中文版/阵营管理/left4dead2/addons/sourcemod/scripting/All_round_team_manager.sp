@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.15
+// 插件版本：1.0.19
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -16,7 +16,8 @@
 //        总开关：All_round_auto_faction_enable（0=关闭整套自动阵营处理，完全交由游戏本身处理）
 //        记录方式：All_round_old_player_match_mode（1=SteamID | 2=IP | 0=关闭记录）
 //        处置上限：All_round_old_process_check_time（秒，默认 120；超时后结束老玩家处置）
-//        解禁限制：All_round_old_process_calm_time（秒，默认 45；到点解禁阵营变更/闲置/离开安全区）
+//        解禁限制：All_round_old_process_calm_time（秒，默认 45；到点解禁阵营变更/闲置/离开安全区；
+//                  若生还者已先离开安全区/起点不是有效安全区，则立即解禁，不再等待该时间）
 //        处置规则：
 //          【过关】引擎按上一关过渡信息自行恢复，插件不主动改阵营，只核对结果；
 //                  生还者/闲置者保留原角色与 Bot，闲置者等其进入生还者后由插件自动闲置
@@ -50,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.15"
+#define PLUGIN_VERSION           "1.0.19"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -281,13 +282,18 @@ bool      g_bMapTransition;            // 标记是否处于地图切换中（On
 bool      g_bRestoreSkipSpawnCheck;    // 本图场景标志：true=过关，false=换图；供 IsCampaignScenario() 判断（非全局 SpawnCheck 开关）
 
 // ---- 起点安全区探测 ----
-// 部分三方地图的起点根本不是安全区域、甚至悬在空中。若照常"阻止离开安全区"，
-// 玩家在老玩家阵营恢复期间会被反复传送、一直处于空中攒下极高的下坠速度，
-// 恢复一结束就摔死。所以：如果传送之后 0.5 秒内又触发了离开安全区事件，
-// 判定本图起点没有安全区，本张地图内（直到换图/OnMapStart 复位）不再拦截离开安全区（阵营恢复照常继续）。
-bool      g_bWarpedThisPhase;          // 本次恢复期间是否已经传送过一次
-float     g_fLastWarpTime;             // 上一次传送的时刻（GetEngineTime）
+// 起点是否有效由 NavArea spawn 属性直接判定，并缓存传送目标：
+//   - 优先缓存一个带 PLAYER_START + CHECKPOINT 的初始安全区作为传送目标；
+//   - 地图没有该组合时，退而缓存出生时确认过的 SPAWN_CHECKPOINT 起点区；
+//   - 起点无效/缺少 Nav 原生/等待超时 → 直接解除老玩家限制并放行。
 bool      g_bStartAreaUnsafe;          // 本图起点被判定为"没有安全区"，不再拦截离开
+int       g_iStartAreaNavState;        // Nav 预校验：0=未判定 1=起点有效 2=起点无效
+Address   g_hStartSafeNavArea;         // 已校验的起点安全区传送目标
+float     g_fStartAreaNavMapStart;     // Nav 预校验：OnMapStart 时的时刻
+float     g_fStartAreaNavFirstAlive;   // Nav 预校验：首次看到存活生还者的时刻
+float     g_fNextStartAreaNavCheck;    // Nav 预校验：下次允许检查的时刻（节流）
+bool      g_bStartAreaGlobalNavChecked; // Nav 预校验：是否已扫描全图
+bool      g_bStartAreaGlobalNavFound;   // Nav 预校验：全图是否存在 PLAYER_START+CHECKPOINT 初始安全区
 bool      g_bHasAnySurvivorLeftSafeArea; // 每帧缓存的 L4D_HasAnySurvivorLeftSafeArea() 状态
 bool      g_bSafeAreaStateReady;         // 首帧/换图后是否已完成状态采样（避免加载瞬间误提示）
 
@@ -297,7 +303,7 @@ Handle    g_hOldPhaseTimer;                       // 每秒检查定时器
 int       g_iOldPhaseTicks;                       // 检查已经持续了多少秒（上限 = Cvar_OldProcessCheckTime）
 int       g_iOldPlayerTotal;                      // 本图记录表中的老玩家总数（仅用于日志）
 bool      g_bOldPhaseSeen;                        // 本图是否已经有老玩家进过服（区分"开服"与"全部离开"）
-bool      g_bOldPhaseCalm;                        // 达到 calm_time 后是否已解禁阵营/闲置/安全区等限制
+bool      g_bOldPhaseCalm;                        // 是否已解禁老玩家限制（calm_time 到点 / 生还者已离开安全区 / 起点无安全区）
 bool      g_bOldPhaseDone;                        // 本图老玩家处置是否已经结束（结束后进服的玩家一律走新玩家处置模块）
 bool      g_bNeedGoAway[MAXPLAYERS + 1];          // 该玩家加入生还者后需要执行 go_away_from_keyboard（闲置者恢复）
 int       g_iGoAwayRetry[MAXPLAYERS + 1];         // 等待玩家落到生还者队伍以执行闲置指令的重试次数
@@ -827,8 +833,18 @@ void EnsureAfkTimeoutConVar()
 #define USERCMD_OFF_MOUSEDX     0x38
 #define USERCMD_OFF_MOUSEDY     0x3A
 
-// 起点安全区探测窗口：传送后多少秒内再次触发"离开安全区"就判定起点没有安全区
-#define WARP_RETRIGGER_WINDOW   0.5
+// 起点 Nav 属性校验与传送（v1.0.19）：
+//   引擎 SurvivorsInSafeArea 判定“是否在安全区”看 TerrorNavArea 是否带 SPAWN_CHECKPOINT；
+//   传送目标优先找同时带 PLAYER_START + CHECKPOINT 的初始安全区，避免传到只有 PLAYER_START
+//   的 NavArea 后再次触发离开、造成高频重复传送。
+//   - Nav 就绪后先一次性扫描全图初始安全区；
+//   - 没有该组合时，用存活生还者出生后的 LastKnownArea 确认 CHECKPOINT 起点区；
+//   - 就绪等待最多 START_AREA_NAV_MAX_WAIT 秒，之后不再轮询；
+//   - 起点无效 / 缺少原生 / 超时 → 直接解除限制并放行。
+#define START_AREA_NAV_CHECK_INTERVAL 0.25
+#define START_AREA_NAV_SETTLE_TIME    1.5
+#define START_AREA_NAV_MAX_WAIT       3.0
+#define START_AREA_NAV_Z_OFFSET       18.0
 
 // 当前是否处于"由本插件接管 AFK 判定"的状态
 bool IsAfkOverrideLockActive()
@@ -1616,9 +1632,14 @@ public void OnMapStart()
     g_bCommandsDisabled         = false;
 
     // 起点安全区探测：只有换图才复位，一张图内判定结果一直保留
-    g_bWarpedThisPhase          = false;
-    g_fLastWarpTime             = 0.0;
     g_bStartAreaUnsafe          = false;
+    g_iStartAreaNavState         = 0;
+    g_hStartSafeNavArea          = Address_Null;
+    g_fStartAreaNavMapStart      = GetEngineTime();
+    g_fStartAreaNavFirstAlive    = 0.0;
+    g_fNextStartAreaNavCheck     = 0.0;
+    g_bStartAreaGlobalNavChecked = false;
+    g_bStartAreaGlobalNavFound   = false;
     // 新地图/重载后先重新采样一次安全区状态，不把加载瞬间当成"刚离开安全区"
     g_bSafeAreaStateReady       = false;
 
@@ -1660,12 +1681,16 @@ public void OnMapStart()
     g_bOldPhaseCalm     = false;
     g_bCommandsDisabled = true;
 
-    // 每次恢复阶段开始时重置"本轮是否已传送过"，
+    // 每次恢复阶段开始时重置 Nav 起点校验状态；
     // 但【不】重置 g_bStartAreaUnsafe：那张图一旦被判定为起点没有安全区，
-    // 本张地图内就一直记住（换图时由 OnMapStart 复位重新探测），
-    // 免得同一张坏图上每来一轮恢复就重新传送玩家一次。
-    g_bWarpedThisPhase  = false;
-    g_fLastWarpTime     = 0.0;
+    // 本张地图内就一直记住（换图时由 OnMapStart 复位重新探测）。
+    g_iStartAreaNavState         = 0;
+    g_hStartSafeNavArea          = Address_Null;
+    g_fStartAreaNavMapStart      = GetEngineTime();
+    g_fStartAreaNavFirstAlive    = 0.0;
+    g_fNextStartAreaNavCheck     = 0.0;
+    g_bStartAreaGlobalNavChecked = false;
+    g_bStartAreaGlobalNavFound   = false;
 
     DebugLog("[OldPhase] 检测到 %d 名老玩家记录，开启老玩家处置阶段（场景=%s 检查上限=%d 秒）",
              g_iOldPlayerTotal, IsCampaignScenario() ? "过关" : "换图", g_iCvars[Cvar_OldProcessCheckTime]);
@@ -2587,7 +2612,7 @@ void CreateConVars()
     g_hCvars[Cvar_AutoFactionEnable]   = CreateConVar("All_round_auto_faction_enable", "1", "=== 自动阵营处理总开关（0：进服拦截/老玩家处置/新玩家分配均不运行，玩家阵营交由游戏本身处理 | 1：启用） === \n=== 对抗和药役也适配这项功能，可以防止连接更快的玩家抢位 === ", CVAR_FLAGS, true, 0.0, true, 1.0);
     g_hCvars[Cvar_AutoFaction]         = CreateConVar("All_round_automatic_faction", "1", "=== 新玩家处置模块：为进服玩家分配阵营的策略（0：不分配（进服玩家保持旁观者） | 1：生还者优先 | 2：感染者优先 | 3：平均（人少的一方优先）） === ", CVAR_FLAGS, true, 0.0, true, 3.0);
     g_hCvars[Cvar_OldProcessCheckTime] = CreateConVar("All_round_old_process_check_time", "120", "=== 老玩家处置阶段最多持续多少秒（到点后仍未完成处置的老玩家转新玩家流程） === ", CVAR_FLAGS, true, 0.0);
-    g_hCvars[Cvar_OldProcessCalmTime]  = CreateConVar("All_round_old_process_calm_time", "45", "=== 老玩家处置阶段达到多少秒后，解禁阵营变更、闲置、sm 指令与离开安全区 === ", CVAR_FLAGS, true, 0.0);
+    g_hCvars[Cvar_OldProcessCalmTime]  = CreateConVar("All_round_old_process_calm_time", "45", "=== 老玩家处置阶段达到多少秒后，解禁阵营变更、闲置、sm 指令与离开安全区（若生还者已先离开安全区则立即解禁，不再等待此时间） === ", CVAR_FLAGS, true, 0.0);
     g_hCvars[Cvar_OldPlayerMatchMode]  = CreateConVar("All_round_old_player_match_mode", "1", "=== 根据什么记录老玩家的阵营（1：Steamid | 2：IP（适用于盗版服务器） | 0：关闭） === ", CVAR_FLAGS, true, 0.0, true, 2.0);
 
     // ---- 装备分配 ----
@@ -2789,6 +2814,8 @@ public void OnGameFrame()
 
     // 每帧判断生还者是否已离开安全区；只在 false → true 的瞬间提示全体
     CheckSafeAreaTransition();
+    // 用 NavArea spawn 属性预校验本图起点是否有效（仅在老玩家限制期内运行）
+    CheckStartAreaByNav();
 
     float now = GetEngineTime();
 
@@ -5137,20 +5164,13 @@ void LoadOldPlayersFromFile()
 /**
  * Left4DHooks 回调：幸存者试图离开安全区（Pre）
  *
- * 老玩家阵营恢复限制期间（IsOldPhaseRestrictionActive()），拦截所有离开安全区的行为：
- *   1. 将玩家（含真人/人机）传送回起点安全门
- *   2. 黑白提示框提示"还有玩家正在连接服务器，请稍等~"
- *   3. 返回 Plugin_Handled 阻止离开事件（游戏"已离开安全区"状态不置位，后续可重复触发）
- *
- * 【起点没有安全区的地图】
- *   个别三方地图的起点不是安全区域、甚至悬在空中（没有可落地的地板）。
- *   这类地图上"传送回起点"等于把人反复丢在空中，整段恢复期间一直下坠、
- *   攒下极高速度，恢复一结束就摔死。
- *   因此：如果传送之后 WARP_RETRIGGER_WINDOW 秒内又触发了本回调，
- *   说明这张图根本没有有效起点（传回去也还是立刻"离开安全区"），
- *   于是本张地图内不再拦截，直接放行 —— 阵营恢复本身不受影响，照常继续。
- *   判定结果在换图前一直记住（g_bStartAreaUnsafe 只在 OnMapStart 复位），
- *   同一张图上后续每一轮恢复都不会再传送玩家。
+ * 逻辑：
+ *   - 起点是否有效完全由 NavArea spawn 属性判定（CheckStartAreaByNav）；
+ *   - 有效时缓存传送目标：优先 PLAYER_START + CHECKPOINT 的初始安全区；
+ *   - 生还者试图离开时，直接 TeleportEntity 到该 NavArea 中心（速度清零），
+ *     返回 Plugin_Handled，不再依赖 warp_to_start_area 命令自行选点；
+ *   - Nav 判定尚未完成时先返回 Handled 等待判定，不做无目标传送；
+ *   - 判定无效 / 缺少 Nav 原生 / 超时 → MarkStartAreaUnsafe 解除限制并放行。
  *
  * 恢复阶段结束后不干预，返回 Plugin_Continue 让事件正常流转
  * 与 xiaolinRM_aifortify 的同回调共存：本插件在恢复阶段优先拦截，
@@ -5162,34 +5182,36 @@ public Action L4D_OnFirstSurvivorLeftSafeArea(int client)
     if (!IsOldPhaseRestrictionActive())
         return Plugin_Continue;
 
-    // 已判定本图起点没有安全区：不再拦截，放行（阵营恢复仍在继续）
+    // 仅处理生还者（感染者/旁观者不会触发此回调，此处为双保险）
+    if (!client || !IsClientInGame(client) || GetClientTeam(client) != TEAM_SURVIVOR)
+        return Plugin_Continue;
+
+    // 先用 NavArea 属性校验起点（已判定则直接返回）
+    CheckStartAreaByNav();
+
+    // 已判定起点无效/缺少原生/超时：不拦截，放行
     if (g_bStartAreaUnsafe)
         return Plugin_Continue;
 
-    if (!client || !IsClientInGame(client))
-        return Plugin_Continue;
+    // Nav 判定尚未完成：先阻止离开事件置位，但暂不传送到未确定的目标
+    if (g_iStartAreaNavState == 0)
+        return Plugin_Handled;
 
-    // 仅处理生还者（感染者/旁观者不会触发此回调，此处为双保险）
-    if (GetClientTeam(client) != TEAM_SURVIVOR)
-        return Plugin_Continue;
-
-    // ---- 起点安全区探测 ----
-    // 传送之后短时间内再次触发，说明传送没有把玩家留在"安全区"里
-    float now = GetEngineTime();
-    if (g_bWarpedThisPhase && (now - g_fLastWarpTime) <= WARP_RETRIGGER_WINDOW)
+    // 防御：状态有效但目标缺失/传送失败 → 直接按无效处理并解除限制
+    if (g_iStartAreaNavState != 1 || g_hStartSafeNavArea == Address_Null)
     {
-        g_bStartAreaUnsafe = true;
-        DebugLog("[SafeArea] 传送后 %.2f 秒内再次触发离开安全区 → 判定本图起点没有安全区，" ... "本张地图内不再拦截离开（阵营恢复继续）",
-                 now - g_fLastWarpTime);
-        PrintToServer("[All_round_team_manager] 检测到本图起点不是有效安全区，本张地图内不再阻止玩家离开起点。");
+        MarkStartAreaUnsafe("Nav 校验：起点安全区传送目标不可用");
         return Plugin_Continue;
     }
 
-    // 传送回起点安全室（对玩家和人机都生效）
-    WarpToStartArea(client);
+    if (!TeleportClientToStartSafeNav(client))
+    {
+        MarkStartAreaUnsafe("Nav 校验：无法计算起点安全区传送位置");
+        return Plugin_Continue;
+    }
 
-    g_bWarpedThisPhase = true;
-    g_fLastWarpTime    = GetEngineTime();    // 用传送「之后」的时刻，避免 warp 本身耗时影响判定
+    DebugLog("[SafeArea] client=%d 离开安全区 → 已传送回 NavArea 起点（PLAYER_START+CHECKPOINT 优先）",
+             client);
 
     // 黑白提示框提示
     TPrintHint(client, "Connecting");
@@ -5201,15 +5223,25 @@ public Action L4D_OnFirstSurvivorLeftSafeArea(int client)
 // ============================================================================
 // 安全区 → 非安全区 状态检测（由 OnGameFrame 每帧调用）
 //
-// 改用 Left4DHooks 的 L4D_HasAnySurvivorLeftSafeArea() 直接读取引擎状态，
-// 不再依赖 OnFirstSurvivorLeftSafeArea_Post 回调：
+// 使用 Left4DHooks 的 L4D_HasAnySurvivorLeftSafeArea() 读取引擎状态：
 //   - 只有生还者真正离开安全区后，引擎状态才变为 true；
 //     Pre 拦截/传送回安全区时保持 false，不会误提示；
 //   - 新回合/团灭同图重开时引擎将状态复位为 false，下一回合再离开会再次出现
 //     false → true，因此无需按地图复位"已提示"标记；
 //   - 每帧比较状态转变，只在 false → true 时提示一次，同一轮不会重复提示；
 //   - 换图/插件重载后先采样当前值，避免加载瞬间误提示。
+//   - 引擎确认生还者已离开安全区（包括首帧采样后持续为 true、
+//     离区回调漏接等情形），立即解除老玩家处置限制，
+//     不再让 All_round_old_process_calm_time 继续生效。
 // ============================================================================
+void HandleOldPhaseAfterSafeAreaLeft()
+{
+    if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
+        return;
+
+    LiftOldPhaseRestrictions("生还者已离开安全区，calm_time 不再生效");
+}
+
 void CheckSafeAreaTransition()
 {
     bool bLeft = L4D_HasAnySurvivorLeftSafeArea();
@@ -5219,11 +5251,17 @@ void CheckSafeAreaTransition()
     {
         g_bSafeAreaStateReady = true;
         g_bHasAnySurvivorLeftSafeArea = bLeft;
+        // 首帧只采样，不立即解除限制：避免加载瞬间的瞬时状态造成误判；
+        // 若下一帧 bLeft 仍为 true，会走下面的"状态维持"分支并解除限制。
         return;
     }
 
     if (bLeft == g_bHasAnySurvivorLeftSafeArea)
+    {
+        if (bLeft)
+            HandleOldPhaseAfterSafeAreaLeft();
         return;
+    }
 
     g_bHasAnySurvivorLeftSafeArea = bLeft;
 
@@ -5231,6 +5269,7 @@ void CheckSafeAreaTransition()
     {
         TPrintChatAll("PrefixHintSpace", "SurvivorLeft");
         DebugLog("[SafeArea] L4D_HasAnySurvivorLeftSafeArea() → true：生还者已离开安全区，已提示全体");
+        HandleOldPhaseAfterSafeAreaLeft();
     }
     else
     {
@@ -5239,16 +5278,211 @@ void CheckSafeAreaTransition()
 }
 
 /**
- * 将玩家传送回关卡起点区域
- * 临时移除 warp_to_start_area 的作弊标志后执行，执行完毕立即恢复，
- * 避免要求 sv_cheats 1。对真人玩家和 Bot 均有效
+ * 判断一个 TerrorNavArea 是否属于引擎认定的安全区。
+ * 引擎 SurvivorsInSafeArea 只检查 SPAWN_CHECKPOINT；
+ * SPAWN_PLAYER_START 只标识“回合出生点”，单独存在并不足以让引擎认为在安全区。
  */
-void WarpToStartArea(int client)
+bool IsNavAreaStartSafe(Address area)
 {
-    int flags = GetCommandFlags("warp_to_start_area");
-    SetCommandFlags("warp_to_start_area", flags & ~(FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY));
-    FakeClientCommand(client, "warp_to_start_area");
-    SetCommandFlags("warp_to_start_area", flags);
+    if (area == Address_Null)
+        return false;
+
+    return (L4D_GetNavArea_SpawnAttributes(area) & NAV_SPAWN_CHECKPOINT) != 0;
+}
+
+/** 是否同时带 PLAYER_START + CHECKPOINT，优先作为起点传送目标。 */
+bool IsNavAreaCompleteStart(Address area)
+{
+    if (area == Address_Null)
+        return false;
+
+    int attrs = L4D_GetNavArea_SpawnAttributes(area);
+    return ((attrs & NAV_SPAWN_PLAYER_START) != 0) && ((attrs & NAV_SPAWN_CHECKPOINT) != 0);
+}
+
+/**
+ * 把生还者传送到已校验的起点安全区（v1.0.19）。
+ *
+ * 不再使用 warp_to_start_area 命令：该命令通过 GetPlayerSpawnPosition() 自行选点，
+ * 模式专属位置/回退路径可能选中只有 PLAYER_START 或完全非 CHECKPOINT 的 NavArea，
+ * 导致“传回去仍算离开安全区”而被反复触发。
+ *
+ * 这里直接取已验证 NavArea（优先 PLAYER_START+CHECKPOINT）的中心并清零速度：
+ *   - 传送目标一定带 CHECKPOINT，不会再触发离开安全区事件；
+ *   - 清零速度避免保留安全区外的下坠/冲刺速度。
+ */
+bool TeleportClientToStartSafeNav(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return false;
+    if (g_hStartSafeNavArea == Address_Null)
+        return false;
+
+    float pos[3];
+    L4D_GetNavAreaCenter(g_hStartSafeNavArea, pos);
+    pos[2] += START_AREA_NAV_Z_OFFSET;
+
+    float zeroVel[3] = { 0.0, 0.0, 0.0 };
+    TeleportEntity(client, pos, NULL_VECTOR, zeroVel);
+    return true;
+}
+
+/**
+ * 统一标记“起点无法作为安全区拦截”：记录原因、解除全部老玩家限制并停止后续 Nav 检查。
+ * 所有无效/缺少原生/超时都走这里。
+ */
+void MarkStartAreaUnsafe(const char[] reason)
+{
+    if (g_bStartAreaUnsafe)
+        return;
+
+    g_bStartAreaUnsafe  = true;
+    g_iStartAreaNavState = 2;
+    PrintToServer("[All_round_team_manager] %s。本图不再拦截离开安全区，立即解除老玩家处置限制。", reason);
+    DebugLog("[SafeArea] 起点判定无效：%s → 停止拦截并解除老玩家限制", reason);
+    LiftOldPhaseRestrictions("起点无法作为安全区拦截，calm_time 不再生效");
+}
+
+/**
+ * 用导航区属性校验起点并缓存传送目标（v1.0.19）。
+ *
+ * 引擎 SurvivorsInSafeArea 只看 LastKnownArea 是否带 SPAWN_CHECKPOINT；
+ * SPAWN_PLAYER_START 只标识出生点，所以传送目标必须优先选
+ * “PLAYER_START + CHECKPOINT”同时存在的初始安全区，避免传到只有 PLAYER_START 的区域。
+ *
+ * 时序：
+ *   1) Nav 就绪（地图启动约 0.25 秒后）一次性扫描全图 PLAYER_START+CHECKPOINT：
+ *      - 找到 → 直接作为传送目标，状态=1，停止检查；
+ *   2) 否则看存活生还者当前区域：
+ *      - 任意生还者在 CHECKPOINT 区 → 记录该区（优先带 PLAYER_START 的）作为目标，状态=1；
+ *      - 所有生还者 LastKnownArea 都可用且都不在 CHECKPOINT 区，settle 1.5 秒后 → 无效；
+ *   3) 就绪等待最多 3 秒；超时、缺少 Nav 原生、无目标 → MarkStartAreaUnsafe 解除限制；
+ *   4) 状态一旦为 1/2 或 g_bStartAreaUnsafe=true，后续不再检查。
+ */
+void CheckStartAreaByNav()
+{
+    if (g_iStartAreaNavState != 0)
+        return;
+    if (!IsOldPhaseRestrictionActive() || g_bStartAreaUnsafe)
+        return;
+    if (!g_bSafeAreaStateReady)
+        return;
+
+    float now = GetEngineTime();
+    if (now < g_fNextStartAreaNavCheck)
+        return;
+    g_fNextStartAreaNavCheck = now + START_AREA_NAV_CHECK_INTERVAL;
+
+    bool hasSpawnAttrs = GetFeatureStatus(FeatureType_Native, "L4D_GetNavArea_SpawnAttributes") == FeatureStatus_Available;
+    bool hasLastKnown  = GetFeatureStatus(FeatureType_Native, "L4D_GetLastKnownArea") == FeatureStatus_Available;
+    bool hasNearest    = GetFeatureStatus(FeatureType_Native, "L4D_GetNearestNavArea") == FeatureStatus_Available;
+    bool hasAllAreas   = GetFeatureStatus(FeatureType_Native, "L4D_GetAllNavAreas") == FeatureStatus_Available;
+    bool hasNavCenter  = GetFeatureStatus(FeatureType_Native, "L4D_GetNavAreaCenter") == FeatureStatus_Available;
+
+    if (!hasSpawnAttrs || !hasNavCenter || (!hasLastKnown && !hasNearest))
+    {
+        MarkStartAreaUnsafe("Left4DHooks 缺少定位起点安全区所需的 NavArea 原生");
+        return;
+    }
+
+    // 1) 全图一次性寻找 PLAYER_START + CHECKPOINT 初始安全区，作为首选传送目标
+    if (hasAllAreas && !g_bStartAreaGlobalNavChecked
+        && (now - g_fStartAreaNavMapStart) >= START_AREA_NAV_CHECK_INTERVAL)
+    {
+        ArrayList areas = new ArrayList();
+        L4D_GetAllNavAreas(areas);
+        if (areas.Length > 0)
+        {
+            g_bStartAreaGlobalNavChecked = true;
+            for (int i = 0; i < areas.Length; i++)
+            {
+                Address area = areas.Get(i);
+                if (!IsNavAreaCompleteStart(area))
+                    continue;
+                g_bStartAreaGlobalNavFound = true;
+                g_hStartSafeNavArea        = area;
+                break;
+            }
+        }
+        delete areas;
+
+        if (g_bStartAreaGlobalNavChecked)
+            DebugLog("[SafeArea] Nav 校验：全图 PLAYER_START+CHECKPOINT 初始安全区扫描结果=%d", g_bStartAreaGlobalNavFound);
+
+        if (g_bStartAreaGlobalNavFound)
+        {
+            g_iStartAreaNavState = 1;
+            DebugLog("[SafeArea] Nav 校验：起点有效，传送目标=PLAYER_START+CHECKPOINT NavArea");
+            return;
+        }
+    }
+
+    // 2) 检查存活生还者当前 LastKnownArea，记录可用的 CHECKPOINT 起点区
+    int alive  = 0;
+    int known  = 0;
+    int inSafe = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || GetClientTeam(i) != TEAM_SURVIVOR || !IsPlayerAlive(i))
+            continue;
+
+        alive++;
+
+        Address area = Address_Null;
+        if (hasLastKnown)
+            area = L4D_GetLastKnownArea(i);
+
+        if (area != Address_Null)
+        {
+            known++;
+        }
+        else if (hasNearest)
+        {
+            float pos[3];
+            GetClientAbsOrigin(i, pos);
+            area = L4D_GetNearestNavArea(pos, 300.0, false, false, false, TEAM_SURVIVOR);
+        }
+
+        if (IsNavAreaStartSafe(area))
+        {
+            inSafe++;
+            // 优先完整 PLAYER_START+CHECKPOINT；否则先用第一个 CHECKPOINT 区
+            if (g_hStartSafeNavArea == Address_Null || IsNavAreaCompleteStart(area))
+                g_hStartSafeNavArea = area;
+        }
+    }
+
+    if (alive == 0)
+    {
+        g_fStartAreaNavFirstAlive = 0.0;
+        if ((now - g_fStartAreaNavMapStart) >= START_AREA_NAV_MAX_WAIT)
+            MarkStartAreaUnsafe("Nav 校验超时：地图启动后未发现存活生还者");
+        return;
+    }
+
+    if (g_fStartAreaNavFirstAlive <= 0.0)
+        g_fStartAreaNavFirstAlive = now;
+
+    if (inSafe > 0 && g_hStartSafeNavArea != Address_Null)
+    {
+        g_iStartAreaNavState = 1;
+        DebugLog("[SafeArea] Nav 校验：起点有效（%d/%d 名存活生还者所在导航区带 SPAWN_CHECKPOINT），传送目标=%s",
+                 inSafe, alive, IsNavAreaCompleteStart(g_hStartSafeNavArea) ? "PLAYER_START+CHECKPOINT" : "SPAWN_CHECKPOINT");
+        return;
+    }
+
+    // 3) 所有存活生还者都有 LastKnownArea 且均不在 CHECKPOINT 起点：settle 后判定无效
+    if (hasLastKnown && known == alive && alive > 0
+        && (now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_SETTLE_TIME)
+    {
+        MarkStartAreaUnsafe("Nav 校验：存活生还者均不在带 SPAWN_CHECKPOINT 的起点安全区");
+        return;
+    }
+
+    // 4) 就绪等待上限
+    if ((now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_MAX_WAIT)
+        MarkStartAreaUnsafe("Nav 校验超时：无法确定起点安全区");
 }
 
 // ==================== Bot 管理核心 ====================
@@ -7656,27 +7890,43 @@ public void TryBootstrapStartupSurvivorBots(int client, const char[] reason)
 }
 
 /**
- * 到达 calm_time：解禁老玩家阵营恢复期间的限制。
+ * 解除老玩家阵营恢复期间的限制（进入 calm 状态）。
+ * 调用来源：
+ *   1) calm_time 到达（EnterOldPhaseCalm）
+ *   2) 生还者已经真正离开安全区（引擎状态确认 / 起点没有安全区）
+ * 都会解禁阵营变更、闲置、sm 指令与离开安全区，并放行暂缓分配的新玩家。
  * 不清空占位 Bot，也不结束老玩家处置阶段；
  * 占位 Bot 的清理仍然由 FinishOldPhase 按 check_time 正常执行。
  */
+void LiftOldPhaseRestrictions(const char[] reason)
+{
+    if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
+        return;
+
+    g_bOldPhaseCalm     = true;
+    g_bCommandsDisabled = false;
+
+    DebugLog("[OldPhase] %s：已解除阵营变更、闲置、sm 指令与离开安全区限制（继续等待剩余老玩家，检查上限=%d 秒）",
+             reason, g_iCvars[Cvar_OldProcessCheckTime]);
+    PrintToServer("[All_round_team_manager] %s：已解除老玩家处置限制（继续等待剩余老玩家，检查上限=%d 秒）",
+                  reason, g_iCvars[Cvar_OldProcessCheckTime]);
+
+    ReleaseDeferredAssignments();
+}
+
 void EnterOldPhaseCalm()
 {
     if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
         return;
 
-    g_bOldPhaseCalm    = true;
-    g_bCommandsDisabled = false;
-
-    DebugLog("[OldPhase] 已达到 calm_time=%d 秒，解禁阵营变更、闲置、sm 指令与离开安全区（继续等待剩余老玩家，检查上限=%d 秒）",
-             g_iCvars[Cvar_OldProcessCalmTime], g_iCvars[Cvar_OldProcessCheckTime]);
-
-    ReleaseDeferredAssignments();
+    char reason[96];
+    FormatEx(reason, sizeof reason, "已达到 calm_time=%d 秒", g_iCvars[Cvar_OldProcessCalmTime]);
+    LiftOldPhaseRestrictions(reason);
 }
 
 /**
  * 放行“老玩家处置期间进服、被暂缓分配”的新玩家。
- * 由 calm_time 到达时和 FinishOldPhase 各调用一次；重复调用是安全的。
+ * 由 calm_time 到达时、生还者离开安全区时和 FinishOldPhase 各调用一次；重复调用是安全的。
  */
 void ReleaseDeferredAssignments()
 {

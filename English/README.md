@@ -4,7 +4,16 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 [Back to project root](../README.md) · [简体中文版](../简体中文版/)
 
-## Latest Update — 2026-12-30 (Survivor Identity Manager v1.1.4)
+## Latest Update — 2027-01-01 (All-Round Team Manager v1.0.19)
+
+`All-Round-Team-Manager` was updated to **v1.0.19**, fixing the returning-player restoration issue where survivors could leave the safe area but could not idle, and removing the old teleport-frequency bad-start fallback entirely.
+
+- **Bug:** with `All_round_old_process_calm_time=45` and returning players still connecting, multiple survivors/Bots leaving one after another were misclassified as a bad start by the global teleport-frequency heuristic; leaving then stopped being intercepted while returning-player restrictions stayed active, blocking `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc. In addition, `warp_to_start_area` could warp survivors to a `PLAYER_START`-only NavArea, causing high-frequency repeated teleports.
+- **New approach:** validate the start directly from NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes and cache a `PLAYER_START + CHECKPOINT` initial safe area; on leaving, `TeleportEntity` directly to that NavArea center with zeroed velocity; lift all returning-player restrictions immediately when the start is invalid or the engine confirms survivors have left. The old frequency fallback and `warp_to_start_area` teleport are completely removed.
+
+Full details: [All-Round-Team-Manager README](All-Round-Team-Manager/README.md)
+
+## Previous Update — 2026-12-30 (Survivor Identity Manager v1.1.4)
 
 `1_Survivor-Identity-Manager` was updated to **v1.1.4**; the previous v1.1.2 directory is archived under `Old-Versions/`.
 
@@ -13,7 +22,7 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 Full details: [1_Survivor-Identity-Manager(v1.1.4) README](<1_Survivor-Identity-Manager(v1.1.4)/README.md>) · Old versions: [Old-Versions/](Old-Versions/) · Previous 2026-12-29 multi-plugin update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md)
 
-## Previous Update — 2026-12-29 (v1.0.2)
+## Earlier Update — 2026-12-29 (v1.0.2)
 
 Six plugins were updated from PRs #2–#6 and have passed in-game testing. Old versions are preserved under `Old-Versions/`; both archived and updated plugin directories carry version numbers.
 
@@ -41,7 +50,7 @@ Full update notes: [README_Update_2026-12-29.md](README_Update_2026-12-29.md) ·
 | [4_Actions-Extension](4_Actions-Extension/) | Actions extension required by Witch Pursuit Manager; includes 3.9.2 and 4.0.1 builds and sources. |
 | [4_Witch-Pursuit-Manager](4_Witch-Pursuit-Manager/) | Fixes abnormal Witch targeting when multiple survivors use the same character. |
 | [All-Round-Go-Away](All-Round-Go-Away/) | Controls idle/takeover delays and free-look behavior for idle management. |
-| [All-Round-Team-Manager](All-Round-Team-Manager/) | Team assignment, player and survivor limits, returning-player restoration, initial spectator view, startup survivor-Bot bootstrap, AFK handling, and equipment distribution. |
+| [All-Round-Team-Manager](All-Round-Team-Manager/) | Team assignment, player and survivor limits, returning-player restoration with Nav safe-area validation/teleport, initial spectator view, startup survivor-Bot bootstrap, AFK handling, and equipment distribution. |
 | [Block-Auto-Idle](Block-Auto-Idle/) | Blocks engine auto-idle and exposes an API for forced-idle plugins. |
 | [Fix-Charger-Collision-With-Duplicate-Survivors](Fix-Charger-Collision-With-Duplicate-Survivors/) | Fixes Charger collisions when survivors share the same character. |
 | [Mixed-Characters-Mirroring](Mixed-Characters-Mirroring/) | Mirrors mixed-character lookup/display names and multi-survivor cameras by counterpart pairing (based on Forgetest's `l4d2_fix_character_mixed`). |

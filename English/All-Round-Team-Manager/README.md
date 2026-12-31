@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.15**
+Current version: **1.0.19**
 
 ## Supported Environment
 
@@ -48,12 +48,33 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 - Survivor / infected / spectator player-count limits and automatic correction of team caps under `All_round_server_max_players`;
 - `sm_away` / `sm_join` / `sm_join2` / `sm_join3` / `sm_timer` commands and `jointeam` interception;
 - Dynamic Bot management (create / revive / kick Bots) and equipment distribution by slot settings or average primary-weapon quality;
-- Returning-player team recording and restoration across maps (SteamID / IP), covering both chapter-end and map-change scenarios;
+- Returning-player team recording and restoration across maps (SteamID / IP), covering both chapter-end and map-change scenarios; during restoration the start safe area is validated from NavArea `SPAWN_CHECKPOINT` / `SPAWN_PLAYER_START` attributes, leaving survivors are teleported directly to the validated `PLAYER_START + CHECKPOINT` NavArea, and restrictions are lifted immediately when the start is invalid or survivors have left;
 - **Initial spectator view on first join**: a player first placed in spectators gets a one-time ROAMING view timed to the opening sequence — if a living survivor exists, follow that target; if no survivor is alive, clear the engine's forced observer state and teleport to the survivor spawn point (prefer a general `info_survivor_position`, filtered by `GameMode` and nav checkpoint areas, then fall back to `info_player_start`); ordinary idling (2→1) does not trigger it;
 - **Startup Bot bootstrap when no survivor exists**: when the first real player fully connects / before the initial spectator view, if there are no survivors on the field, `SpawnCheck` is called to create Bots; this does not check `All_round_automatic_faction` and does not filter game modes, and it works whether the first player ends up in spectators/infected/survivors; **it is never called during a level transition or while the engine is restoring the previous map's Bots**; the returning-player phase keeps its existing Bot filling; at most once per map and still gated by the `All_round_auto_faction_enable` master switch;
 - **Automatic idle for returning idlers at chapter end**: once the engine restores a returning player recorded as an idler to the survivor team, the plugin automatically converts them back to idle;
 - AFK auto-move to spectators and AFK timeout kicking (admins exempt / admins included, configurable);
 - Diagnostic commands: `sm_collstate` (always prints) and `sm_afk_state` (controlled by `All_round_debug_log`).
+
+### Safe-area validation and leave interception during returning-player restoration (v1.0.19 fix)
+
+**Bugs fixed**
+
+- Symptom: with `All_round_old_process_calm_time=45`, returning players were still not fully connected, yet survivors could already leave the safe area; after leaving, `go_away_from_keyboard` did not work (`jointeam` / `sm_join*` were also still blocked).
+- Cause 1: the old implementation judged a bad start purely by a **global frequency heuristic** ("the leave event fired again within 0.5 seconds after a teleport"). When multiple survivors/Bots left one after another, a normal map was misclassified as "start has no safe area", so leaving stopped being intercepted; however, `IsOldPhaseRestrictionActive()` was still true, so `go_away_from_keyboard`, `jointeam` and sm commands remained blocked until `calm_time` elapsed or `check_time` ended the returning-player phase.
+- Cause 2: `L4D_HasAnySurvivorLeftSafeArea()` was only used for the chat hint; it never lifted returning-player restrictions when survivors truly left the safe area or the start was invalid, and the first-frame sample did not handle it either.
+- Cause 3: the old teleport used `warp_to_start_area`; its underlying `GetPlayerSpawnPosition()` does not validate `SPAWN_CHECKPOINT` for mode-specific positions / fallback paths, so it could warp survivors to a NavArea with only `PLAYER_START` or no CHECKPOINT at all. The engine then still considered them outside the safe area, the callback fired again, and high-frequency / per-frame meaningless teleports followed.
+
+**New approach (v1.0.19)**
+
+- The engine's `SurvivorsInSafeArea` only checks whether a living survivor's `LastKnownArea` has `SPAWN_CHECKPOINT`; `SPAWN_PLAYER_START` only marks the "round spawn point" and does not make an area safe by itself. The plugin validates the start from the same Nav attributes:
+  1. once Nav is ready, scan the whole map once for an initial safe area carrying both `PLAYER_START + CHECKPOINT` and cache it as the teleport target;
+  2. if the map has no such combination, use a `SPAWN_CHECKPOINT` start area confirmed from living survivors at spawn as the target;
+  3. invalid start, missing Nav natives, or a wait longer than 3 seconds → treat the start as unenforceable, lift all returning-player restrictions immediately, and let players through.
+- When a survivor tries to leave the safe area, `TeleportEntity` directly to the cached NavArea center (Z +18, velocity zeroed) and return `Plugin_Handled`; `warp_to_start_area` is no longer used, so survivors are not sent to a `PLAYER_START`-only NavArea.
+- While Nav validation is pending, return `Plugin_Handled` and wait without teleporting to an undetermined target; once the target is known, the next callback performs the teleport.
+- When the start is invalid, or the engine confirms survivors have left the safe area, `LiftOldPhaseRestrictions()` is called immediately: `calm_time` no longer restricts `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc.; the returning-player phase itself continues until all players finish or `check_time` ends it.
+- The old "teleport frequency" fallback is completely removed: `WARP_RETRIGGER_*`, `g_bWarpedThisPhase`, `g_fLastWarpTime`, per-client warp timestamp/retry arrays, `WarpToStartArea()`, the `rapidRetrigger` check, etc. Only the safety valve "engine confirms someone left → lift restrictions" remains.
+- Mixed spawn points: if some spawn points are outside the safe area, the engine still fires the leave callback for survivors outside; the plugin pulls them back to the validated `CHECKPOINT` start area, and if no target is available it lifts restrictions immediately.
 
 ## Console Variables
 
@@ -68,7 +89,7 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 | `All_round_auto_faction_enable` | `1` | Master switch for automatic team handling (0: joining interception / returning-player handling / new-player assignment do not run; teams are left to the game itself \| 1: enabled). This also applies to versus and medic campaign modes, preventing faster-connecting players from taking slots |
 | `All_round_automatic_faction` | `1` | New-player handling module: the strategy for assigning joining players to a team (0: no assignment (joining players stay spectators) \| 1: survivors first \| 2: infected first \| 3: balanced (the side with fewer players first)) |
 | `All_round_old_process_check_time` | `120` | Maximum number of seconds the returning-player handling phase lasts (players still unfinished at the deadline move to the new-player flow) |
-| `All_round_old_process_calm_time` | `45` | After how many seconds of the returning-player handling phase to unlock team changes, idling, sm commands and leaving the safe area |
+| `All_round_old_process_calm_time` | `45` | After how many seconds of the returning-player handling phase to unlock team changes, idling, sm commands and leaving the safe area; if survivors have already left the safe area / the start is not a valid safe area, unlock immediately without waiting for this time |
 | `All_round_old_player_match_mode` | `1` | What old players' teams are recorded by (1: Steamid \| 2: IP (suitable for cracked servers) \| 0: off) |
 | `All_round_give_slot0` | `0` | What primary weapon is given: 0: none \| 131071: all \| 7: SMG \| 1560: shotgun \| 30720: sniper \| 31: Tier1 \| 32736: Tier2 \| 98304: M60/grenade launcher |
 | `All_round_give_slot1` | `0` | What secondary weapon is given: 0: none \| 131071: all (if a melee weapon is selected and that melee weapon is not unlocked on the current map, a random one is given instead) |
@@ -127,6 +148,10 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 - Initial spectator view: with a living survivor it should follow the target; with no living survivor it should teleport to the real survivor spawn point (`info_survivor_position`) and not land at `(-64, 0, 0)`, with `move` not equal to `2`; ordinary idling (2→1) must not trigger the initial-view flow;
 - Startup Bot bootstrap: when the first player on a fresh map is a spectator or directly enters infected, `[StartupBots]` and `[SpawnCheck]` should create 4 survivor Bots; if Bots exist, the initial view should follow a Bot; during chapter-end/returning-player phases, `[StartupBots] 跳过` should appear and no Bots should be created early;
 - Maps without `info_survivor_position`: fall back to `info_player_start`; if neither exists, keep the current position in ROAMING;
+- Safe-area validation and teleport (v1.0.19): on a normal map, expect one `[SafeArea] Nav check: whole-map PLAYER_START+CHECKPOINT initial safe area scan result=1` or `start valid (...)`; leaving should log `left the safe area → teleported back to NavArea start (PLAYER_START+CHECKPOINT preferred)` once, without repeated teleport spam;
+- Bad start / missing Nav natives / timeout: no `warp_to_start_area` teleport; the corresponding `MarkStartAreaUnsafe` message should appear and returning-player restrictions should be lifted immediately;
+- `All_round_old_process_calm_time=45` scenario: when returning players are still unfinished but survivors have left the safe area or the start is invalid, `go_away_from_keyboard`, `jointeam` and `sm_join*` should become usable immediately instead of waiting for 45/120 seconds;
+- Mixed spawn points: after the engine fires the leave callback, survivors outside the safe area are teleported to the validated CHECKPOINT start area; if no target is usable, restrictions are lifted immediately;
 - Chapter-end idlers: a returning player recorded as an idler (bound to a Bot) should automatically return to idle after the engine restores them to the survivor team;
 - Slow-restoring returning players: a returning player who loads/connects late after a chapter transition should keep retrying and eventually finish instead of being stuck in spectators;
 - Automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`;
@@ -151,6 +176,10 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.19**: fixed safe-area validation and leave interception during returning-player restoration: use NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes to validate the start; teleport leaving survivors directly to the validated `PLAYER_START+CHECKPOINT` NavArea (velocity zeroed); immediately lift `calm_time` and other returning-player restrictions when the start is invalid or survivors have left; completely removed the old teleport-frequency bad-start fallback and `warp_to_start_area` teleport;
+- **1.0.18**: safe-area membership now checks only `SPAWN_CHECKPOINT`; one-shot whole-map `PLAYER_START+CHECKPOINT` scan plus bounded wait (3 seconds), avoiding long-running polling;
+- **1.0.17**: introduced NavArea attribute pre-validation of the start, supporting maps without a `PLAYER_START` marker whose spawn area is a CHECKPOINT area;
+- **1.0.16**: fixed "can leave the safe area but cannot idle": added `LiftOldPhaseRestrictions()`, lifting returning-player restrictions immediately when survivors truly leave the safe area; fixed bad-start misjudgement caused by multi-client triggers;
 - **1.0.15**: added startup Bot bootstrap when the map starts with no survivors (`player_connect_full` and before the initial spectator view call `SpawnCheck`; never during a level transition / engine Bot restoration; independent of `All_round_automatic_faction` and game mode; at most once per map);
 - **1.0.14**: fixed spawn-point selection for the no-survivor fallback: prefer general `info_survivor_position` (filtered by `GameMode` and nav checkpoint, never by targetname), then fall back to `info_player_start`;
 - **1.0.13**: comprehensive log/comment cleanup; added Windows byte signatures (`StopObserverMode`, `UnlockPlayer`, `OnEndChangeLevel`, `JoinNewPlayer`); fixed four logic defects (chapter-end idler auto-idle, pending-idle retry timer, retry when chapter-end restoration is not ready, etc.);

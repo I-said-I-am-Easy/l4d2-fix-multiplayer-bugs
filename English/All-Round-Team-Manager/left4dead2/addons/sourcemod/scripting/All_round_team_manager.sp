@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.15
+// Plugin version: 1.0.19
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -16,7 +16,8 @@
 //        Master switch: All_round_auto_faction_enable (0=disable the entire automatic faction handling and leave it fully to the game itself)
 //        Recording method: All_round_old_player_match_mode (1=SteamID | 2=IP | 0=disable recording)
 //        Handling timeout: All_round_old_process_check_time (seconds, default 120; returning player handling ends once it elapses)
-//        Restriction release: All_round_old_process_calm_time (seconds, default 45; when reached, team changes / idle / leaving the safe area are unlocked)
+//        Restriction release: All_round_old_process_calm_time (seconds, default 45; when reached, unlock team changes / idle / leaving the safe area;
+//                  if survivors have already left the safe area / the start is not a valid safe area, unlock immediately without waiting for this time)
 //        Handling rules:
 //          [Chapter end] the engine restores on its own from the previous chapter's transition info; the plugin does not actively change factions and only verifies the result;
 //                  survivors/idlers keep their original character and Bot; idlers are idled automatically by the plugin once they enter the survivor team
@@ -50,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.15"
+#define PLUGIN_VERSION           "1.0.19"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -281,13 +282,18 @@ bool      g_bMapTransition;            // Flags whether a map switch is in progr
 bool      g_bRestoreSkipSpawnCheck;    // This map's scenario flag: true=chapter end, false=map change; used by IsCampaignScenario() (not the global SpawnCheck switch)
 
 // ---- Start safe area detection ----
-// On some third-party maps the start point is not a safe area at all, or even floats in the air. If "block leaving the safe area" is applied as usual,
-// players will be repeatedly teleported during returning player faction restore, stay in the air and build up a very high falling speed,
-// and die from the fall as soon as the restore ends. So: if the leave-safe-area event fires again within 0.5 seconds after a teleport,
-// this map's start point is judged to have no safe area, and leaving the safe area is no longer blocked for this map (until map change / OnMapStart resets it); faction restore continues as usual.
-bool      g_bWarpedThisPhase;          // Whether a teleport has already happened during this restore
-float     g_fLastWarpTime;             // Time of the last teleport (GetEngineTime)
+// Whether the start is valid is determined directly from NavArea spawn attributes, and a teleport target is cached:
+//   - prefer a start safe area carrying PLAYER_START + CHECKPOINT as the teleport target;
+//   - if the map has no such combination, fall back to a SPAWN_CHECKPOINT start area confirmed at spawn;
+//   - invalid start / missing Nav natives / wait timeout → lift returning-player restrictions immediately and let players through.
 bool      g_bStartAreaUnsafe;          // This map's start point was judged to have "no safe area", so leaving is no longer blocked
+int       g_iStartAreaNavState;        // Nav precheck: 0=undetermined 1=valid start 2=invalid start
+Address   g_hStartSafeNavArea;         // Validated start safe NavArea used as the teleport target
+float     g_fStartAreaNavMapStart;     // Nav precheck: timestamp at OnMapStart
+float     g_fStartAreaNavFirstAlive;   // Nav precheck: first time a living survivor was seen
+float     g_fNextStartAreaNavCheck;    // Nav precheck: next allowed check time (throttle)
+bool      g_bStartAreaGlobalNavChecked; // Nav precheck: whether the whole map has been scanned
+bool      g_bStartAreaGlobalNavFound;   // Nav precheck: whether the map has a PLAYER_START+CHECKPOINT start area
 bool      g_bHasAnySurvivorLeftSafeArea; // Per-frame cached state of L4D_HasAnySurvivorLeftSafeArea()
 bool      g_bSafeAreaStateReady;         // Whether state sampling has completed on the first frame / after a map change (avoids false hints at load time)
 
@@ -297,7 +303,7 @@ Handle    g_hOldPhaseTimer;                       // Per-second check timer
 int       g_iOldPhaseTicks;                       // How many seconds the check has been running (limit = Cvar_OldProcessCheckTime)
 int       g_iOldPlayerTotal;                      // Total returning players in this map's record table (for logs only)
 bool      g_bOldPhaseSeen;                        // Whether a returning player has joined on this map yet (distinguishes "server start" from "everyone left")
-bool      g_bOldPhaseCalm;                        // Whether calm_time has released faction/idle/safe-area restrictions
+bool      g_bOldPhaseCalm;                        // Whether returning-player restrictions were released (calm_time reached / survivors left safe area / start has no safe area)
 bool      g_bOldPhaseDone;                        // Whether returning player handling has finished on this map (players joining after that always go through the new player handling module)
 bool      g_bNeedGoAway[MAXPLAYERS + 1];          // This player needs go_away_from_keyboard executed after joining survivor (idler restore)
 int       g_iGoAwayRetry[MAXPLAYERS + 1];         // Retry count while waiting for the player to land on the survivor team to run the idle command
@@ -827,8 +833,18 @@ void EnsureAfkTimeoutConVar()
 #define USERCMD_OFF_MOUSEDX     0x38
 #define USERCMD_OFF_MOUSEDY     0x3A
 
-// Spawn safe-zone probe window: another "left the safe area" within this many seconds after the warp means the spawn point has no safe zone
-#define WARP_RETRIGGER_WINDOW   0.5
+// Start Nav attribute validation and teleport (v1.0.19):
+//   The engine's SurvivorsInSafeArea decides "in the safe area" by whether the TerrorNavArea has SPAWN_CHECKPOINT;
+//   the teleport target prefers an initial safe area carrying both PLAYER_START + CHECKPOINT, avoiding a
+//   NavArea with only PLAYER_START that would trigger "left the safe area" again and cause high-frequency teleports.
+//   - once Nav is ready, scan the whole map once for the initial safe area;
+//   - if no such combination exists, use living survivors' spawn LastKnownArea to confirm a CHECKPOINT start area;
+//   - readiness wait is at most START_AREA_NAV_MAX_WAIT seconds, with no polling afterwards;
+//   - invalid start / missing natives / timeout → lift restrictions immediately and let players through.
+#define START_AREA_NAV_CHECK_INTERVAL 0.25
+#define START_AREA_NAV_SETTLE_TIME    1.5
+#define START_AREA_NAV_MAX_WAIT       3.0
+#define START_AREA_NAV_Z_OFFSET       18.0
 
 // Whether the "AFK detection taken over by this plugin" state is currently active
 bool IsAfkOverrideLockActive()
@@ -1616,9 +1632,14 @@ public void OnMapStart()
     g_bCommandsDisabled         = false;
 
     // Start-area safe-zone probe: reset only on map change; the result is kept for the whole map
-    g_bWarpedThisPhase          = false;
-    g_fLastWarpTime             = 0.0;
     g_bStartAreaUnsafe          = false;
+    g_iStartAreaNavState         = 0;
+    g_hStartSafeNavArea          = Address_Null;
+    g_fStartAreaNavMapStart      = GetEngineTime();
+    g_fStartAreaNavFirstAlive    = 0.0;
+    g_fNextStartAreaNavCheck     = 0.0;
+    g_bStartAreaGlobalNavChecked = false;
+    g_bStartAreaGlobalNavFound   = false;
     // After a new map/reload, resample the safe-area state first, so the loading instant is not treated as "just left the safe area"
     g_bSafeAreaStateReady       = false;
 
@@ -1660,12 +1681,16 @@ public void OnMapStart()
     g_bOldPhaseCalm     = false;
     g_bCommandsDisabled = true;
 
-    // Reset "already warped this round" at the start of each restoration phase,
+    // Reset Nav start-validation state at the start of each restoration phase;
     // but [do NOT] reset g_bStartAreaUnsafe: once that map is judged to have no safe zone at the start,
-    // it is remembered for the whole map (reset by OnMapStart on map change for a new probe),
-    // so the same bad map does not warp players again on every restoration round.
-    g_bWarpedThisPhase  = false;
-    g_fLastWarpTime     = 0.0;
+    // it is remembered for the whole map (reset by OnMapStart on map change for a new probe).
+    g_iStartAreaNavState         = 0;
+    g_hStartSafeNavArea          = Address_Null;
+    g_fStartAreaNavMapStart      = GetEngineTime();
+    g_fStartAreaNavFirstAlive    = 0.0;
+    g_fNextStartAreaNavCheck     = 0.0;
+    g_bStartAreaGlobalNavChecked = false;
+    g_bStartAreaGlobalNavFound   = false;
 
     DebugLog("[OldPhase] detected %d returning player records; starting the returning-player handling phase (scenario=%s check limit=%d seconds)",
              g_iOldPlayerTotal, IsCampaignScenario() ? "chapter end" : "map change", g_iCvars[Cvar_OldProcessCheckTime]);
@@ -2587,7 +2612,7 @@ void CreateConVars()
     g_hCvars[Cvar_AutoFactionEnable]   = CreateConVar("All_round_auto_faction_enable", "1", "=== Master switch for automatic faction handling (0: join interception / returning-player handling / new-player assignment all do not run; player teams are left to the game itself | 1: enabled) === \n=== Versus and medic campaigns also support this feature, which prevents players who connect faster from grabbing slots === ", CVAR_FLAGS, true, 0.0, true, 1.0);
     g_hCvars[Cvar_AutoFaction]         = CreateConVar("All_round_automatic_faction", "1", "=== New player handling module: strategy for assigning factions to joining players (0: no assignment (joining players stay spectators) | 1: survivors first | 2: infected first | 3: balanced (the side with fewer players first)) === ", CVAR_FLAGS, true, 0.0, true, 3.0);
     g_hCvars[Cvar_OldProcessCheckTime] = CreateConVar("All_round_old_process_check_time", "120", "=== Maximum duration in seconds of the returning-player handling phase (returning players who are still unfinished at the deadline go through the new-player flow) === ", CVAR_FLAGS, true, 0.0);
-    g_hCvars[Cvar_OldProcessCalmTime]  = CreateConVar("All_round_old_process_calm_time", "45", "=== After how many seconds of the returning-player handling phase to unlock team changes, idling, sm commands and leaving the safe area === ", CVAR_FLAGS, true, 0.0);
+    g_hCvars[Cvar_OldProcessCalmTime]  = CreateConVar("All_round_old_process_calm_time", "45", "=== After how many seconds of the returning-player handling phase to unlock team changes, idling, sm commands and leaving the safe area (if survivors have already left the safe area, unlock immediately without waiting for this time) === ", CVAR_FLAGS, true, 0.0);
     g_hCvars[Cvar_OldPlayerMatchMode]  = CreateConVar("All_round_old_player_match_mode", "1", "=== What returning players' factions are recorded by (1: Steamid | 2: IP (for cracked servers) | 0: off) === ", CVAR_FLAGS, true, 0.0, true, 2.0);
 
     // ---- Equipment distribution ----
@@ -2789,6 +2814,8 @@ public void OnGameFrame()
 
     // Check each frame whether survivors have left the safe area; notify everyone only at the false -> true transition
     CheckSafeAreaTransition();
+    // Use NavArea spawn attributes to pre-validate this map's start (only runs during the returning-player restriction phase)
+    CheckStartAreaByNav();
 
     float now = GetEngineTime();
 
@@ -5137,20 +5164,13 @@ void LoadOldPlayersFromFile()
 /**
  * Left4DHooks callback: a survivor tries to leave the safe area (Pre)
  *
- * While the returning-player faction restore restriction is active (IsOldPhaseRestrictionActive()), intercept every attempt to leave the safe area:
- *   1. warp the player (human or Bot) back to the starting safe room door
- *   2. show a black-and-white hint box: "More players are still connecting to the server, please wait~"
- *   3. return Plugin_Handled to block the leave event (the game's "left safe area" state is not set, so it can trigger again)
- *
- * [Maps with no safe area at the start]
- *   The start point of some third-party maps is not a safe area, or even hangs in midair (no floor to land on).
- *   On such maps "warp back to start" drops the player into the air over and over; he falls for the entire
- *   restoration phase, builds up extreme speed, and dies from the fall as soon as it ends.
- *   Therefore: if this callback fires again within WARP_RETRIGGER_WINDOW seconds after a warp,
- *   the map has no valid start point at all (warping back still immediately "leaves the safe area"),
- *   so stop intercepting for the rest of this map and let it through -- the faction restore itself is unaffected and continues as usual.
- *   The verdict is remembered until the map changes (g_bStartAreaUnsafe is only reset in OnMapStart), so
- *   later restore rounds on the same map never warp players again.
+ * Logic:
+ *   - whether the start is valid is determined entirely by NavArea spawn attributes (CheckStartAreaByNav);
+ *   - when valid, cache a teleport target: prefer the initial safe area with PLAYER_START + CHECKPOINT;
+ *   - when a survivor tries to leave, TeleportEntity directly to that NavArea center (velocity zeroed),
+ *     return Plugin_Handled; warp_to_start_area is no longer used to pick a position;
+ *   - while Nav validation is pending, return Handled and wait without teleporting to an unknown target;
+ *   - invalid start / missing Nav natives / timeout → MarkStartAreaUnsafe lifts restrictions and lets players through.
  *
  * After the restoration phase ends there is no intervention; Plugin_Continue is returned so the event flows normally
  * Coexists with xiaolinRM_aifortify's callback on the same event: this plugin intercepts first during the restore
@@ -5162,34 +5182,36 @@ public Action L4D_OnFirstSurvivorLeftSafeArea(int client)
     if (!IsOldPhaseRestrictionActive())
         return Plugin_Continue;
 
-    // Already determined that this map's start has no safe area: no more intercepting, let it through (faction restore continues)
+    // Only handle survivors (infected/spectators never trigger this callback; this is a second safeguard)
+    if (!client || !IsClientInGame(client) || GetClientTeam(client) != TEAM_SURVIVOR)
+        return Plugin_Continue;
+
+    // Validate the start from NavArea attributes first (returns immediately once decided)
+    CheckStartAreaByNav();
+
+    // Start invalid / missing natives / timeout: do not intercept, let it through
     if (g_bStartAreaUnsafe)
         return Plugin_Continue;
 
-    if (!client || !IsClientInGame(client))
-        return Plugin_Continue;
+    // Nav validation is still pending: block the leave event from being set, but do not teleport to an undetermined target yet
+    if (g_iStartAreaNavState == 0)
+        return Plugin_Handled;
 
-    // Only handle survivors (infected/spectators never trigger this callback; this is a second safeguard)
-    if (GetClientTeam(client) != TEAM_SURVIVOR)
-        return Plugin_Continue;
-
-    // ---- Start safe area probe ----
-    // Firing again shortly after a warp means the warp did not leave the player inside a "safe area"
-    float now = GetEngineTime();
-    if (g_bWarpedThisPhase && (now - g_fLastWarpTime) <= WARP_RETRIGGER_WINDOW)
+    // Defensive: state says valid but target is missing / teleport failed → treat as invalid and lift restrictions
+    if (g_iStartAreaNavState != 1 || g_hStartSafeNavArea == Address_Null)
     {
-        g_bStartAreaUnsafe = true;
-        DebugLog("[SafeArea] left the safe area again %.2f seconds after the warp → this map's start has no safe area, " ... "leaving will no longer be intercepted for the rest of this map (faction restore continues)",
-                 now - g_fLastWarpTime);
-        PrintToServer("[All_round_team_manager] Detected that this map's start point is not a valid safe area; players will no longer be blocked from leaving the start point on this map.");
+        MarkStartAreaUnsafe("Nav check: start safe-area teleport target is unavailable");
         return Plugin_Continue;
     }
 
-    // Warp back to the starting safe room (applies to both players and Bots)
-    WarpToStartArea(client);
+    if (!TeleportClientToStartSafeNav(client))
+    {
+        MarkStartAreaUnsafe("Nav check: unable to compute start safe-area teleport position");
+        return Plugin_Continue;
+    }
 
-    g_bWarpedThisPhase = true;
-    g_fLastWarpTime    = GetEngineTime();    // Use the time *after* the warp so the warp duration itself does not skew the check
+    DebugLog("[SafeArea] client=%d left the safe area → teleported back to NavArea start (PLAYER_START+CHECKPOINT preferred)",
+             client);
 
     // Show the black-and-white hint box
     TPrintHint(client, "Connecting");
@@ -5201,15 +5223,25 @@ public Action L4D_OnFirstSurvivorLeftSafeArea(int client)
 // ============================================================================
 // Safe area → non-safe area state detection (called every frame by OnGameFrame)
 //
-// Uses Left4DHooks' L4D_HasAnySurvivorLeftSafeArea() to read the engine state directly,
-// instead of relying on the OnFirstSurvivorLeftSafeArea_Post callback:
+// Uses Left4DHooks' L4D_HasAnySurvivorLeftSafeArea() to read the engine state:
 //   - the engine state only becomes true after survivors really leave the safe area;
 //     while Pre intercepts / warps back to the safe area it stays false, so no false hint;
 //   - on a new round / a same-map restart after a team wipe, the engine resets the state to false, so leaving again in the next round produces
 //     false → true once more; therefore no per-map reset of the "already hinted" flag is needed;
 //   - compare the state transition every frame and hint only once on false → true, so the same round never hints twice;
 //   - after a map change / plugin reload, sample the current value first to avoid a false hint at load time.
+//   - when the engine confirms survivors have left the safe area (including staying true after the first-frame sample,
+//     or a missed leave callback), lift returning-player restrictions immediately,
+//     so All_round_old_process_calm_time no longer keeps restricting operations.
 // ============================================================================
+void HandleOldPhaseAfterSafeAreaLeft()
+{
+    if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
+        return;
+
+    LiftOldPhaseRestrictions("Survivors have left the safe area; calm_time no longer applies");
+}
+
 void CheckSafeAreaTransition()
 {
     bool bLeft = L4D_HasAnySurvivorLeftSafeArea();
@@ -5219,11 +5251,17 @@ void CheckSafeAreaTransition()
     {
         g_bSafeAreaStateReady = true;
         g_bHasAnySurvivorLeftSafeArea = bLeft;
+        // First frame only samples; do not lift restrictions immediately, to avoid a transient loading state being misjudged;
+        // if bLeft is still true on the next frame, it falls through to the "state maintained" branch below and lifts restrictions.
         return;
     }
 
     if (bLeft == g_bHasAnySurvivorLeftSafeArea)
+    {
+        if (bLeft)
+            HandleOldPhaseAfterSafeAreaLeft();
         return;
+    }
 
     g_bHasAnySurvivorLeftSafeArea = bLeft;
 
@@ -5231,6 +5269,7 @@ void CheckSafeAreaTransition()
     {
         TPrintChatAll("PrefixHintSpace", "SurvivorLeft");
         DebugLog("[SafeArea] L4D_HasAnySurvivorLeftSafeArea() → true: survivors have left the safe area; all players notified");
+        HandleOldPhaseAfterSafeAreaLeft();
     }
     else
     {
@@ -5239,16 +5278,211 @@ void CheckSafeAreaTransition()
 }
 
 /**
- * Teleports a player back to the level start area
- * Temporarily removes the cheat flag from warp_to_start_area, executes it, then restores it immediately
- * to avoid requiring sv_cheats 1. Works for both human players and Bots
+ * Determine whether a TerrorNavArea is considered a safe area by the engine.
+ * The engine's SurvivorsInSafeArea only checks SPAWN_CHECKPOINT;
+ * SPAWN_PLAYER_START only marks the "round spawn point"; without CHECKPOINT it is not enough for the engine to consider it a safe area.
  */
-void WarpToStartArea(int client)
+bool IsNavAreaStartSafe(Address area)
 {
-    int flags = GetCommandFlags("warp_to_start_area");
-    SetCommandFlags("warp_to_start_area", flags & ~(FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY));
-    FakeClientCommand(client, "warp_to_start_area");
-    SetCommandFlags("warp_to_start_area", flags);
+    if (area == Address_Null)
+        return false;
+
+    return (L4D_GetNavArea_SpawnAttributes(area) & NAV_SPAWN_CHECKPOINT) != 0;
+}
+
+/** Whether it carries both PLAYER_START + CHECKPOINT; preferred as the start teleport target. */
+bool IsNavAreaCompleteStart(Address area)
+{
+    if (area == Address_Null)
+        return false;
+
+    int attrs = L4D_GetNavArea_SpawnAttributes(area);
+    return ((attrs & NAV_SPAWN_PLAYER_START) != 0) && ((attrs & NAV_SPAWN_CHECKPOINT) != 0);
+}
+
+/**
+ * Teleport a survivor to the validated start safe area (v1.0.19).
+ *
+ * warp_to_start_area is no longer used: that command picks a position through GetPlayerSpawnPosition(),
+ * where mode-specific positions / fallback paths may choose a NavArea with only PLAYER_START or no CHECKPOINT at all,
+ * causing "still considered outside the safe area after warping back" and repeated triggers.
+ *
+ * Here we use the validated NavArea center (preferring PLAYER_START+CHECKPOINT) and zero velocity:
+ *   - the teleport target is guaranteed to have CHECKPOINT, so it will not trigger the leave-safe-area event again;
+ *   - zeroing velocity avoids carrying fall/dash speed from outside the safe area.
+ */
+bool TeleportClientToStartSafeNav(int client)
+{
+    if (client < 1 || client > MaxClients || !IsClientInGame(client))
+        return false;
+    if (g_hStartSafeNavArea == Address_Null)
+        return false;
+
+    float pos[3];
+    L4D_GetNavAreaCenter(g_hStartSafeNavArea, pos);
+    pos[2] += START_AREA_NAV_Z_OFFSET;
+
+    float zeroVel[3] = { 0.0, 0.0, 0.0 };
+    TeleportEntity(client, pos, NULL_VECTOR, zeroVel);
+    return true;
+}
+
+/**
+ * Unified "start cannot be enforced as a safe area" marker: record reason, lift all returning-player restrictions, and stop further Nav checks.
+ * All invalid / missing-native / timeout cases go through here.
+ */
+void MarkStartAreaUnsafe(const char[] reason)
+{
+    if (g_bStartAreaUnsafe)
+        return;
+
+    g_bStartAreaUnsafe  = true;
+    g_iStartAreaNavState = 2;
+    PrintToServer("[All_round_team_manager] %s. Leaving the safe area will no longer be intercepted on this map; returning-player restrictions are lifted immediately.", reason);
+    DebugLog("[SafeArea] Start validation invalid: %s → stop intercepting and lift returning-player restrictions", reason);
+    LiftOldPhaseRestrictions("Start cannot be enforced as a safe area; calm_time no longer applies");
+}
+
+/**
+ * Validate the start using NavArea attributes and cache the teleport target (v1.0.19).
+ *
+ * The engine's SurvivorsInSafeArea only checks whether LastKnownArea has SPAWN_CHECKPOINT;
+ * SPAWN_PLAYER_START only marks the spawn point, so the teleport target must prefer
+ * the initial safe area that carries both "PLAYER_START + CHECKPOINT", avoiding areas with only PLAYER_START.
+ *
+ * Sequence:
+ *   1) Once Nav is ready (about 0.25 seconds after map start), scan the whole map once for PLAYER_START+CHECKPOINT:
+ *      - found → use it as the teleport target, state=1, stop checking;
+ *   2) Otherwise inspect living survivors' current areas:
+ *      - any survivor in a CHECKPOINT area → record that area (prefer one with PLAYER_START) as the target, state=1;
+ *      - all survivors have LastKnownArea and none is in a CHECKPOINT area, after 1.5 seconds settle → invalid;
+ *   3) readiness wait is at most 3 seconds; timeout, missing Nav natives, or no target → MarkStartAreaUnsafe lifts restrictions;
+ *   4) once state is 1/2 or g_bStartAreaUnsafe=true, no further checks are made.
+ */
+void CheckStartAreaByNav()
+{
+    if (g_iStartAreaNavState != 0)
+        return;
+    if (!IsOldPhaseRestrictionActive() || g_bStartAreaUnsafe)
+        return;
+    if (!g_bSafeAreaStateReady)
+        return;
+
+    float now = GetEngineTime();
+    if (now < g_fNextStartAreaNavCheck)
+        return;
+    g_fNextStartAreaNavCheck = now + START_AREA_NAV_CHECK_INTERVAL;
+
+    bool hasSpawnAttrs = GetFeatureStatus(FeatureType_Native, "L4D_GetNavArea_SpawnAttributes") == FeatureStatus_Available;
+    bool hasLastKnown  = GetFeatureStatus(FeatureType_Native, "L4D_GetLastKnownArea") == FeatureStatus_Available;
+    bool hasNearest    = GetFeatureStatus(FeatureType_Native, "L4D_GetNearestNavArea") == FeatureStatus_Available;
+    bool hasAllAreas   = GetFeatureStatus(FeatureType_Native, "L4D_GetAllNavAreas") == FeatureStatus_Available;
+    bool hasNavCenter  = GetFeatureStatus(FeatureType_Native, "L4D_GetNavAreaCenter") == FeatureStatus_Available;
+
+    if (!hasSpawnAttrs || !hasNavCenter || (!hasLastKnown && !hasNearest))
+    {
+        MarkStartAreaUnsafe("Left4DHooks is missing the NavArea natives required to locate the start safe area");
+        return;
+    }
+
+    // 1) Scan the whole map once for a PLAYER_START + CHECKPOINT initial safe area as the preferred teleport target
+    if (hasAllAreas && !g_bStartAreaGlobalNavChecked
+        && (now - g_fStartAreaNavMapStart) >= START_AREA_NAV_CHECK_INTERVAL)
+    {
+        ArrayList areas = new ArrayList();
+        L4D_GetAllNavAreas(areas);
+        if (areas.Length > 0)
+        {
+            g_bStartAreaGlobalNavChecked = true;
+            for (int i = 0; i < areas.Length; i++)
+            {
+                Address area = areas.Get(i);
+                if (!IsNavAreaCompleteStart(area))
+                    continue;
+                g_bStartAreaGlobalNavFound = true;
+                g_hStartSafeNavArea        = area;
+                break;
+            }
+        }
+        delete areas;
+
+        if (g_bStartAreaGlobalNavChecked)
+            DebugLog("[SafeArea] Nav check: whole-map PLAYER_START+CHECKPOINT initial safe area scan result=%d", g_bStartAreaGlobalNavFound);
+
+        if (g_bStartAreaGlobalNavFound)
+        {
+            g_iStartAreaNavState = 1;
+            DebugLog("[SafeArea] Nav check: start valid, teleport target=PLAYER_START+CHECKPOINT NavArea");
+            return;
+        }
+    }
+
+    // 2) Check living survivors' current LastKnownArea and record an available CHECKPOINT start area
+    int alive  = 0;
+    int known  = 0;
+    int inSafe = 0;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || GetClientTeam(i) != TEAM_SURVIVOR || !IsPlayerAlive(i))
+            continue;
+
+        alive++;
+
+        Address area = Address_Null;
+        if (hasLastKnown)
+            area = L4D_GetLastKnownArea(i);
+
+        if (area != Address_Null)
+        {
+            known++;
+        }
+        else if (hasNearest)
+        {
+            float pos[3];
+            GetClientAbsOrigin(i, pos);
+            area = L4D_GetNearestNavArea(pos, 300.0, false, false, false, TEAM_SURVIVOR);
+        }
+
+        if (IsNavAreaStartSafe(area))
+        {
+            inSafe++;
+            // Prefer complete PLAYER_START+CHECKPOINT; otherwise use the first CHECKPOINT area
+            if (g_hStartSafeNavArea == Address_Null || IsNavAreaCompleteStart(area))
+                g_hStartSafeNavArea = area;
+        }
+    }
+
+    if (alive == 0)
+    {
+        g_fStartAreaNavFirstAlive = 0.0;
+        if ((now - g_fStartAreaNavMapStart) >= START_AREA_NAV_MAX_WAIT)
+            MarkStartAreaUnsafe("Nav check timeout: no living survivor found after map start");
+        return;
+    }
+
+    if (g_fStartAreaNavFirstAlive <= 0.0)
+        g_fStartAreaNavFirstAlive = now;
+
+    if (inSafe > 0 && g_hStartSafeNavArea != Address_Null)
+    {
+        g_iStartAreaNavState = 1;
+        DebugLog("[SafeArea] Nav check: start valid (%d/%d living survivors are in a nav area with SPAWN_CHECKPOINT), teleport target=%s",
+                 inSafe, alive, IsNavAreaCompleteStart(g_hStartSafeNavArea) ? "PLAYER_START+CHECKPOINT" : "SPAWN_CHECKPOINT");
+        return;
+    }
+
+    // 3) All living survivors have LastKnownArea and none is in a CHECKPOINT start area: declare invalid after settle
+    if (hasLastKnown && known == alive && alive > 0
+        && (now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_SETTLE_TIME)
+    {
+        MarkStartAreaUnsafe("Nav check: living survivors are all outside a start safe area with SPAWN_CHECKPOINT");
+        return;
+    }
+
+    // 4) Readiness wait limit
+    if ((now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_MAX_WAIT)
+        MarkStartAreaUnsafe("Nav check timeout: unable to determine the start safe area");
 }
 
 // ==================== Bot Management Core ====================
@@ -7656,27 +7890,43 @@ public void TryBootstrapStartupSurvivorBots(int client, const char[] reason)
 }
 
 /**
- * calm_time reached: release the restrictions in effect during returning player faction restoration.
+ * Lift the restrictions in effect during returning-player faction restoration (enter calm state).
+ * Call sites:
+ *   1) calm_time reached (EnterOldPhaseCalm)
+ *   2) survivors have truly left the safe area (engine state confirmed / start has no safe area)
+ * Both unlock team changes, idle, sm commands and leaving the safe area, and release deferred new players.
  * Placeholder Bots are NOT cleared here and the handling phase is NOT ended;
  * placeholder Bot cleanup is still performed by FinishOldPhase at check_time as usual.
  */
+void LiftOldPhaseRestrictions(const char[] reason)
+{
+    if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
+        return;
+
+    g_bOldPhaseCalm     = true;
+    g_bCommandsDisabled = false;
+
+    DebugLog("[OldPhase] %s: released team change, idle, sm command and safe-area leaving restrictions (still waiting for remaining returning players, check limit=%d seconds)",
+             reason, g_iCvars[Cvar_OldProcessCheckTime]);
+    PrintToServer("[All_round_team_manager] %s: returning-player handling restrictions released (still waiting for remaining returning players, check limit=%d seconds)",
+                  reason, g_iCvars[Cvar_OldProcessCheckTime]);
+
+    ReleaseDeferredAssignments();
+}
+
 void EnterOldPhaseCalm()
 {
     if (g_iOldPhaseState == OLD_PHASE_OFF || g_bOldPhaseCalm)
         return;
 
-    g_bOldPhaseCalm    = true;
-    g_bCommandsDisabled = false;
-
-    DebugLog("[OldPhase] calm_time=%d reached; unlocking team changes, idle, sm commands and safe-area leaving (still waiting for remaining returning players, check limit=%d seconds)",
-             g_iCvars[Cvar_OldProcessCalmTime], g_iCvars[Cvar_OldProcessCheckTime]);
-
-    ReleaseDeferredAssignments();
+    char reason[96];
+    FormatEx(reason, sizeof reason, "calm_time=%d seconds reached", g_iCvars[Cvar_OldProcessCalmTime]);
+    LiftOldPhaseRestrictions(reason);
 }
 
 /**
  * Release new players who joined during the returning-player handling phase and had their assignment deferred.
- * Called once when calm_time is reached and once by FinishOldPhase; repeated calls are safe.
+ * Called once when calm_time is reached, once when survivors leave the safe area, and once by FinishOldPhase; repeated calls are safe.
  */
 void ReleaseDeferredAssignments()
 {

@@ -13,7 +13,7 @@
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.15**
+当前版本：**1.0.19**
 
 ## 支持环境
 
@@ -46,12 +46,33 @@
 - 生还者 / 感染者 / 旁观者人数控制与 `All_round_server_max_players` 总人数上限自动修正；
 - `sm_away` / `sm_join` / `sm_join2` / `sm_join3` / `sm_timer` 指令与 `jointeam` 拦截；
 - Bot 数量动态管理、创建 / 复活 / 踢出 Bot，以及按槽位或平均主武器质量分配装备；
-- 老玩家跨地图阵营记录与恢复（SteamID / IP），支持过关与换图两种场景；
+- 老玩家跨地图阵营记录与恢复（SteamID / IP），支持过关与换图两种场景；恢复阶段基于 NavArea 的 `SPAWN_CHECKPOINT` / `SPAWN_PLAYER_START` 属性判定起点安全区，离开时直接传送到已校验的 `PLAYER_START + CHECKPOINT` NavArea，起点无效或生还者已离开时立即解除限制；
 - **首次进服旁观视角**：首次被放到旁观者的玩家按开场时序设置一次性 ROAMING 视角——有存活生还者时跟随目标；无存活生还者时清除引擎强制观察状态并传送到生还者出生点（优先通用 `info_survivor_position`，按 `GameMode` 与导航 checkpoint 区域筛选，再回退 `info_player_start`）；普通闲置（2→1）不触发；
 - **开局无生还者补 Bot**：首位真人完全连接时/初始旁观视角前，若场上没有生还者，则调用 `SpawnCheck` 补建 Bot；不看 `All_round_automatic_faction`，不做模式检测，首位玩家最终进入旁观者/感染者/生还者均可触发；**绝不在关卡过渡或引擎恢复上一关 Bot 期间调用**，老玩家阶段仍由原有流程补 Bot；每图最多一次，受 `All_round_auto_faction_enable` 总开关约束；
 - **过关闲置者自动闲置**：记录为闲置者的老玩家在引擎恢复生还者后，由插件自动执行闲置转换；
 - AFK 自动移旁观、AFK 超时踢出（管理员免疫 / 包含管理员可配置）；
 - 诊断命令：`sm_collstate`（始终输出）与 `sm_afk_state`（受 `All_round_debug_log` 控制）。
+
+### 老玩家恢复期间的安全区判定与离开拦截（v1.0.19 修复）
+
+**修复的 BUG**
+
+- 现象：`All_round_old_process_calm_time=45` 时，仍有老玩家未连接完成，但生还者已经可以离开安全区；离开后又无法 `go_away_from_keyboard`（`jointeam` / `sm_join*` 等也仍被禁用）。
+- 原因 1：旧实现只靠“传送后 0.5 秒内再次触发离开”的**全局频率判断**坏起点。多个生还者/人机先后离开时，正常地图会被误判为“起点无安全区”，于是停止拦截离开；但 `IsOldPhaseRestrictionActive()` 仍为 true，`go_away_from_keyboard`、`jointeam`、sm 指令仍被禁用，直到 `calm_time` 到点或 `check_time` 结束老玩家阶段。
+- 原因 2：引擎 `L4D_HasAnySurvivorLeftSafeArea()` 只被用于聊天提示，没有在“生还者真的离开安全区 / 起点无效”时解除老玩家限制；首帧采样也不会处理。
+- 原因 3：旧传送调用 `warp_to_start_area`；其底层 `GetPlayerSpawnPosition()` 对模式专属位置/回退路径不校验 `SPAWN_CHECKPOINT`，可能把生还者传到只有 `PLAYER_START` 或非 CHECKPOINT 的 NavArea。传回后引擎仍算作离开安全区，回调再次触发，形成每帧/高频的无意义传送。
+
+**新方法（v1.0.19）**
+
+- 引擎 `SurvivorsInSafeArea` 只看存活生还者的 `LastKnownArea` 是否带 `SPAWN_CHECKPOINT`；`SPAWN_PLAYER_START` 只标识“回合出生点”，单独存在不算安全区。插件直接按同一份 Nav 属性校验起点：
+  1. Nav 就绪后一次性扫描全图，优先缓存同时带 `PLAYER_START + CHECKPOINT` 的初始安全区作为传送目标；
+  2. 地图没有该组合时，用存活生还者出生时确认过的 `SPAWN_CHECKPOINT` 起点区作为目标；
+  3. 起点无效、缺少 Nav 原生或等待超过 3 秒 → 直接判定无法作为安全区拦截，立即解除全部老玩家限制并放行。
+- 生还者试图离开安全区时，直接 `TeleportEntity` 到已缓存 NavArea 的中心（Z +18，速度清零），返回 `Plugin_Handled`；不再调用 `warp_to_start_area`，不会传到只有 `PLAYER_START` 的 NavArea。
+- Nav 判定尚未完成时只返回 `Plugin_Handled` 等待，不传送到未确定目标；目标确定后下一次回调再传送。
+- 判定起点无效，或引擎确认生还者已离开安全区时，立即调用 `LiftOldPhaseRestrictions()`：`calm_time` 不再限制 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等操作；老玩家阶段本身继续等待/恢复，直到全部完成或 `check_time`。
+- 旧的“按传送频率判断坏起点”兜底已完整移除：删除 `WARP_RETRIGGER_*`、`g_bWarpedThisPhase`、`g_fLastWarpTime`、各客户端传送时刻/重试数组、`WarpToStartArea()`、`rapidRetrigger` 判定等；只保留“引擎确认已离开 → 解除限制”的安全阀。
+- 混合出生点：如果部分出生点不在安全区，引擎仍会为安全区外的生还者触发离开回调，插件将其拉回已校验的 `CHECKPOINT` 起点区；目标不可用时直接解禁。
 
 ## 控制台变量
 
@@ -66,7 +87,7 @@
 | `All_round_auto_faction_enable` | `1` | 自动阵营处理总开关（0：进服拦截 / 老玩家处置 / 新玩家分配均不运行，玩家阵营交由游戏本身处理 \| 1：启用）；对抗和药役也适配，可防止连接更快的玩家抢位 |
 | `All_round_automatic_faction` | `1` | 新玩家处置模块：为进服玩家分配阵营的策略（0：不分配（进服玩家保持旁观者） \| 1：生还者优先 \| 2：感染者优先 \| 3：平均（人少的一方优先）） |
 | `All_round_old_process_check_time` | `120` | 老玩家处置阶段最多持续多少秒（到点后仍未完成处置的老玩家转新玩家流程） |
-| `All_round_old_process_calm_time` | `45` | 老玩家处置阶段达到多少秒后，解禁阵营变更、闲置、sm 指令与离开安全区 |
+| `All_round_old_process_calm_time` | `45` | 老玩家处置阶段达到多少秒后，解禁阵营变更、闲置、sm 指令与离开安全区；若生还者已先离开安全区 / 起点不是有效安全区，则立即解禁，不再等待此时间 |
 | `All_round_old_player_match_mode` | `1` | 根据什么记录老玩家的阵营（1：Steamid \| 2：IP（适用于盗版服务器） \| 0：关闭） |
 | `All_round_give_slot0` | `0` | 主武器给什么：0：不给 \| 131071：所有 \| 7：微冲 \| 1560：霰弹 \| 30720：狙击 \| 31：Tier1 \| 32736：Tier2 \| 98304：M60/榴弹发射器 |
 | `All_round_give_slot1` | `0` | 副武器给什么：0：不给 \| 131071：所有（如果选中了近战且该近战在当前地图上未解锁，则会随机给一把） |
@@ -125,6 +146,10 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 - 首次旁观视角：有存活生还者时应跟随目标；无存活生还者时应传送到真实生还者出生点（`info_survivor_position`）且不落到 `(-64, 0, 0)`，`move` 不为 `2`；普通闲置（2→1）不应触发首次视角；
 - 开局无生还者补 Bot：首图首位玩家旁观或直接进入感染者时，应看到 `[StartupBots]` 与 `[SpawnCheck]` 补出 4 个生还者 Bot；初始视角有 Bot 时应跟随 Bot；过关/老玩家阶段应看到 `[StartupBots] 跳过`，不会提前补 Bot；
 - 无 `info_survivor_position` 的地图：应回退 `info_player_start`；两者都没有时保持当前位置 ROAMING；
+- 安全区判定与传送（v1.0.19）：正常地图应出现一次 `[SafeArea] Nav 校验：全图 PLAYER_START+CHECKPOINT 初始安全区扫描结果=1` 或 `起点有效（...）`；离开安全区时应只出现 `已传送回 NavArea 起点（PLAYER_START+CHECKPOINT 优先）`，不会反复刷传送日志；
+- 坏起点 / 缺 Nav 原生 / 等待超时：不应有 `warp_to_start_area` 传送；应出现 `MarkStartAreaUnsafe` 对应提示并立即解除老玩家限制；
+- `All_round_old_process_calm_time=45` 场景：老玩家尚未完成但生还者已离开安全区或起点无效时，`go_away_from_keyboard`、`jointeam`、`sm_join*` 应立即可用，不再等到 45/120 秒；
+- 混合出生点：引擎触发离开回调后，安全区外生还者被传送回已校验的 CHECKPOINT 起点区；目标不可用时直接解禁；
 - 过关闲置者：上一关为闲置者（绑定 Bot）的老玩家，下一关引擎恢复生还者后应自动回到闲置者；
 - 慢恢复老玩家：过关后延迟恢复/连接的老玩家应持续重试并最终完成，不会一直卡在旁观者；
 - 进服自动分配、人数上限、踢 Bot 后角色整理、AFK 计时，以及 `sm_join*` / `sm_away` 行为；
@@ -149,6 +174,10 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.19**：修复老玩家恢复期间的安全区判定与离开拦截：改用 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 校验起点，离开时直接传送到已校验的 `PLAYER_START+CHECKPOINT` NavArea（速度清零），起点无效/已离开时立即解除 `calm_time` 等老玩家限制；完整移除按传送频率判断坏起点的旧兜底与 `warp_to_start_area` 传送；
+- **1.0.18**：安全区归属改为只看 `SPAWN_CHECKPOINT`；全图 `PLAYER_START+CHECKPOINT` 一次性扫描 + 有界等待（3 秒），避免长期轮询；
+- **1.0.17**：引入 NavArea 属性预校验起点，支持无 `PLAYER_START` 标记但出生在 CHECKPOINT 区的地图；
+- **1.0.16**：修复“可离开安全区但无法闲置”：新增 `LiftOldPhaseRestrictions()`，生还者真正离开安全区时立即解除老玩家限制；修复多客户端触发导致的坏起点误判；
 - **1.0.15**：新增“开局无生还者补 Bot”：`player_connect_full` 与初始旁观视角前调用 `SpawnCheck`；最高原则为关卡过渡/引擎恢复上一关 Bot 期间绝不调用；不依赖 `All_round_automatic_faction`、不做模式检测；每图仅一次；
 - **1.0.14**：修复无生还者兜底出生点选择：优先通用 `info_survivor_position`（`GameMode` + 导航 checkpoint 过滤，不读取 targetname），再回退 `info_player_start`；
 - **1.0.13**：日志与注释全面清理；补齐 Windows 字节签名（`StopObserverMode`、`UnlockPlayer`、`OnEndChangeLevel`、`JoinNewPlayer`）；修正过关闲置者自动闲置、待闲置重试定时器、过关未恢复重试等 4 处逻辑缺陷；
