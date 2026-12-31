@@ -1751,7 +1751,8 @@ public void OnConfigsExecuted()
 
 /**
  * 地图完成、即将保存安全屋实体时调用（换图前最后一个可靠的记录时机）
- * 此时玩家仍在服务器中，可以正确记录所有玩家的阵营（包括闲置者）
+ * 此时玩家通常仍在服务器中，可以记录所有玩家的阵营（包括闲置者）；
+ * 本地主机/换图瞬间若客户端短暂不在游戏内，CapturePlayersToMap 会回退已缓存标识符。
  *
  * 这里同时是判定"过关场景"最可靠的时机：
  *   本 forward 只在"地图已完成、游戏正在保存实体"时触发，
@@ -1783,6 +1784,8 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     g_hCoopPlayers = new StringMap();
     CapturePlayersToMap(g_hCoopPlayers, "OnSavingEntities");
 
+    // 正常 OnSavingEntities 都带有效 info_changelevel；即使实体异常取不到，
+    // 只要 coop 抓到玩家也保留过关场景（沿用原行为）。
     if (g_hCoopPlayers.Size > 0)
     {
         g_bIsCampaignTransition = true;
@@ -4995,8 +4998,9 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     dst.Clear();
 
-    // OnSavingEntities 阶段引擎客户端仍然有效；changelevel 命令尚未真正执行，玩家仍在线；
-    // 这两个阶段可以安全刷新缓存（含闲置者状态），其余关图阶段实体可能已失效，只读缓存。
+    // OnSavingEntities / changelevel command 阶段通常可查询引擎客户端并刷新缓存（含闲置者状态）；
+    // 本地 listen server/换图瞬间可能短暂 IsClientInGame=false，此时使用已缓存标识符；
+    // 其余关图阶段实体可能已失效，只读缓存。
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
@@ -5008,7 +5012,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        // 安全阶段（OnSavingEntities）才访问引擎客户端；关图阶段完全不碰客户端实体
+        // 安全阶段（OnSavingEntities / changelevel command）才访问引擎客户端；关图阶段完全不碰客户端实体
         if (safeToQuery)
         {
             // 只处理仍在连接的真人；真正断开时 OnClientDisconnect 已清缓存
@@ -5081,7 +5085,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 /**
  * 合并 coop / unify 两张表并落盘。
  *
- * ① coop 非空：过关场景
+ * ① coop 非空：记录合并取 coop∩unify
  *      - coop 与 unify 的交集才是最终表（中途退出的玩家被剔除）
  *      - unify 有而 coop 无的玩家忽略（下一关按新玩家）
  *      - 阵营值以 coop 为准（保留“闲置过关”状态）

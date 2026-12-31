@@ -1751,7 +1751,8 @@ public void OnConfigsExecuted()
 
 /**
  * Called when the map is completed and the safe-room entities are about to be saved (last reliable record point before a map change)
- * The players are still on the server now, so every player's team (idlers included) can be recorded correctly
+ * Players are usually still on the server now, so every player's team (idlers included) can be recorded;
+ * if a local host/listen-server client is briefly not in game during the transition, CapturePlayersToMap falls back to the cached identifier.
  *
  * This is also the most reliable moment to decide the "chapter-end scenario":
  *   this forward only fires when "the map is completed and the game is saving entities",
@@ -1783,6 +1784,8 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     g_hCoopPlayers = new StringMap();
     CapturePlayersToMap(g_hCoopPlayers, "OnSavingEntities");
 
+    // Normally OnSavingEntities always carries a valid info_changelevel; even if the entity is unexpectedly unavailable,
+    // keep the chapter-end scenario as long as coop captured players (preserves the previous behavior).
     if (g_hCoopPlayers.Size > 0)
     {
         g_bIsCampaignTransition = true;
@@ -4995,8 +4998,9 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     dst.Clear();
 
-    // Engine clients are still valid during OnSavingEntities; the changelevel command has not actually run yet, so players are still online;
-    // the cache (including idle state) can be safely refreshed in both phases; in the other map-shutdown phases entities may already be invalid, so only read the cache.
+    // Engine clients can usually be queried during OnSavingEntities / changelevel command to refresh the cache (including idle state);
+    // a local listen server may briefly report IsClientInGame=false during the transition, in which case the cached identifier is used;
+    // in the other map-shutdown phases entities may already be invalid, so only read the cache.
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
@@ -5008,7 +5012,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        // Only touch engine clients in the safe phase (OnSavingEntities); never touch client entities during map shutdown
+        // Only touch engine clients in the safe phase (OnSavingEntities / changelevel command); never touch client entities during map shutdown
         if (safeToQuery)
         {
             // Only handle real players still connected; genuinely disconnected slots were already cleared by OnClientDisconnect
@@ -5081,7 +5085,7 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
 /**
  * Merge the coop / unify tables and write them to disk.
  *
- * 1) coop non-empty: chapter-end scenario
+ * 1) coop non-empty: merge records as coop∩unify
  *      - only the intersection of coop and unify is the final table (players who quit midway are dropped)
  *      - players present in unify but not in coop are ignored (treated as new players on the next chapter)
  *      - faction values come from coop (preserves the "idle at chapter end" state)
