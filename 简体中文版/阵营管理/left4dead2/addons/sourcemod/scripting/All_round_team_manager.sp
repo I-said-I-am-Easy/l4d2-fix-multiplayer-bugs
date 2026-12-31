@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.20
+// 插件版本：1.0.21
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.20"
+#define PLUGIN_VERSION           "1.0.21"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -1764,14 +1764,17 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     DebugLog("[Scenario] === OnSavingEntities 进入 === info_changelevel=%d 有效=%d",
              info_changelevel, IsValidEntity(info_changelevel));
 
+    bool hasChangelevel = IsValidEntity(info_changelevel);
+
     // 标记本次为过关场景，OnMapStart 会把它转存到 g_bRestoreSkipSpawnCheck
-    if (IsValidEntity(info_changelevel))
+    if (hasChangelevel)
     {
         g_bIsCampaignTransition = true;
         DebugLog("[Scenario] 检测到过关（info_changelevel 实体=%d），本次按过关场景处理", info_changelevel);
     }
     else
     {
+        g_bIsCampaignTransition = false;
         DebugLog("[Scenario] OnSavingEntities 触发但 info_changelevel 无效（=%d），按换图场景处理", info_changelevel);
     }
 
@@ -1780,16 +1783,21 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     g_hCoopPlayers = new StringMap();
     CapturePlayersToMap(g_hCoopPlayers, "OnSavingEntities");
 
-    // 是否按过关处理，以 coop 表是否为空为准（见最终合并逻辑）
     if (g_hCoopPlayers.Size > 0)
     {
         g_bIsCampaignTransition = true;
         DebugLog("[Scenario] coop 表已抓取，共 %d 名玩家；等待地图关闭前抓取 unify 表", g_hCoopPlayers.Size);
     }
+    else if (hasChangelevel)
+    {
+        // info_changelevel 有效已经证明是关卡完成；coop 为空只说明此刻没抓到真人玩家，
+        // 不能反过来把过关降级成换图。后续 changelevel 阶段会用 unify 兜底记录玩家。
+        DebugLog("[Scenario] coop 表为空（OnSavingEntities 时未抓到真人玩家）；保留过关场景标记，等待 changelevel/unify 兜底");
+    }
     else
     {
         g_bIsCampaignTransition = false;
-        DebugLog("[Scenario] coop 表为空（本图结束时没有玩家在线），按换图场景处理");
+        DebugLog("[Scenario] coop 表为空且 info_changelevel 无效，按换图场景处理");
     }
 
     return Plugin_Continue;
@@ -1873,6 +1881,16 @@ public void OnClientAuthorized(int client, const char[] auth)
     // 缓存 identifier，供地图关闭时 unify 抓取使用
     g_sCachedIdentifier[client][0] = '\0';
     g_bCachedValid[client]         = GetPlayerIdentifier(client, g_sCachedIdentifier[client], sizeof(g_sCachedIdentifier[]));
+    if (g_bCachedValid[client])
+    {
+        DebugLog("[Auth] client=%d 标识符缓存成功：%s（match_mode=%d，auth=%s）",
+                 client, g_sCachedIdentifier[client], g_iCvars[Cvar_OldPlayerMatchMode], auth);
+    }
+    else
+    {
+        DebugLog("[Auth] client=%d 标识符缓存失败（match_mode=%d，auth=%s）",
+                 client, g_iCvars[Cvar_OldPlayerMatchMode], auth);
+    }
 
     int recordedTeam               = GetRecordedTeam(client);
     if (recordedTeam == 0)
@@ -2053,6 +2071,12 @@ public Action Timer_ClearOldPlayerMark(Handle timer, DataPack pack)
  */
 public void OnClientDisconnect(int client)
 {
+    if (!IsFakeClient(client))
+    {
+        DebugLog("[断开] client=%d 标识符=%s（地图切换中=%d，过关标记=%d，老玩家阶段=%d）",
+                 client, g_sCachedIdentifier[client], g_bMapTransition, g_bIsCampaignTransition, g_iOldPhaseState);
+    }
+
     g_bCachedValid[client] = false;
 
     // 清空该玩家（含该 slot）的全部记录：所有标记位、g_bBlockedOnce、
@@ -4833,6 +4857,38 @@ Action Timer_AutoAssignFaction(Handle timer, int userid)
 // ==================== 换图阵营保留系统 ====================
 
 /**
+ * 是否为可用于匹配的 Steam2 标识符
+ * 过滤 PENDING / LAN / BOT 等非唯一占位值，避免把它们当 SteamID 记录。
+ */
+bool IsUsableSteamIdentifier(const char[] identifier)
+{
+    if (identifier[0] == '\0')
+        return false;
+    if (StrEqual(identifier, "STEAM_ID_PENDING", false)
+        || StrEqual(identifier, "STEAM_ID_LAN", false)
+        || StrEqual(identifier, "BOT", false))
+        return false;
+    return strncmp(identifier, "STEAM_", 6) == 0;
+}
+
+/**
+ * 获取玩家 Steam2 标识符
+ * 先按默认 validate=true 获取；失败时再用 validate=false 取一次并过滤占位值，
+ * 避免本地主机/认证校验瞬时未就绪时直接判定“取不到 SteamID”。
+ */
+bool GetSteamIdentifier(int client, char[] identifier, int maxlen)
+{
+    if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen)
+        && IsUsableSteamIdentifier(identifier))
+        return true;
+    if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen, false)
+        && IsUsableSteamIdentifier(identifier))
+        return true;
+    identifier[0] = '\0';
+    return false;
+}
+
+/**
  * 获取玩家的标识符（用于老玩家匹配）
  * 根据 Cvar_OldPlayerMatchMode 返回 steamId 或 IP
  * @param client 玩家客户端索引
@@ -4876,14 +4932,14 @@ bool GetPlayerIdentifier(int client, char[] identifier, int maxlen)
             return true;
         }
         // IP 获取失败时，回退到 steamId（如果可用）
-        if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen))
+        if (GetSteamIdentifier(client, identifier, maxlen))
             return true;
         return false;
     }
     else if (mode == 1)
     {
         // 使用 steamId 匹配
-        return GetClientAuthId(client, AuthId_Steam2, identifier, maxlen);
+        return GetSteamIdentifier(client, identifier, maxlen);
     }
     return false;
 }
@@ -4944,20 +5000,52 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
+    int realConnected = 0;
+    int inGameReal    = 0;
+    int cacheFallback = 0;
+    int idFailed      = 0;
+    int noIdentifier  = 0;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         // 安全阶段（OnSavingEntities）才访问引擎客户端；关图阶段完全不碰客户端实体
         if (safeToQuery)
         {
-            if (!IsClientInGame(i) || IsFakeClient(i))
+            // 只处理仍在连接的真人；真正断开时 OnClientDisconnect 已清缓存
+            if (!IsClientConnected(i) || IsFakeClient(i))
                 continue;
 
-            char id[64];
-            if (GetPlayerIdentifier(i, id, sizeof(id)))
+            realConnected++;
+
+            if (IsClientInGame(i))
             {
-                strcopy(g_sCachedIdentifier[i], sizeof(g_sCachedIdentifier[]), id);
-                g_iCachedFaction[i] = GetRealFaction(i);
-                g_bCachedValid[i]   = true;
+                inGameReal++;
+                char id[64];
+                if (GetPlayerIdentifier(i, id, sizeof(id)))
+                {
+                    strcopy(g_sCachedIdentifier[i], sizeof(g_sCachedIdentifier[]), id);
+                    g_iCachedFaction[i] = GetRealFaction(i);
+                    g_bCachedValid[i]   = true;
+                }
+                else
+                {
+                    idFailed++;
+                    DebugLog("[Unify] %s: client=%d 在游戏内但标识符获取失败（cachedValid=%d）",
+                             reason, i, g_bCachedValid[i]);
+                }
+            }
+            else if (g_bCachedValid[i] && g_sCachedIdentifier[i][0] != '\0')
+            {
+                // 本地 listen server / 换图瞬间可能短暂 IsClientInGame=false，但玩家仍连接且已有缓存
+                cacheFallback++;
+                DebugLog("[Unify] %s: client=%d 仍连接但不在游戏内，回退使用缓存标识符=%s team=%d",
+                         reason, i, g_sCachedIdentifier[i], g_iCachedFaction[i]);
+            }
+            else
+            {
+                noIdentifier++;
+                DebugLog("[Unify] %s: client=%d 仍连接但不在游戏内且无缓存标识符，跳过", reason, i);
+                continue;
             }
         }
 
@@ -4982,6 +5070,12 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
         dst.SetValue(g_sCachedIdentifier[i], team);
         DebugLog("[Unify] %s: client=%d %s team=%d", reason, i, g_sCachedIdentifier[i], team);
     }
+
+    if (safeToQuery)
+    {
+        DebugLog("[Unify] %s: 抓取完成 %d 人（连接真人=%d 游戏内=%d 缓存回退=%d 标识符失败=%d 无标识=%d）",
+                 reason, dst.Size, realConnected, inGameReal, cacheFallback, idFailed, noIdentifier);
+    }
 }
 
 /**
@@ -4991,8 +5085,8 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
  *      - coop 与 unify 的交集才是最终表（中途退出的玩家被剔除）
  *      - unify 有而 coop 无的玩家忽略（下一关按新玩家）
  *      - 阵营值以 coop 为准（保留“闲置过关”状态）
- * ② coop 为空：换图/非过关场景
- *      - 直接使用 unify 作为最终表
+ * ② coop 为空：直接使用 unify 作为最终表
+ *      - 若本次是过关（info_changelevel 有效），仍保留过关场景标记，避免被降级成换图
  */
 void FinalizePlayerTables(const char[] reason)
 {
@@ -5004,8 +5098,13 @@ void FinalizePlayerTables(const char[] reason)
     g_hUnifyPlayers = new StringMap();
     CapturePlayersToMap(g_hUnifyPlayers, reason);
 
-    bool isCoop             = (g_hCoopPlayers != null && g_hCoopPlayers.Size > 0);
-    g_bIsCampaignTransition = isCoop;
+    int  coopSize           = (g_hCoopPlayers != null) ? g_hCoopPlayers.Size : 0;
+    bool isCoop             = (coopSize > 0);
+    // 过关信号以 OnSavingEntities 的 info_changelevel 为准；coop 只决定记录合并来源。
+    // 若 OnSavingEntities 时没抓到人（本地主机/认证瞬时问题），但 changelevel 阶段 unify 抓到人，
+    // 仍按过关处理，避免把已经记录到的玩家按“换图”路径处理。
+    bool campaignTransition = g_bIsCampaignTransition || isCoop;
+    g_bIsCampaignTransition = campaignTransition;
 
     if (g_hOldPlayerTeams == null)
         g_hOldPlayerTeams = new StringMap();
@@ -5062,7 +5161,7 @@ void FinalizePlayerTables(const char[] reason)
         delete snap;
 
         DebugLog("[Unify] 过关场景：coop=%d unify=%d 保留=%d 剔除=%d",
-                 g_hCoopPlayers.Size, g_hUnifyPlayers.Size, kept, dropped);
+                 coopSize, g_hUnifyPlayers.Size, kept, dropped);
     }
     else
     {
@@ -5075,12 +5174,14 @@ void FinalizePlayerTables(const char[] reason)
         }
         delete snap;
 
-        DebugLog("[Unify] 换图/非过关场景：直接使用 unify=%d 名玩家", g_hUnifyPlayers.Size);
+        DebugLog("[Unify] %s：直接使用 unify=%d 名玩家（coop=%d，过关信号=%d）",
+                 campaignTransition ? "过关场景（coop 为空，使用 unify 兜底）" : "换图/非过关场景",
+                 g_hUnifyPlayers.Size, coopSize, campaignTransition);
     }
 
     SaveOldPlayersToFile();
 
-    DebugLog("[Unify] 最终写入 %d 名老玩家（场景=%s）", g_hOldPlayerTeams.Size, isCoop ? "过关" : "换图/非过关");
+    DebugLog("[Unify] 最终写入 %d 名老玩家（场景=%s）", g_hOldPlayerTeams.Size, campaignTransition ? "过关" : "换图/非过关");
 }
 
 /**

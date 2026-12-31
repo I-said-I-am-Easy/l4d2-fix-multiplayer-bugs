@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.20
+// Plugin version: 1.0.21
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.20"
+#define PLUGIN_VERSION           "1.0.21"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -1764,14 +1764,17 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     DebugLog("[Scenario] === OnSavingEntities entered === info_changelevel=%d valid=%d",
              info_changelevel, IsValidEntity(info_changelevel));
 
+    bool hasChangelevel = IsValidEntity(info_changelevel);
+
     // Flag this as a chapter-end scenario; OnMapStart transfers it to g_bRestoreSkipSpawnCheck
-    if (IsValidEntity(info_changelevel))
+    if (hasChangelevel)
     {
         g_bIsCampaignTransition = true;
         DebugLog("[Scenario] chapter end detected (info_changelevel entity=%d); handling this one as a chapter end", info_changelevel);
     }
     else
     {
+        g_bIsCampaignTransition = false;
         DebugLog("[Scenario] OnSavingEntities fired but info_changelevel is invalid (=%d); handling this as a map change", info_changelevel);
     }
 
@@ -1780,16 +1783,21 @@ public Action L4D2_OnSavingEntities(int info_changelevel)
     g_hCoopPlayers = new StringMap();
     CapturePlayersToMap(g_hCoopPlayers, "OnSavingEntities");
 
-    // Whether to treat it as a chapter end depends on whether the coop table is empty (see the final merge logic)
     if (g_hCoopPlayers.Size > 0)
     {
         g_bIsCampaignTransition = true;
         DebugLog("[Scenario] coop table captured with %d players; waiting to capture the unify table before the map closes", g_hCoopPlayers.Size);
     }
+    else if (hasChangelevel)
+    {
+        // A valid info_changelevel already proves the chapter completed; an empty coop table only means no real players
+        // were captured at this instant and must not downgrade a chapter end into a map change; changelevel/unify will fall back.
+        DebugLog("[Scenario] coop table is empty (no real players captured at OnSavingEntities); keeping chapter-end scenario flag and waiting for changelevel/unify fallback");
+    }
     else
     {
         g_bIsCampaignTransition = false;
-        DebugLog("[Scenario] coop table is empty (no players online when this map ended), treating it as a map change scenario");
+        DebugLog("[Scenario] coop table is empty and info_changelevel is invalid, treating it as a map change scenario");
     }
 
     return Plugin_Continue;
@@ -1873,6 +1881,16 @@ public void OnClientAuthorized(int client, const char[] auth)
     // Cache the identifier for unify capture when the map closes
     g_sCachedIdentifier[client][0] = '\0';
     g_bCachedValid[client]         = GetPlayerIdentifier(client, g_sCachedIdentifier[client], sizeof(g_sCachedIdentifier[]));
+    if (g_bCachedValid[client])
+    {
+        DebugLog("[Auth] client=%d identifier cached: %s (match_mode=%d, auth=%s)",
+                 client, g_sCachedIdentifier[client], g_iCvars[Cvar_OldPlayerMatchMode], auth);
+    }
+    else
+    {
+        DebugLog("[Auth] client=%d failed to cache identifier (match_mode=%d, auth=%s)",
+                 client, g_iCvars[Cvar_OldPlayerMatchMode], auth);
+    }
 
     int recordedTeam               = GetRecordedTeam(client);
     if (recordedTeam == 0)
@@ -2053,6 +2071,12 @@ public Action Timer_ClearOldPlayerMark(Handle timer, DataPack pack)
  */
 public void OnClientDisconnect(int client)
 {
+    if (!IsFakeClient(client))
+    {
+        DebugLog("[Disconnect] client=%d identifier=%s (map transition=%d, chapter-end flag=%d, old-player phase=%d)",
+                 client, g_sCachedIdentifier[client], g_bMapTransition, g_bIsCampaignTransition, g_iOldPhaseState);
+    }
+
     g_bCachedValid[client] = false;
 
     // Clear all records for this player (including the slot): every flag bit, g_bBlockedOnce,
@@ -4833,6 +4857,38 @@ Action Timer_AutoAssignFaction(Handle timer, int userid)
 // ==================== Faction retention system across map changes ====================
 
 /**
+ * Whether this is a usable Steam2 identifier for matching.
+ * Filters non-unique placeholders such as PENDING / LAN / BOT so they are never recorded as SteamIDs.
+ */
+bool IsUsableSteamIdentifier(const char[] identifier)
+{
+    if (identifier[0] == '\0')
+        return false;
+    if (StrEqual(identifier, "STEAM_ID_PENDING", false)
+        || StrEqual(identifier, "STEAM_ID_LAN", false)
+        || StrEqual(identifier, "BOT", false))
+        return false;
+    return strncmp(identifier, "STEAM_", 6) == 0;
+}
+
+/**
+ * Get the player's Steam2 identifier.
+ * First try validate=true; on failure try once with validate=false and filter placeholders,
+ * so a transient local-host/auth validation miss does not immediately count as "no SteamID".
+ */
+bool GetSteamIdentifier(int client, char[] identifier, int maxlen)
+{
+    if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen)
+        && IsUsableSteamIdentifier(identifier))
+        return true;
+    if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen, false)
+        && IsUsableSteamIdentifier(identifier))
+        return true;
+    identifier[0] = '\0';
+    return false;
+}
+
+/**
  * Get a player's identifier (used for returning-player matching)
  * Returns steamId or IP depending on Cvar_OldPlayerMatchMode
  * @param client player client index
@@ -4876,14 +4932,14 @@ bool GetPlayerIdentifier(int client, char[] identifier, int maxlen)
             return true;
         }
         // If the IP cannot be retrieved, fall back to steamId (when available)
-        if (GetClientAuthId(client, AuthId_Steam2, identifier, maxlen))
+        if (GetSteamIdentifier(client, identifier, maxlen))
             return true;
         return false;
     }
     else if (mode == 1)
     {
         // Match by steamId
-        return GetClientAuthId(client, AuthId_Steam2, identifier, maxlen);
+        return GetSteamIdentifier(client, identifier, maxlen);
     }
     return false;
 }
@@ -4944,20 +5000,52 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
     bool safeToQuery = StrEqual(reason, "OnSavingEntities")
                     || StrEqual(reason, "changelevel command");
 
+    int realConnected = 0;
+    int inGameReal    = 0;
+    int cacheFallback = 0;
+    int idFailed      = 0;
+    int noIdentifier  = 0;
+
     for (int i = 1; i <= MaxClients; i++)
     {
         // Only touch engine clients in the safe phase (OnSavingEntities); never touch client entities during map shutdown
         if (safeToQuery)
         {
-            if (!IsClientInGame(i) || IsFakeClient(i))
+            // Only handle real players still connected; genuinely disconnected slots were already cleared by OnClientDisconnect
+            if (!IsClientConnected(i) || IsFakeClient(i))
                 continue;
 
-            char id[64];
-            if (GetPlayerIdentifier(i, id, sizeof(id)))
+            realConnected++;
+
+            if (IsClientInGame(i))
             {
-                strcopy(g_sCachedIdentifier[i], sizeof(g_sCachedIdentifier[]), id);
-                g_iCachedFaction[i] = GetRealFaction(i);
-                g_bCachedValid[i]   = true;
+                inGameReal++;
+                char id[64];
+                if (GetPlayerIdentifier(i, id, sizeof(id)))
+                {
+                    strcopy(g_sCachedIdentifier[i], sizeof(g_sCachedIdentifier[]), id);
+                    g_iCachedFaction[i] = GetRealFaction(i);
+                    g_bCachedValid[i]   = true;
+                }
+                else
+                {
+                    idFailed++;
+                    DebugLog("[Unify] %s: client=%d is in game but identifier lookup failed (cachedValid=%d)",
+                             reason, i, g_bCachedValid[i]);
+                }
+            }
+            else if (g_bCachedValid[i] && g_sCachedIdentifier[i][0] != '\0')
+            {
+                // A local listen server may briefly report IsClientInGame=false while still connected with cached data
+                cacheFallback++;
+                DebugLog("[Unify] %s: client=%d still connected but not in game; using cached identifier=%s team=%d",
+                         reason, i, g_sCachedIdentifier[i], g_iCachedFaction[i]);
+            }
+            else
+            {
+                noIdentifier++;
+                DebugLog("[Unify] %s: client=%d still connected but not in game with no cached identifier; skipping", reason, i);
+                continue;
             }
         }
 
@@ -4982,6 +5070,12 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
         dst.SetValue(g_sCachedIdentifier[i], team);
         DebugLog("[Unify] %s: client=%d %s team=%d", reason, i, g_sCachedIdentifier[i], team);
     }
+
+    if (safeToQuery)
+    {
+        DebugLog("[Unify] %s: capture complete: %d players (connected real=%d in game=%d cache fallback=%d identifier failures=%d no identifier=%d)",
+                 reason, dst.Size, realConnected, inGameReal, cacheFallback, idFailed, noIdentifier);
+    }
 }
 
 /**
@@ -4991,8 +5085,8 @@ void CapturePlayersToMap(StringMap dst, const char[] reason)
  *      - only the intersection of coop and unify is the final table (players who quit midway are dropped)
  *      - players present in unify but not in coop are ignored (treated as new players on the next chapter)
  *      - faction values come from coop (preserves the "idle at chapter end" state)
- * 2) coop empty: map change / non-chapter-end scenario
- *      - use unify directly as the final table
+ * 2) coop empty: use unify directly as the final table
+ *      - if this transition is a chapter end (valid info_changelevel), keep the chapter-end scenario flag instead of downgrading to map change
  */
 void FinalizePlayerTables(const char[] reason)
 {
@@ -5004,8 +5098,13 @@ void FinalizePlayerTables(const char[] reason)
     g_hUnifyPlayers = new StringMap();
     CapturePlayersToMap(g_hUnifyPlayers, reason);
 
-    bool isCoop             = (g_hCoopPlayers != null && g_hCoopPlayers.Size > 0);
-    g_bIsCampaignTransition = isCoop;
+    int  coopSize           = (g_hCoopPlayers != null) ? g_hCoopPlayers.Size : 0;
+    bool isCoop             = (coopSize > 0);
+    // The chapter-end signal comes from info_changelevel in OnSavingEntities; coop only decides the record merge source.
+    // If OnSavingEntities captured nobody (local host/auth transient issue) but unify captures players at the changelevel stage,
+    // still handle them as a chapter-end transition instead of taking the "map change" path for recorded players.
+    bool campaignTransition = g_bIsCampaignTransition || isCoop;
+    g_bIsCampaignTransition = campaignTransition;
 
     if (g_hOldPlayerTeams == null)
         g_hOldPlayerTeams = new StringMap();
@@ -5062,7 +5161,7 @@ void FinalizePlayerTables(const char[] reason)
         delete snap;
 
         DebugLog("[Unify] Chapter-end scenario: coop=%d unify=%d kept=%d dropped=%d",
-                 g_hCoopPlayers.Size, g_hUnifyPlayers.Size, kept, dropped);
+                 coopSize, g_hUnifyPlayers.Size, kept, dropped);
     }
     else
     {
@@ -5075,12 +5174,14 @@ void FinalizePlayerTables(const char[] reason)
         }
         delete snap;
 
-        DebugLog("[Unify] Map change or non-chapter-end scenario: using unify=%d players directly", g_hUnifyPlayers.Size);
+        DebugLog("[Unify] %s: using unify=%d players directly (coop=%d, chapter-end signal=%d)",
+                 campaignTransition ? "chapter-end scenario (empty coop, using unify fallback)" : "map change / non-chapter-end scenario",
+                 g_hUnifyPlayers.Size, coopSize, campaignTransition);
     }
 
     SaveOldPlayersToFile();
 
-    DebugLog("[Unify] Finally wrote %d returning players (scenario=%s)", g_hOldPlayerTeams.Size, isCoop ? "chapter end" : "map change or non-chapter-end");
+    DebugLog("[Unify] finally wrote %d returning players (scenario=%s)", g_hOldPlayerTeams.Size, campaignTransition ? "chapter end" : "map change or non-chapter-end");
 }
 
 /**

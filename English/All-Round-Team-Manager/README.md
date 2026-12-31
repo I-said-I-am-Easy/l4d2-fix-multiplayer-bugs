@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.20**
+Current version: **1.0.21**
 
 ## Supported Environment
 
@@ -86,6 +86,15 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 - Purpose: the old policy only cleaned up on the first load and kept the file on hot reload, so records from the previous server lifecycle could still be treated as this round's returning players; a mid-map hot reload has no cross-map persistence data to restore anyway.
 
 > Edge case: if an administrator reloads/loads the plugin exactly during a map transition, a legitimate pending restore file is also deleted; this is the accepted tradeoff of "always clean up in OnPluginStart".
+
+### Local listen-server empty coop, SteamID capture and chapter-end scenario (v1.0.21)
+
+- **Problem:** when `L4D2_OnSavingEntities` fires with a valid `info_changelevel` (the engine explicitly marks a completed chapter) but no real players are captured at that instant (a local listen-server host is briefly not in game, the host returns to the lobby/restarts, or SteamID authentication is not settled yet), the old logic treated an empty `coop` table as a map change, logging "chapter end detected ... / coop table is empty ... treating it as a map change scenario" and downgrading the scenario.
+- **Scenario handling:** a valid `info_changelevel` keeps the chapter-end flag; `coop` only decides how records are merged; the `changelevel` stage falls back to `unify` to capture players and writes them as a chapter-end transition. Only an invalid `info_changelevel` with an empty coop table is treated as a map change.
+- **SteamID lookup:** if strict `GetClientAuthId(AuthId_Steam2)` fails, retry with `validate=false`, filtering out `STEAM_ID_PENDING` / `STEAM_ID_LAN` / `BOT`.
+- **Transient-state fallback:** capture only requires the client to still be connected; if `IsClientInGame` is briefly false but a cached identifier exists, the cache is used. Genuinely disconnected players are still cleared by `OnClientDisconnect`.
+- **Diagnostics (`All_round_debug_log 1`):** new `[Auth]` (raw auth and cache result), `[Disconnect]` (cached identifier/map transition/chapter-end flag/old-player phase), `[Unify] ... capture complete: N players (connected real= in game= cache fallback= identifier failures= no identifier=)` logs plus per-client skip reasons.
+- **Local testing advice:** SourceMod does not officially support listen servers; if the host exits/returns to the lobby at chapter end there is no player to record, which is expected. If `[Auth]` shows `auth=STEAM_ID_LAN` / `STEAM_ID_PENDING`, the local server has no unique SteamID; use IP matching (`All_round_old_player_match_mode 2`) or an authenticated dedicated server (Linux dedicated servers keep remote players authenticated and normally do not trigger this).
 
 ## Console Variables
 
@@ -167,6 +176,7 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 - Slow-restoring returning players: a returning player who loads/connects late after a chapter transition should keep retrying and eventually finish instead of being stuck in spectators;
 - Automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`;
 - Place a stale `All_round_team_restore.txt` before a fresh server start and verify that the server-start load removes it; a late load/hot reload while a map is running should also remove it; normal chapter/map transitions should not log a plugin-load cleanup and should still let the next map's `OnMapStart` read and delete the file, leaving returning-player restoration unaffected;
+- Local server / SteamID testing: enable `All_round_debug_log 1` and check the `[Auth]` and `[Unify]` capture summaries; when `info_changelevel` is valid but `coop` is empty, the log should say the chapter-end flag is kept and wait for the changelevel/unify fallback, with the final scenario still chapter end; if `connected real=0`, check `[Disconnect]` to see whether the host exited/returned to the lobby; if `auth=STEAM_ID_LAN/PENDING`, retest with IP matching or a dedicated server;
 - With `All_round_debug_log 1`, check `[InitialSpectator]` / `[OldPhase]` / `[ForceGoAway]` logs and the output of `sm_afk_state` / `sm_collstate`.
 
 ## Notes
@@ -187,6 +197,7 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.21**: fixed local-server `OnSavingEntities` empty-`coop` downgrading a chapter end into a map change: retain the chapter-end flag when `info_changelevel` is valid and fall back to `unify` at the `changelevel` stage; added SteamID `validate=false` fallback filtering `PENDING/LAN/BOT`; use cached identifiers when a connected client is briefly not in game; added `[Auth]`/`[Disconnect]`/`[Unify]` capture diagnostics;
 - **1.0.20**: returning-player persistence-file cleanup now runs unconditionally on every plugin load (`OnPluginStart`, including late loads/hot reloads); removed the `late=false`-only restriction and updated related logs/comments; normal chapter/map transitions still read and delete the file in `OnMapStart`;
 - **1.0.19**: fixed safe-area validation and leave interception during returning-player restoration: use NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes to validate the start; teleport leaving survivors directly to the validated `PLAYER_START+CHECKPOINT` NavArea (velocity zeroed); immediately lift `calm_time` and other returning-player restrictions when the start is invalid or survivors have left; completely removed the old teleport-frequency bad-start fallback and `warp_to_start_area` teleport;
 - **1.0.18**: safe-area membership now checks only `SPAWN_CHECKPOINT`; one-shot whole-map `PLAYER_START+CHECKPOINT` scan plus bounded wait (3 seconds), avoiding long-running polling;

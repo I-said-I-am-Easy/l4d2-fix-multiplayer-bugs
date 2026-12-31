@@ -13,7 +13,7 @@
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.20**
+当前版本：**1.0.21**
 
 ## 支持环境
 
@@ -84,6 +84,15 @@
 - 目的：解决旧策略只清理首次加载、热重载时保留旧文件，导致上一生命周期记录仍可能被当成本轮老玩家的问题；地图运行中热重载时本来就没有需要跨地图恢复的持久化文件。
 
 > 边界：如果管理员恰好在地图切换瞬间重载/装载插件，合法待恢复文件也会被删除；这是当前“每次 OnPluginStart 清理”的预期取舍。
+
+### 本机服务器 coop 表为空、SteamID 抓取与过关场景（v1.0.21）
+
+- **问题：** `L4D2_OnSavingEntities` 时 `info_changelevel` 有效（引擎明确表示关卡完成），但如果这一刻没抓到真人玩家（本地 listen server 主机瞬时不在游戏内、主机回大厅/重开、或 SteamID 认证尚未稳定），旧逻辑会把 `coop` 为空当作换图，出现“检测到过关… / coop 表为空…按换图场景处理”，并把本图场景降级为换图。
+- **场景判定：** `info_changelevel` 有效即保留过关场景标记；`coop` 只决定记录合并来源；`changelevel` 阶段会用 `unify` 兜底抓取玩家并写入，最终仍按过关处理。只有 `info_changelevel` 无效且 `coop` 为空才按换图处理。
+- **SteamID 抓取：** `GetClientAuthId(AuthId_Steam2)` 默认严格校验失败后，再用 `validate=false` 尝试，并过滤 `STEAM_ID_PENDING` / `STEAM_ID_LAN` / `BOT`。
+- **瞬时状态兜底：** 抓取时只要求客户端仍连接；若 `IsClientInGame` 瞬时为假但已有标识符缓存，则使用缓存继续记录（真正断开的玩家仍由 `OnClientDisconnect` 清除缓存）。
+- **诊断日志（`All_round_debug_log 1`）：** 新增 `[Auth]`（原始 auth 与缓存结果）、`[断开]`（缓存标识符/地图切换/过关标记/老玩家阶段）、`[Unify] ... 抓取完成 N 人（连接真人= 游戏内= 缓存回退= 标识符失败= 无标识=）` 及逐客户端跳过原因。
+- **本地测试建议：** SourceMod 官方不支持 listen server；主机在章节结束时退出/回大厅时没有玩家可记录，属预期。若 `[Auth]` 显示 `auth=STEAM_ID_LAN` / `STEAM_ID_PENDING`，说明本地服务器没有唯一 SteamID，请改用 IP 匹配（`All_round_old_player_match_mode 2`）或已认证的专用服务器（Linux 专用服务器远端玩家认证稳定，通常不触发该问题）。
 
 ## 控制台变量
 
@@ -165,6 +174,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 - 慢恢复老玩家：过关后延迟恢复/连接的老玩家应持续重试并最终完成，不会一直卡在旁观者；
 - 进服自动分配、人数上限、踢 Bot 后角色整理、AFK 计时，以及 `sm_join*` / `sm_away` 行为；
 - 开服前放置旧 `All_round_team_restore.txt`，确认服务器启动装载会删除它；地图运行中热重载/延迟加载时也应删除；正常过关/换图不出现“插件装载”清理，仍由下一张地图 `OnMapStart` 读取并删除，老玩家恢复不受影响；
+- 本地服务器 / SteamID 测试：开 `All_round_debug_log 1`，确认 `[Auth]` 与 `[Unify]` 抓取汇总；`info_changelevel` 有效而 `coop` 为空时日志应显示“保留过关场景标记，等待 changelevel/unify 兜底”，最终场景仍为过关；若 `连接真人=0` 查看 `[断开]` 是否主机退出/回大厅；若 `auth=STEAM_ID_LAN/PENDING`，改 IP 匹配或专用服务器复测；
 - `All_round_debug_log 1` 下检查 `[InitialSpectator]` / `[OldPhase]` / `[ForceGoAway]` 等日志，以及 `sm_afk_state` / `sm_collstate`。
 
 ## 备注
@@ -185,6 +195,7 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.21**：修复本地服务器 `OnSavingEntities` 时 `coop` 为空把过关场景降级为换图的问题：`info_changelevel` 有效时保留过关标记，`changelevel` 阶段用 `unify` 兜底记录；SteamID 增加 `validate=false` 兜底并过滤 `PENDING/LAN/BOT`；连接中但瞬时不在游戏内时使用缓存标识符；新增 `[Auth]`/`[断开]`/`[Unify]` 抓取诊断日志；
 - **1.0.20**：老玩家持久化文件清理改为在每次插件装载（`OnPluginStart`，含延迟加载/热重载）时无条件执行；移除仅 `late=false` 才清理的限制，并同步更新日志与相关注释；正常过关/换图仍由 `OnMapStart` 读取并删除文件；
 - **1.0.19**：修复老玩家恢复期间的安全区判定与离开拦截：改用 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 校验起点，离开时直接传送到已校验的 `PLAYER_START+CHECKPOINT` NavArea（速度清零），起点无效/已离开时立即解除 `calm_time` 等老玩家限制；完整移除按传送频率判断坏起点的旧兜底与 `warp_to_start_area` 传送；
 - **1.0.18**：安全区归属改为只看 `SPAWN_CHECKPOINT`；全图 `PLAYER_START+CHECKPOINT` 一次性扫描 + 有界等待（3 秒），避免长期轮询；
