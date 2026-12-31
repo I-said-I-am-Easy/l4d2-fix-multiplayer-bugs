@@ -4,12 +4,13 @@ SourceMod plugins for Left 4 Dead 2 servers that fix bugs appearing when multipl
 
 [Back to project root](../README.md) · [简体中文版](../简体中文版/)
 
-## Latest Update — 2027-01-01 (All-Round Team Manager v1.0.19)
+## Latest Update — 2027-01-01 (All-Round Team Manager v1.0.20)
 
-`All-Round-Team-Manager` was updated to **v1.0.19**, fixing the returning-player restoration issue where survivors could leave the safe area but could not idle, and removing the old teleport-frequency bad-start fallback entirely.
+`All-Round-Team-Manager` was updated to **v1.0.20**. On top of the v1.0.19 safe-area Nav fix, it now clears the returning-player persistence file on every plugin load (`OnPluginStart`, including late loads/hot reloads while a map is running).
 
-- **Bug:** with `All_round_old_process_calm_time=45` and returning players still connecting, multiple survivors/Bots leaving one after another were misclassified as a bad start by the global teleport-frequency heuristic; leaving then stopped being intercepted while returning-player restrictions stayed active, blocking `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc. In addition, `warp_to_start_area` could warp survivors to a `PLAYER_START`-only NavArea, causing high-frequency repeated teleports.
-- **New approach:** validate the start directly from NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes and cache a `PLAYER_START + CHECKPOINT` initial safe area; on leaving, `TeleportEntity` directly to that NavArea center with zeroed velocity; lift all returning-player restrictions immediately when the start is invalid or the engine confirms survivors have left. The old frequency fallback and `warp_to_start_area` teleport are completely removed.
+- **Persistence-file cleanup (v1.0.20):** removed the server-first-load-only (`late=false`) restriction on deleting `All_round_team_restore.txt`; whenever `OnPluginStart` runs (server startup load, or late load/hot reload while a map is running), any leftover file is deleted so records from the previous server lifecycle cannot be treated as this round's returning players. Normal chapter/map transitions do not re-run `OnPluginStart`; the next map's `OnMapStart` still reads and deletes the file, so returning-player restoration is unaffected.
+- **Bug (v1.0.19):** with `All_round_old_process_calm_time=45` and returning players still connecting, multiple survivors/Bots leaving one after another were misclassified as a bad start by the global teleport-frequency heuristic; leaving then stopped being intercepted while returning-player restrictions stayed active, blocking `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc. In addition, `warp_to_start_area` could warp survivors to a `PLAYER_START`-only NavArea, causing high-frequency repeated teleports.
+- **New approach (v1.0.19):** validate the start directly from NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes and cache a `PLAYER_START + CHECKPOINT` initial safe area; on leaving, `TeleportEntity` directly to that NavArea center with zeroed velocity; lift all returning-player restrictions immediately when the start is invalid or the engine confirms survivors have left. The old frequency fallback and `warp_to_start_area` teleport are completely removed.
 
 Full details: [All-Round-Team-Manager README](All-Round-Team-Manager/README.md)
 

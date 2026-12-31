@@ -7,13 +7,13 @@
 >
 > 如果你的 `data` 确实需要使用硬链接，可以修改源码 `#define RESTORE_FILE` 后的路径，将持久化文件放入你认为方便的文件夹中。**这个文件夹本身绝对不能参与硬链接！**
 >
-> **1.0.1 起：** 服务器启动后首次加载本插件时，会自动删除上一次服务器生命周期遗留的 `All_round_team_restore.txt`，避免炸服/重启后把旧记录当成新一轮老玩家、导致首位连接玩家空等；正常过关/换图仍会读取并删除该文件以恢复老玩家，不受影响。地图运行中重载插件时不会删除。
+> **1.0.20 起：** 每次插件装载（`OnPluginStart`，包括服务器启动加载与地图运行中的延迟加载/热重载）都会自动删除已存在的 `All_round_team_restore.txt`，避免上一生命周期遗留记录被当成新一轮老玩家、导致首位连接玩家空等。正常过关/换图不会重新执行 `OnPluginStart`，文件仍由下一张地图的 `OnMapStart` 读取并删除，老玩家恢复不受影响。早期 1.0.1 仅在服务器启动后的首次加载时清理，热重载时不会删除。
 
 > 阵营管理
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.19**
+当前版本：**1.0.20**
 
 ## 支持环境
 
@@ -73,6 +73,17 @@
 - 判定起点无效，或引擎确认生还者已离开安全区时，立即调用 `LiftOldPhaseRestrictions()`：`calm_time` 不再限制 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等操作；老玩家阶段本身继续等待/恢复，直到全部完成或 `check_time`。
 - 旧的“按传送频率判断坏起点”兜底已完整移除：删除 `WARP_RETRIGGER_*`、`g_bWarpedThisPhase`、`g_fLastWarpTime`、各客户端传送时刻/重试数组、`WarpToStartArea()`、`rapidRetrigger` 判定等；只保留“引擎确认已离开 → 解除限制”的安全阀。
 - 混合出生点：如果部分出生点不在安全区，引擎仍会为安全区外的生还者触发离开回调，插件将其拉回已校验的 `CHECKPOINT` 起点区；目标不可用时直接解禁。
+
+### 老玩家持久化文件清理（v1.0.20）
+
+- 每次插件装载执行 `OnPluginStart` 时，只要 `addons/sourcemod/data/All_round_team_restore.txt` 存在就删除它，不再区分服务器启动加载与延迟加载/热重载（移除原 `!g_bLateLoad` 限制）；
+- 日志：
+  - `插件装载（服务器启动加载）：已清除老玩家持久化文件 ...`
+  - `插件装载（延迟加载/重载）：已清除老玩家持久化文件 ...`
+- 正常过关/换图不会重新执行 `OnPluginStart`，文件仍由下一张地图的 `OnMapStart` → `LoadOldPlayersFromFile()` 读取并删除，老玩家恢复不受影响；
+- 目的：解决旧策略只清理首次加载、热重载时保留旧文件，导致上一生命周期记录仍可能被当成本轮老玩家的问题；地图运行中热重载时本来就没有需要跨地图恢复的持久化文件。
+
+> 边界：如果管理员恰好在地图切换瞬间重载/装载插件，合法待恢复文件也会被删除；这是当前“每次 OnPluginStart 清理”的预期取舍。
 
 ## 控制台变量
 
@@ -153,7 +164,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 - 过关闲置者：上一关为闲置者（绑定 Bot）的老玩家，下一关引擎恢复生还者后应自动回到闲置者；
 - 慢恢复老玩家：过关后延迟恢复/连接的老玩家应持续重试并最终完成，不会一直卡在旁观者；
 - 进服自动分配、人数上限、踢 Bot 后角色整理、AFK 计时，以及 `sm_join*` / `sm_away` 行为；
-- 开服前放置旧 `All_round_team_restore.txt`，确认首次加载会删除它，首位玩家不会等待旧老玩家；
+- 开服前放置旧 `All_round_team_restore.txt`，确认服务器启动装载会删除它；地图运行中热重载/延迟加载时也应删除；正常过关/换图不出现“插件装载”清理，仍由下一张地图 `OnMapStart` 读取并删除，老玩家恢复不受影响；
 - `All_round_debug_log 1` 下检查 `[InitialSpectator]` / `[OldPhase]` / `[ForceGoAway]` 等日志，以及 `sm_afk_state` / `sm_collstate`。
 
 ## 备注
@@ -174,6 +185,7 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.20**：老玩家持久化文件清理改为在每次插件装载（`OnPluginStart`，含延迟加载/热重载）时无条件执行；移除仅 `late=false` 才清理的限制，并同步更新日志与相关注释；正常过关/换图仍由 `OnMapStart` 读取并删除文件；
 - **1.0.19**：修复老玩家恢复期间的安全区判定与离开拦截：改用 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 校验起点，离开时直接传送到已校验的 `PLAYER_START+CHECKPOINT` NavArea（速度清零），起点无效/已离开时立即解除 `calm_time` 等老玩家限制；完整移除按传送频率判断坏起点的旧兜底与 `warp_to_start_area` 传送；
 - **1.0.18**：安全区归属改为只看 `SPAWN_CHECKPOINT`；全图 `PLAYER_START+CHECKPOINT` 一次性扫描 + 有界等待（3 秒），避免长期轮询；
 - **1.0.17**：引入 NavArea 属性预校验起点，支持无 `PLAYER_START` 标记但出生在 CHECKPOINT 区的地图；
@@ -183,4 +195,4 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 - **1.0.13**：日志与注释全面清理；补齐 Windows 字节签名（`StopObserverMode`、`UnlockPlayer`、`OnEndChangeLevel`、`JoinNewPlayer`）；修正过关闲置者自动闲置、待闲置重试定时器、过关未恢复重试等 4 处逻辑缺陷；
 - **1.0.12**：修复初始旁观无生还者兜底后实际位置落到 `(-64, 0, 0)`（清除 forced observer 状态并重新进入 ROAMING）；
 - **1.0.10**：稳定回退基线；
-- **1.0.1**：首次加载自动删除上一服务器生命周期遗留的持久化文件。
+- **1.0.1**：首次加载自动删除上一服务器生命周期遗留的持久化文件（1.0.20 起扩展为每次插件装载都清理）。

@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.19
+// Plugin version: 1.0.20
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.19"
+#define PLUGIN_VERSION           "1.0.20"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -530,21 +530,22 @@ public void OnPluginStart()
     PrintToServer("[All_round_team_manager] Loading v%s (%s)",
                   PLUGIN_VERSION, g_bLateLoad ? "late load/reload" : "server startup load");
 
-    // On the server's first plugin load, remove the returning-player persistence file left over from the previous server lifecycle.
-    // Typical scenario: all players leave during a chapter/map transition, the empty server auto-crashes/restarts; when the first map starts,
-    // if the pre-crash records are read, the first connecting player is treated as "waiting for returning players" and waits in vain.
+    // Remove the returning-player persistence file (if present) whenever the plugin loads (OnPluginStart).
+    // Purpose: prevent a leftover record from the previous server lifecycle after a crash/restart from being treated
+    // as the current round's returning players, which would make the first connecting player wait in vain.
     // Notes:
     //   - Normal chapter/map transitions do not re-run OnPluginStart; the file is still
-    //     read and deleted by LoadOldPlayersFromFile() in OnMapStart, so in-lifecycle returning-player restoration is unaffected;
-    //   - g_bLateLoad=true means the plugin was late-loaded/reloaded while a map was running; the file is kept to avoid breaking
-    //     the persistence fallback for map-change/reload scenarios;
-    //   - Only the first load after server startup (late=false) clears it.
-    if (!g_bLateLoad && FileExists(RESTORE_FILE))
+    //     LoadOldPlayersFromFile() reads and deletes it, so returning-player restoration within the same lifecycle is unaffected;
+    //   - a normal hot reload happens while a map is already running, when there is no cross-map persistence data to restore;
+    //     therefore OnPluginStart always clears it, whether this is a server-start load or a late load/reload.
+    if (FileExists(RESTORE_FILE))
     {
         if (DeleteFile(RESTORE_FILE))
-            PrintToServer("[All_round_team_manager] First server load: removed stale returning-player persistence file %s from the previous lifecycle", RESTORE_FILE);
+            PrintToServer("[All_round_team_manager] Plugin load (%s): removed returning-player persistence file %s",
+                          g_bLateLoad ? "late load/reload" : "server start load", RESTORE_FILE);
         else
-            LogError("[All_round_team_manager] First server load: failed to delete the stale returning-player persistence file %s", RESTORE_FILE);
+            LogError("[All_round_team_manager] Plugin load (%s): failed to delete returning-player persistence file %s",
+                     g_bLateLoad ? "late load/reload" : "server start load", RESTORE_FILE);
     }
 
     LoadTranslations("All_round_team_manager.phrases");
@@ -1590,7 +1591,7 @@ public void OnMapStart()
     DebugLog("[Scenario] OnMapStart restore scenario for this map=%s",
              g_bRestoreSkipSpawnCheck ? "chapter end" : "map change");
 
-    // Try to read the persisted data from file (fallback: prevent in-memory data loss if the plugin is reloaded)
+    // Read the returning-player persistence records left by the previous map
     if (g_hOldPlayerTeams == null)
         g_hOldPlayerTeams = new StringMap();
 
@@ -5083,8 +5084,7 @@ void FinalizePlayerTables(const char[] reason)
 }
 
 /**
- * Persist the returning player records to a file
- * Prevents in-memory data from being lost after a plugin reload caused by the changelevel or map command
+ * Persist the returning-player records to a file for the next map's OnMapStart to read
  */
 void SaveOldPlayersToFile()
 {
@@ -5118,7 +5118,7 @@ void SaveOldPlayersToFile()
 }
 
 /**
- * Load the returning player records from a file (fallback)
+ * Read the returning-player records from a file (for restoration on the next map)
  */
 void LoadOldPlayersFromFile()
 {

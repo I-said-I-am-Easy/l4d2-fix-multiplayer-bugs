@@ -7,7 +7,7 @@
 >
 > If your `data` directory really must use hard links, change the path after `#define RESTORE_FILE` in the source and put the persistent file in a folder that is convenient for you. **That folder itself must never participate in hard links!**
 >
-> **Since 1.0.1:** On the server's first plugin load, any leftover `All_round_team_restore.txt` from the previous server lifecycle is deleted automatically, so a crash/restart cannot reuse stale records and make the first connecting player wait for returning players. Normal chapter/map transitions still read and delete the file to restore returning players, and it is not deleted when the plugin is reloaded late while a map is running.
+> **Since 1.0.20:** Every plugin load (`OnPluginStart`, including server startup loads and late loads/hot reloads while a map is running) automatically deletes any existing `All_round_team_restore.txt`, preventing leftover records from the previous server lifecycle from being treated as the new round's returning players and making the first connecting player wait in vain. Normal chapter/map transitions do not re-run `OnPluginStart`; the file is still read and deleted by the next map's `OnMapStart`, so returning-player restoration is unaffected. The earlier 1.0.1 behavior only cleaned up on the server's first load and kept the file on hot reload.
 
 > **Translator's note:** Because my English is very limited, this English pack was translated entirely by DeepSeek and may differ slightly from the original meaning. Please forgive any inaccuracies.
 
@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.19**
+Current version: **1.0.20**
 
 ## Supported Environment
 
@@ -75,6 +75,17 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 - When the start is invalid, or the engine confirms survivors have left the safe area, `LiftOldPhaseRestrictions()` is called immediately: `calm_time` no longer restricts `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc.; the returning-player phase itself continues until all players finish or `check_time` ends it.
 - The old "teleport frequency" fallback is completely removed: `WARP_RETRIGGER_*`, `g_bWarpedThisPhase`, `g_fLastWarpTime`, per-client warp timestamp/retry arrays, `WarpToStartArea()`, the `rapidRetrigger` check, etc. Only the safety valve "engine confirms someone left → lift restrictions" remains.
 - Mixed spawn points: if some spawn points are outside the safe area, the engine still fires the leave callback for survivors outside; the plugin pulls them back to the validated `CHECKPOINT` start area, and if no target is available it lifts restrictions immediately.
+
+### Returning-player persistence-file cleanup (v1.0.20)
+
+- Whenever the plugin loads and runs `OnPluginStart`, delete `addons/sourcemod/data/All_round_team_restore.txt` if it exists; this no longer distinguishes a server startup load from a late load/hot reload (the old `!g_bLateLoad` restriction is removed);
+- Logs:
+  - `Plugin load (server start load): removed returning-player persistence file ...`
+  - `Plugin load (late load/reload): removed returning-player persistence file ...`
+- Normal chapter/map transitions do not re-run `OnPluginStart`; the file is still read and deleted by the next map's `OnMapStart` → `LoadOldPlayersFromFile()`, so returning-player restoration is unaffected;
+- Purpose: the old policy only cleaned up on the first load and kept the file on hot reload, so records from the previous server lifecycle could still be treated as this round's returning players; a mid-map hot reload has no cross-map persistence data to restore anyway.
+
+> Edge case: if an administrator reloads/loads the plugin exactly during a map transition, a legitimate pending restore file is also deleted; this is the accepted tradeoff of "always clean up in OnPluginStart".
 
 ## Console Variables
 
@@ -155,7 +166,7 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 - Chapter-end idlers: a returning player recorded as an idler (bound to a Bot) should automatically return to idle after the engine restores them to the survivor team;
 - Slow-restoring returning players: a returning player who loads/connects late after a chapter transition should keep retrying and eventually finish instead of being stuck in spectators;
 - Automatic assignment on join, player caps, character cleanup after kicking Bots, the AFK timer, and the behavior of `sm_join*` / `sm_away`;
-- Place a stale `All_round_team_restore.txt` before a fresh server start and verify that the first load removes it so the first player does not wait for old returning players;
+- Place a stale `All_round_team_restore.txt` before a fresh server start and verify that the server-start load removes it; a late load/hot reload while a map is running should also remove it; normal chapter/map transitions should not log a plugin-load cleanup and should still let the next map's `OnMapStart` read and delete the file, leaving returning-player restoration unaffected;
 - With `All_round_debug_log 1`, check `[InitialSpectator]` / `[OldPhase]` / `[ForceGoAway]` logs and the output of `sm_afk_state` / `sm_collstate`.
 
 ## Notes
@@ -176,6 +187,7 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.20**: returning-player persistence-file cleanup now runs unconditionally on every plugin load (`OnPluginStart`, including late loads/hot reloads); removed the `late=false`-only restriction and updated related logs/comments; normal chapter/map transitions still read and delete the file in `OnMapStart`;
 - **1.0.19**: fixed safe-area validation and leave interception during returning-player restoration: use NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes to validate the start; teleport leaving survivors directly to the validated `PLAYER_START+CHECKPOINT` NavArea (velocity zeroed); immediately lift `calm_time` and other returning-player restrictions when the start is invalid or survivors have left; completely removed the old teleport-frequency bad-start fallback and `warp_to_start_area` teleport;
 - **1.0.18**: safe-area membership now checks only `SPAWN_CHECKPOINT`; one-shot whole-map `PLAYER_START+CHECKPOINT` scan plus bounded wait (3 seconds), avoiding long-running polling;
 - **1.0.17**: introduced NavArea attribute pre-validation of the start, supporting maps without a `PLAYER_START` marker whose spawn area is a CHECKPOINT area;
@@ -185,4 +197,4 @@ This plugin provides team assignment, player count limits, AFK management, and e
 - **1.0.13**: comprehensive log/comment cleanup; added Windows byte signatures (`StopObserverMode`, `UnlockPlayer`, `OnEndChangeLevel`, `JoinNewPlayer`); fixed four logic defects (chapter-end idler auto-idle, pending-idle retry timer, retry when chapter-end restoration is not ready, etc.);
 - **1.0.12**: fixed the initial-spectator no-survivor fallback landing at `(-64, 0, 0)` (clear the forced observer state and re-enter ROAMING);
 - **1.0.10**: stable rollback baseline;
-- **1.0.1**: automatically delete the stale persistence file left by the previous server lifecycle on first load.
+- **1.0.1**: automatically delete the stale persistence file left by the previous server lifecycle on first load (extended to every plugin load in 1.0.20).

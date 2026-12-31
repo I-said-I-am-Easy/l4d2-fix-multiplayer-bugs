@@ -4,12 +4,13 @@
 
 [返回项目首页](../README.md) · [English](../English/)
 
-## 最近更新 — 2027-01-01（阵营管理 v1.0.19）
+## 最近更新 — 2027-01-01（阵营管理 v1.0.20）
 
-`阵营管理` 更新至 **v1.0.19**，修复老玩家恢复阶段“能离开安全区却无法闲置”的问题，并完整移除按传送频率判断坏起点的旧兜底。
+`阵营管理` 更新至 **v1.0.20**，在 v1.0.19 安全区 Nav 修复的基础上，改为在每次插件装载（`OnPluginStart`，含地图运行中的延迟加载/热重载）时清理老玩家持久化文件。
 
-- **BUG：** `All_round_old_process_calm_time=45` 时老玩家尚未连接完成，多个生还者 / 人机先后离开会被全局传送频率误判为坏起点，随后只停止拦截离开、却仍保持老玩家限制，导致 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等被禁用；`warp_to_start_area` 还可能把生还者传到只有 `PLAYER_START` 的 NavArea，造成高频重复传送。
-- **新方法：** 直接按 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 属性校验起点，优先缓存 `PLAYER_START + CHECKPOINT` 初始安全区；离开时直接 `TeleportEntity` 到该 NavArea 中心（速度清零）；起点无效或引擎确认生还者已离开时立即解除全部老玩家限制；旧的频率兜底与 `warp_to_start_area` 传送已完整移除。
+- **持久化文件清理（v1.0.20）：** 移除仅服务器首次加载（`late=false`）才删除 `All_round_team_restore.txt` 的限制；只要 `OnPluginStart` 执行（服务器启动装载、地图运行中热重载/延迟加载）就删除残留文件，避免上一生命周期旧记录被当成本轮老玩家。正常过关/换图不重新执行 `OnPluginStart`，仍由下一张地图 `OnMapStart` 读取并删除，老玩家恢复不受影响。
+- **BUG（v1.0.19）：** `All_round_old_process_calm_time=45` 时老玩家尚未连接完成，多个生还者 / 人机先后离开会被全局传送频率误判为坏起点，随后只停止拦截离开、却仍保持老玩家限制，导致 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等被禁用；`warp_to_start_area` 还可能把生还者传到只有 `PLAYER_START` 的 NavArea，造成高频重复传送。
+- **新方法（v1.0.19）：** 直接按 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 属性校验起点，优先缓存 `PLAYER_START + CHECKPOINT` 初始安全区；离开时直接 `TeleportEntity` 到该 NavArea 中心（速度清零）；起点无效或引擎确认生还者已离开时立即解除全部老玩家限制；旧的频率兜底与 `warp_to_start_area` 传送已完整移除。
 
 详细说明：[阵营管理 README](<阵营管理/README.md>)
 

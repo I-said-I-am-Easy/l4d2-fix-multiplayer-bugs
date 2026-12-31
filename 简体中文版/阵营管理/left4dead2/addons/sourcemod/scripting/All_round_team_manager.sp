@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.19
+// 插件版本：1.0.20
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.19"
+#define PLUGIN_VERSION           "1.0.20"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -530,21 +530,22 @@ public void OnPluginStart()
     PrintToServer("[All_round_team_manager] 正在加载 v%s（%s）",
                   PLUGIN_VERSION, g_bLateLoad ? "延迟加载/重载" : "服务器启动加载");
 
-    // 服务器首次加载插件时，清除上一次服务器生命周期遗留的老玩家持久化文件。
-    // 典型场景：过关/换图过程中玩家全部退出，服务器空服自动炸服/重启；首图启动时
-    // 若读取到炸服前的旧记录，首位连接的玩家会被当成"等待老玩家恢复"而空等。
+    // 插件装载（OnPluginStart）时清除老玩家持久化文件（如果存在）。
+    // 目的：避免服务器崩溃/重启后，上一生命周期遗留的记录被当成本轮老玩家记录，
+    // 导致首位连接玩家一直等待"老玩家恢复"。
     // 说明：
     //   - 正常过关/换图不会重新执行 OnPluginStart，文件仍由 OnMapStart 的
-    //     LoadOldPlayersFromFile() 读取并删除，不影响同一生命周期内的老玩家恢复；
-    //   - g_bLateLoad=true 表示地图运行中延迟加载/重载插件，保留文件，避免破坏
-    //     换图/重载场景下的持久化兜底；
-    //   - 只有服务器启动后的首次加载（late=false）才清理。
-    if (!g_bLateLoad && FileExists(RESTORE_FILE))
+    //     LoadOldPlayersFromFile() 读取并删除，同一生命周期内的老玩家恢复不受影响；
+    //   - 地图运行中热重载插件时本来就没有需要跨地图恢复的持久化文件，
+    //     因此无论服务器启动加载还是延迟加载/重载，OnPluginStart 一律清理。
+    if (FileExists(RESTORE_FILE))
     {
         if (DeleteFile(RESTORE_FILE))
-            PrintToServer("[All_round_team_manager] 服务器首次加载：已清除上一次生命周期遗留的老玩家持久化文件 %s", RESTORE_FILE);
+            PrintToServer("[All_round_team_manager] 插件装载（%s）：已清除老玩家持久化文件 %s",
+                          g_bLateLoad ? "延迟加载/重载" : "服务器启动加载", RESTORE_FILE);
         else
-            LogError("[All_round_team_manager] 服务器首次加载：无法删除遗留的老玩家持久化文件 %s", RESTORE_FILE);
+            LogError("[All_round_team_manager] 插件装载（%s）：无法删除老玩家持久化文件 %s",
+                     g_bLateLoad ? "延迟加载/重载" : "服务器启动加载", RESTORE_FILE);
     }
 
     LoadTranslations("All_round_team_manager.phrases");
@@ -1590,7 +1591,7 @@ public void OnMapStart()
     DebugLog("[Scenario] OnMapStart 本图恢复场景=%s",
              g_bRestoreSkipSpawnCheck ? "过关" : "换图");
 
-    // 尝试从文件读取持久化数据（兜底：防止插件被重载导致内存数据丢失）
+    // 读取上一张地图留下的老玩家持久化记录
     if (g_hOldPlayerTeams == null)
         g_hOldPlayerTeams = new StringMap();
 
@@ -5083,8 +5084,7 @@ void FinalizePlayerTables(const char[] reason)
 }
 
 /**
- * 将老玩家记录持久化到文件
- * 防止 changelevel 或 map 命令导致插件重载后内存数据丢失
+ * 将老玩家记录持久化到文件，供下一张地图的 OnMapStart 读取
  */
 void SaveOldPlayersToFile()
 {
@@ -5118,7 +5118,7 @@ void SaveOldPlayersToFile()
 }
 
 /**
- * 从文件读取老玩家记录（兜底）
+ * 从文件读取老玩家记录（下一张地图恢复用）
  */
 void LoadOldPlayersFromFile()
 {
