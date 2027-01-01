@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.21
+// 插件版本：1.0.22
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -26,7 +26,7 @@
 //   7. 首次进服旁观视角 —— 首次被放到旁观者的玩家按开场时序设置一次性 ROAMING 视角：
 //        有存活生还者→跟随目标；无存活生还者→清除引擎强制观察状态后传送到生还者出生点；
 //        普通闲置（2→1）不触发
-//   8. AFK 自动移旁观 —— 独立 cvar All_round_director_afk_timeout，锁定 director_afk_timeout
+//   8. AFK 自动移旁观 —— 独立 cvar All_round_director_afk_timeout（不修改、不锁定原版 director_afk_timeout）
 //   9. AFK 自动踢出 —— 整合自 l4d2_kick_afk_player，非闲置玩家无操作超时踢出（管理员免疫/包括管理员）
 //  10. jointeam 引擎拦截 —— 通过 CTerrorPlayer::ClientCommand 接管 jointeam 2，并统一处理恢复期禁用、人数上限、空闲 Bot 与标记轮换
 //  11. 诊断命令 —— sm_collstate（始终输出）/ sm_afk_state（受 All_round_debug_log 控制）
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.21"
+#define PLUGIN_VERSION           "1.0.22"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -191,7 +191,7 @@ enum CvarId
     Cvar_GiveType,               // 装备分配依据（0=不给,1=按槽位设置,2=按存活者平均装备质量）
     Cvar_GiveTime,               // 何时给装备（0=每次出生,1=仅插件创建/复活时）
                                  // ---- AFK 自动移至旁观者 ----
-    Cvar_AfkTimeoutOverride,     // All_round_director_afk_timeout（0=关闭功能并解除锁定）
+    Cvar_AfkTimeoutOverride,     // All_round_director_afk_timeout（0=关闭本插件 AFK 移旁观；不修改原版 director_afk_timeout）
     // ---- AFK 踢出系统 ----
     Cvar_KickAfk,                // All_round_afk_kick（0=禁用,1=管理员免疫,2=包括管理员）
     Cvar_KickAfkSwitch,          // All_round_afk_kick_switch（默认开关）
@@ -213,7 +213,6 @@ float     g_fCvars[Cvar_Max];    // float 类型缓存值
 
 // ---- 引擎 CVar（FindConVar 获取，不纳入枚举）----
 ConVar    g_cSurLimit;             // 游戏原生的 survivor_limit，会被强制同步为生还者实际生效目标（number_of_players 与 target 取较大值）
-ConVar    g_cAfkTimeout;           // director_afk_timeout cvar 句柄
 ConVar    sv_maxplayers;           // 引擎 CVar：服务器最大玩家数
 ConVar    sv_visiblemaxplayers;    // 引擎 CVar：服务器可见最大玩家数
 
@@ -221,10 +220,6 @@ ConVar    sv_visiblemaxplayers;    // 引擎 CVar：服务器可见最大玩家�
 int       g_iSurLimitOriginalFlags;          // survivor_limit 原始 Flags
 int       g_iSurLimitOriginalValue;          // survivor_limit 原始值
 bool      g_bSurLimitBoundsSet;              // 是否已设置 survivor_limit 上限
-int       g_iAfkTimeoutOriginal;             // director_afk_timeout 原始值
-int       g_iAfkTimeoutOriginalFlags;        // director_afk_timeout 原始 Flags（卸载时恢复）
-bool      g_bAfkTimeoutFound;                // 是否已找到 director_afk_timeout
-bool      g_bAfkTimeoutValueSaved;           // 原始值是否已记录（只记录一次，避免把本插件写入的值当成"原始值"）
 int       g_iSvMaxPlayersOriginal;           // sv_maxplayers 原始值
 bool      g_bSvMaxPlayersFound;              // 是否已找到 sv_maxplayers
 int       g_iSvVisibleMaxPlayersOriginal;    // sv_visiblemaxplayers 原始值
@@ -332,7 +327,6 @@ bool      HasAnySurvivor()
 }
 
 // ==================== AFK 自动移至旁观者 ====================
-bool   g_bLockingAfkTimeout;                   // 防止 director_afk_timeout 回调递归的锁标志
 float  g_fLastActiveTime[MAXPLAYERS + 1];      // 每个玩家最后活动时间戳
 bool   g_bWasDead[MAXPLAYERS + 1];             // 上一秒是否处于"死亡生还者"状态（用于识别复活瞬间）
 bool   g_bAfkAtDeath[MAXPLAYERS + 1];          // 死亡期间累计无操作已超阈值 → 复活时应改为闲置（复活瞬间 elapsed 会被视角切换重置，故在死亡期间预先打标记）
@@ -614,7 +608,7 @@ public void OnPluginStart()
     AddCommandListener(OnPlayerRadioUsed, "speak");                     // 玩家语音轮盘表单（L4D2通过speak命令触发）
     AddCommandListener(OnPlayerRadioUsed, "vocalize");                  // 玩家语音指令（兼容vocalize命令）
 
-    // 自动生成配置文件：cfg/sourcemod
+    // 自动生成配置文件：cfg/All_round_cfg/All_round_auto_cfg/Substructure
     AutoExecConfig(true, "All_round_team_manager");
 
     // 初始化老玩家记录表
@@ -627,12 +621,8 @@ public void OnPluginStart()
     if (!g_bHasGoAwayNative)
         PrintToServer("[All_round_team_manager] 警告：当前 Left4DHooks 缺少 L4D_GoAwayFromKeyboard native，闲置者老玩家恢复将回退到命令方式，可能被其他插件的指令监听器拦截。");
 
-    // AFK 自动移至旁观者：director_afk_timeout 的句柄获取与锁定
-    // 必须放在 CreateConVars()（内部会调用 UpdateCvars 建立缓存）之后；
-    // 否则 g_iCvars[Cvar_AfkTimeoutOverride] 仍为 0，这里的首次同步不会生效。
-    EnsureAfkTimeoutConVar();
-    HandleAfkOverrideChanged();
-
+    // AFK 自动移至旁观者：仅由本插件 Timer_AfkCheck 按 All_round_director_afk_timeout 判定；
+    // 不再读取、修改或锁定游戏原版 director_afk_timeout，原版行为完全由服务器配置决定。
     g_hAfkCheckTimer = CreateTimer(1.0, Timer_AfkCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
     KickAfk_EnsureTimer();
 
@@ -708,23 +698,7 @@ public void OnPluginEnd()
         g_bOldSearching[i] = false;
     }
 
-    // ========== 3. 解除 director_afk_timeout 锁定并恢复原始值 ==========
-    if (g_bAfkTimeoutFound && g_cAfkTimeout != null)
-    {
-        UnhookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
-        if (g_bAfkTimeoutValueSaved)
-        {
-            g_bLockingAfkTimeout = true;
-            g_cAfkTimeout.SetInt(g_iAfkTimeoutOriginal);
-            g_bLockingAfkTimeout = false;
-        }
-
-        // 恢复原始 Flags（还原在 EnsureAfkTimeoutConVar 里摘掉的 FCVAR_NOTIFY）。
-        // 必须放在 SetInt 之后：先恢复标志的话，上面那次写值又会广播一次提示。
-        g_cAfkTimeout.Flags = g_iAfkTimeoutOriginalFlags;
-    }
-
-    // ========== 4. 恢复 survivor_limit 原始状态 ==========
+    // ========== 3. 恢复 survivor_limit 原始状态 ==========
     if (g_cSurLimit != null)
     {
         g_cSurLimit.Flags    = g_iSurLimitOriginalFlags;
@@ -733,68 +707,25 @@ public void OnPluginEnd()
             g_cSurLimit.SetBounds(ConVarBound_Upper, false, 0.0);
     }
 
-    // ========== 5. 恢复 sv_maxplayers 和 sv_visiblemaxplayers ==========
+    // ========== 4. 恢复 sv_maxplayers 和 sv_visiblemaxplayers ==========
     if (g_bSvMaxPlayersFound && sv_maxplayers != null)
         sv_maxplayers.SetInt(g_iSvMaxPlayersOriginal);
     if (g_bSvVisibleMaxPlayersFound && sv_visiblemaxplayers != null)
         sv_visiblemaxplayers.SetInt(g_iSvVisibleMaxPlayersOriginal);
 
-    // ========== 6. 清理数据结构 ==========
+    // ========== 5. 清理数据结构 ==========
     delete g_hOldPlayerTeams;
     delete g_aMeleeScripts;
 }
 
-/**
- * 取得 director_afk_timeout 句柄并挂上变更钩子（幂等，可重复调用）
- *
- * 单独抽出来是因为它必须"晚于"两种情况才能生效：
- *   1) 本插件的 CVar 缓存已建立（CreateConVars -> UpdateCvars），
- *      否则这里应用锁定值时读到的是空缓存；
- *   2) 服务器/游戏已经把 director_afk_timeout 创建出来。
- * 句柄只获取一次，原始值也只记录一次 —— 否则后续调用会把本插件写入的
- * 锁定值当成"原始值"记下来，卸载恢复就会恢复成锁定值。
- *
- * 【为什么在这里摘掉 FCVAR_NOTIFY】
- *   director_afk_timeout 是游戏自带的 ConVar，且带 FCVAR_NOTIFY 标志，
- *   引擎会在它的值被改变时向聊天框广播"服务器 'director_afk_timeout' 参数改为 X"。
- *   本插件在装载时把它锁成 0、卸载时恢复原值，若不摘掉该标志就会在每次装卸时刷提示。
- *   这与下方处理 survivor_limit 的做法一致（g_cSurLimit.Flags &= ~FCVAR_NOTIFY）。
- *   标志在整个插件生命周期内保持摘除状态，卸载时在 OnPluginEnd 里恢复。
- */
-void EnsureAfkTimeoutConVar()
-{
-    if (g_bAfkTimeoutFound)
-        return;
-
-    g_cAfkTimeout = FindConVar("director_afk_timeout");
-    if (g_cAfkTimeout == null)
-        return;    // 还没创建出来：下次 OnConfigsExecuted 再试
-
-    HookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
-    g_bAfkTimeoutFound         = true;
-    g_iAfkTimeoutOriginal      = g_cAfkTimeout.IntValue;    // 保存原始值，卸载时恢复
-    g_bAfkTimeoutValueSaved    = true;
-
-    // 保存原始 Flags 并摘掉 NOTIFY：避免本插件写值时引擎向聊天框广播变更提示
-    g_iAfkTimeoutOriginalFlags = g_cAfkTimeout.Flags;
-    g_cAfkTimeout.Flags &= ~FCVAR_NOTIFY;
-}
-
 // ====================================================================================================
-//  AFK 超时覆盖：director_afk_timeout 的锁定策略
+//  AFK 自动移旁观：仅使用本插件自己的 All_round_director_afk_timeout
 // ----------------------------------------------------------------------------------------------------
-//  All_round_director_afk_timeout >= 2 时：把 director_afk_timeout 锁成 0，
-//      即彻底关掉游戏原版的"闲置自动转旁观"，改由本插件的 Timer_AfkCheck 全权负责。
-//      为什么不是写成 值+1：原版计时与本插件计时是两套独立逻辑，写 值+1 只是让原版
-//      比本插件晚 1 秒触发，两套逻辑会互相干扰（原版把玩家转旁观后本插件的状态判断跟着乱）。
-//      锁成 0 就是明确的"原版不参与"。
-//      （顺带说明：1 秒阈值本就不合理，所以沿用"大于 1 才启用"这个界限。）
-//  All_round_director_afk_timeout == 1 时：不锁原版，但 Timer_AfkCheck 仍以 1 秒阈值运行；
-//      若服务器再次配置 director_afk_timeout，原版计时与本插件计时会并存。
-//  All_round_director_afk_timeout == 0 时：不写这个 cvar、解除锁定，Timer_AfkCheck 直接关闭，
-//      原版行为保持不变。
+//  - All_round_director_afk_timeout > 0：Timer_AfkCheck 按该秒数判定；
+//  - All_round_director_afk_timeout == 0：关闭本插件的 AFK 自动移旁观。
+//  本插件不再 FindConVar / Hook / 读写 / 剥离 Flags / 锁定 / 还原游戏原版 director_afk_timeout；
+//  原版阈值与是否启用完全由服务器/游戏自身配置决定；两者同时启用时各按自己的逻辑运行。
 // ====================================================================================================
-#define AFK_OVERRIDE_MIN        2    // All_round_director_afk_timeout 达到此值才接管（>1）
 
 // 挂机多久后播报"即将被踢出"警告（秒）。
 //   与踢出阈值无关：无论最终阈值多少，只要挂机达到这个时长就提示一次。
@@ -846,71 +777,6 @@ void EnsureAfkTimeoutConVar()
 #define START_AREA_NAV_SETTLE_TIME    1.5
 #define START_AREA_NAV_MAX_WAIT       3.0
 #define START_AREA_NAV_Z_OFFSET       18.0
-
-// 当前是否处于"由本插件接管 AFK 判定"的状态
-bool IsAfkOverrideLockActive()
-{
-    return (g_iCvars[Cvar_AfkTimeoutOverride] >= AFK_OVERRIDE_MIN);
-}
-
-// 处理 AFK 超时覆盖：锁定 director_afk_timeout
-void HandleAfkOverrideChanged()
-{
-    // 句柄还没拿到就现在拿（首次调用发生在 CVar 创建之后、句柄获取之前）
-    EnsureAfkTimeoutConVar();
-
-    if (g_cAfkTimeout == null)
-        return;
-
-    if (IsAfkOverrideLockActive())
-    {
-        // 锁成 0：禁用游戏原版的挂机自动闲置，避免与插件自己的计时器互相干扰
-        if (g_cAfkTimeout.IntValue != 0)
-        {
-            g_bLockingAfkTimeout = true;
-            g_cAfkTimeout.SetInt(0);
-            g_bLockingAfkTimeout = false;
-        }
-
-        DebugLog("[AFK] director_afk_timeout 已锁定为 0（禁用原版挂机闲置；All_round_director_afk_timeout=%d）",
-                 g_iCvars[Cvar_AfkTimeoutOverride]);
-    }
-    // 未达到接管条件时不修改，解除锁定
-}
-
-/**
- * director_afk_timeout 变更回调
- * 接管状态下阻止外部修改，强制改回 0 —— 全程静默，不向聊天框输出任何提示
- * 未接管时不干预
- *
- * 【为什么静默】很多趣味/剧情地图的 VScript 会在每张图、每个区域开头执行
- *   Convars.SetValue("director_afk_timeout", "9999")，本意是让玩家看完长动画不被判定挂机。
- *   这个目的和本插件完全一致，而且被本插件接管后依然达成；但脚本每进一个区域就设一次
- *   （忧郁5 的 custom_weapon_lab_controller.nut 里设了 9 处），若每次都弹提示会刷屏。
- *   所以统一静默：拦下并改回 0，只留一条调试日志备查。
- *   玩家手动改同样是静默失败（结果仍是 0，不需要额外告知）。
- */
-public void OnAfkTimeoutChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-    if (g_bLockingAfkTimeout)
-        return;
-
-    if (!IsAfkOverrideLockActive())
-        return;    // 功能未接管，不锁定
-
-    int actualValue = g_cAfkTimeout.IntValue;
-
-    if (actualValue != 0)
-    {
-        // 阻止修改，强制改回锁定值 0
-        g_bLockingAfkTimeout = true;
-        g_cAfkTimeout.SetInt(0);
-        g_bLockingAfkTimeout = false;
-
-        // 静默例外：只在调试开关打开时留一条记录，便于确认"确实被拦了、不是没生效"
-        DebugLog("[AFK] 已静默拦截对 director_afk_timeout 的修改：%s → 0", newValue);
-    }
-}
 
 // ====================================================================================================
 //  动画（Cutscene）状态检测
@@ -980,7 +846,8 @@ bool ShouldPauseAfkTimer(int client)
  *   - 存活玩家（生还者/感染者/闲置者）：无操作达到 All_round_director_afk_timeout 秒后移旁观；
  *   - 死亡生还者：死亡期间继续累计，到阈值打 g_bAfkAtDeath 标记，复活时转闲置（ForceGoAway）；
  *   - 过场动画/被特感控制期间暂停计时；
- *   - All_round_director_afk_timeout 为 0 时关闭功能。
+ *   - All_round_director_afk_timeout 为 0 时关闭本插件功能；
+ *   - 本计时器独立于游戏原版 director_afk_timeout，不读取也不修改原版值。
  */
 public Action Timer_AfkCheck(Handle timer)
 {
@@ -1561,11 +1428,6 @@ public void OnMapStart()
     // 缓存所有 cvar 值
     UpdateCvars();
 
-    // 新地图开始后再确认一次 AFK 锁定值：
-    //   换图时游戏/服务器配置可能重新写过 director_afk_timeout，
-    //   这里把它按本插件的设置写回（句柄若还没拿到则顺便获取）。
-    HandleAfkOverrideChanged();
-
     // 加载近战武器列表和预缓存武器模型（武器分配功能）
     GetMeleeStringTable();
     for (int i = 0; i < sizeof g_sWeaponModels; i++)
@@ -1734,13 +1596,6 @@ public void OnConfigsExecuted()
         UpdateServerNowPlayers();
     }
     GeCvars_Weapon();
-
-    // 配置执行完毕后重新确认 AFK 锁定值。
-    // 服务器自己的 cfg 可能在插件加载之后才写 director_afk_timeout，
-    // 那样 OnPluginStart 里写入的值会被覆盖 —— 这里补一次，保证最终生效的是本插件的值。
-    // （HandleAfkOverrideChanged 会把 override 值写进 director_afk_timeout，
-    //   于是 director_afk_timeout 每次被外部改动都会触发 OnAfkTimeoutChanged 把它改回来。）
-    HandleAfkOverrideChanged();
 
     // AFK 踢出系统：初始化默认开关（仅在管理员未使用 sm_timer 切换过时）
     if (!g_bKickAfkInit)
@@ -2441,7 +2296,7 @@ Action Timer_ShowSpectatorHint(Handle timer, int userid)
 
 /**
  * 插件自定义 CVar 发生变更时的统一回调
- * 先刷新缓存，再处理阵营上限修正、survivor_limit 同步、AFK 锁定等副作用。
+ * 先刷新缓存，再处理阵营上限修正、survivor_limit 同步等副作用。
  */
 void OnCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
@@ -2615,10 +2470,6 @@ void OnCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 
         UpdateServerNowPlayers();
     }
-    else if (convar == g_hCvars[Cvar_AfkTimeoutOverride])
-    {
-        HandleAfkOverrideChanged();
-    }
 }
 
 // ============================================================
@@ -2653,11 +2504,10 @@ void CreateConVars()
     g_hCvars[Cvar_GiveTime]            = CreateConVar("All_round_give_time", "1", "=== 什么时候给玩家装备 ===  \n=== 0：每次出生时 | 1：只在本插件创建Bot时 === ", CVAR_FLAGS);
 
     // ---- AFK 自动移至旁观者 ----
-    // 注意本项【故意不使用 CVAR_FLAGS(FCVAR_NOTIFY)】：
-    //   FCVAR_NOTIFY 会让每次值变更都在聊天框广播，而本插件在装载/卸载时都会
-    //   改写它（锁定为 0 / 恢复原值），若带 NOTIFY 就会在装卸时刷出提示。
-    //   其余 All_round_* cvar 仍保留 NOTIFY（正常运营中很少变更，便于管理员察觉）。
-    g_hCvars[Cvar_AfkTimeoutOverride]  = CreateConVar("All_round_director_afk_timeout", "45", "=== 玩家无操作多少秒将其移动至旁观者（0：关闭功能） === ", FCVAR_NONE, true, 0.0);
+    // 仅控制本插件 Timer_AfkCheck 的阈值，不读取、不修改、不锁定游戏原版 director_afk_timeout。
+    // 原版是否启用及其阈值完全由服务器/游戏配置决定；若两边同时启用，两者会各自按自身逻辑运行。
+    // 继续使用 FCVAR_NONE，避免与旧版配置/通知行为产生不必要变化。
+    g_hCvars[Cvar_AfkTimeoutOverride]  = CreateConVar("All_round_director_afk_timeout", "45", "=== 本插件判定玩家无操作多少秒后将其移动至旁观者（0：关闭本插件 AFK 移旁观；不修改原版 director_afk_timeout） === ", FCVAR_NONE, true, 0.0);
 
     // ---- AFK 踢出系统 ----
     g_hCvars[Cvar_KickAfk]             = CreateConVar("All_round_afk_kick", "2", "=== 启用普通玩家或管理员挂机超时踢出 （总开关，禁用后指令开关也不可用）（0：禁用 | 1：启用（管理员免疫） | 2：启用（包括管理员）） === ", FCVAR_NOTIFY);
@@ -3494,8 +3344,8 @@ public Action Cmd_AfkState(int client, int args)
     float now       = GetEngineTime();
 
     PrintToServer("===== sm_afk_state =====");
-    PrintToServer("阈值(All_round_director_afk_timeout) = %d%s",
-                  threshold, (threshold <= 0) ? "（为 0：AFK 自动移旁观关闭）" : "");
+    PrintToServer("阈值(All_round_director_afk_timeout，本插件) = %d%s",
+                  threshold, (threshold <= 0) ? "（为 0：本插件 AFK 自动移旁观关闭；原版 director_afk_timeout 不受本插件控制）" : "");
     PrintToServer("定时器 = %s", (g_hAfkCheckTimer != null) ? "运行中" : "已停止");
     PrintToServer("字段：client / 阵营 / 存活 / 上一拍死亡 / 复活后闲置 / 累计阈值");
 

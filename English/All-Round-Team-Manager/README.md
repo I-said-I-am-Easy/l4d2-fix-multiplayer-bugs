@@ -1,4 +1,4 @@
-﻿# All-Round Team Manager
+# All-Round Team Manager
 
 > [!WARNING]
 > This plugin creates a persistent file at `addons/sourcemod/data/All_round_team_restore.txt` to record player team information across maps. Pay close attention!
@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.21**
+Current version: **1.0.22**
 
 ## Supported Environment
 
@@ -118,7 +118,7 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 | `All_round_give_slot4` | `0` | What medication is given: 0: none \| 3: all |
 | `All_round_give_type` | `0` | What the players' equipment is based on: 0: none; 1: the setting for each slot \| 2: the average primary-weapon quality of other living survivors (primary weapon only; secondary weapons still use their slot setting) |
 | `All_round_give_time` | `1` | When players are given equipment: 0: on every spawn \| 1: only when this plugin creates a Bot |
-| `All_round_director_afk_timeout` | `45` | Number of seconds of player inactivity before the player is moved to spectators (0: disables the feature) |
+| `All_round_director_afk_timeout` | `45` | Seconds of inactivity before this plugin moves the player to spectators (0: disables this plugin's AFK auto-move; **no longer modifies or locks the stock `director_afk_timeout`**) |
 | `All_round_afk_kick` | `2` | Enables idle-timeout kicking of regular players or admins (master switch; once disabled, the command switch is also unavailable) (0: disabled \| 1: enabled (admins exempt) \| 2: enabled (including admins)) |
 | `All_round_afk_kick_switch` | `1` | Sets whether automatic kicking of players or admins is on or off by default? (enter the !timer command to turn it off or on) (0: off \| 1: on) |
 | `All_round_afk_player_kick_time` | `600` | Sets the idle-timeout kick time for regular players (seconds; values below 300 seconds are not recommended) |
@@ -197,6 +197,7 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.22**: removed the locking of the stock `director_afk_timeout`: it no longer calls FindConVar / hooks / reads or writes / strips `FCVAR_NOTIFY` / forces 0 / restores on unload; `All_round_director_afk_timeout` only controls this plugin's `Timer_AfkCheck`; whether the stock logic runs and its threshold are fully controlled by the server/game, and if both are enabled they each run on their own;
 - **1.0.21**: fixed local-server `OnSavingEntities` empty-`coop` downgrading a chapter end into a map change: retain the chapter-end flag when `info_changelevel` is valid and fall back to `unify` at the `changelevel` stage; added SteamID `validate=false` fallback filtering `PENDING/LAN/BOT`; use cached identifiers when a connected client is briefly not in game; added `[Auth]`/`[Disconnect]`/`[Unify]` capture diagnostics;
 - **1.0.20**: returning-player persistence-file cleanup now runs unconditionally on every plugin load (`OnPluginStart`, including late loads/hot reloads); removed the `late=false`-only restriction and updated related logs/comments; normal chapter/map transitions still read and delete the file in `OnMapStart`;
 - **1.0.19**: fixed safe-area validation and leave interception during returning-player restoration: use NavArea `SPAWN_CHECKPOINT` / `PLAYER_START` attributes to validate the start; teleport leaving survivors directly to the validated `PLAYER_START+CHECKPOINT` NavArea (velocity zeroed); immediately lift `calm_time` and other returning-player restrictions when the start is invalid or survivors have left; completely removed the old teleport-frequency bad-start fallback and `warp_to_start_area` teleport;

@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.21
+// Plugin version: 1.0.22
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -26,7 +26,7 @@
 //   7. Initial spectator view on first join — players first placed in spectator get a one-shot ROAMING view per the intro sequence:
 //        living survivors exist→follow the target; no living survivors→clear the engine's forced observer mode, then teleport to the survivor spawn point;
 //        ordinary idle (2→1) does not trigger it
-//   8. AFK auto-move to spectator — standalone cvar All_round_director_afk_timeout, locks director_afk_timeout
+//   8. AFK auto-move to spectator — standalone cvar All_round_director_afk_timeout (does not modify or lock the stock director_afk_timeout)
 //   9. AFK auto-kick — integrated from l4d2_kick_afk_player: non-idle players are kicked on inactivity timeout (admins immune/admins included)
 //  10. jointeam engine interception — takes over jointeam 2 via CTerrorPlayer::ClientCommand, and uniformly handles restoration blocking, player caps, free Bots and mark rotation
 //  11. Diagnostic commands — sm_collstate (always outputs) / sm_afk_state (controlled by All_round_debug_log)
@@ -51,7 +51,7 @@ native void BlockAutoIdle_AllowOnce(int client);
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.21"
+#define PLUGIN_VERSION           "1.0.22"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -191,7 +191,7 @@ enum CvarId
     Cvar_GiveType,               // Equipment assignment basis (0=none,1=per-slot settings,2=average equipment quality of survivors)
     Cvar_GiveTime,               // When to give equipment (0=on every spawn,1=only when the plugin creates/respawns)
                                  // ---- AFK auto-move to spectator ----
-    Cvar_AfkTimeoutOverride,     // All_round_director_afk_timeout (0=disable the feature and release the lock)
+    Cvar_AfkTimeoutOverride,     // All_round_director_afk_timeout (0=disable this plugin's AFK auto-move; does not modify the stock director_afk_timeout)
     // ---- AFK kick system ----
     Cvar_KickAfk,                // All_round_afk_kick (0=disabled,1=admins immune,2=admins included)
     Cvar_KickAfkSwitch,          // All_round_afk_kick_switch (default switch)
@@ -213,7 +213,6 @@ float     g_fCvars[Cvar_Max];    // Cached float values
 
 // ---- Engine CVars (obtained via FindConVar, not part of the enum)----
 ConVar    g_cSurLimit;             // The game's native survivor_limit, forcibly synced to the effective survivor target (the larger of number_of_players and target)
-ConVar    g_cAfkTimeout;           // director_afk_timeout cvar handle
 ConVar    sv_maxplayers;           // Engine CVar: maximum server player count
 ConVar    sv_visiblemaxplayers;    // Engine CVar: visible maximum server player count
 
@@ -221,10 +220,6 @@ ConVar    sv_visiblemaxplayers;    // Engine CVar: visible maximum server player
 int       g_iSurLimitOriginalFlags;          // Original Flags of survivor_limit
 int       g_iSurLimitOriginalValue;          // Original value of survivor_limit
 bool      g_bSurLimitBoundsSet;              // Whether the survivor_limit upper bound has been set
-int       g_iAfkTimeoutOriginal;             // Original value of director_afk_timeout
-int       g_iAfkTimeoutOriginalFlags;        // Original Flags of director_afk_timeout (restored on unload)
-bool      g_bAfkTimeoutFound;                // Whether director_afk_timeout has been found
-bool      g_bAfkTimeoutValueSaved;           // Whether the original value has been recorded (recorded only once, to avoid treating a value written by this plugin as the "original value")
 int       g_iSvMaxPlayersOriginal;           // Original value of sv_maxplayers
 bool      g_bSvMaxPlayersFound;              // Whether sv_maxplayers has been found
 int       g_iSvVisibleMaxPlayersOriginal;    // Original value of sv_visiblemaxplayers
@@ -332,7 +327,6 @@ bool      HasAnySurvivor()
 }
 
 // ==================== AFK auto-move to spectator ====================
-bool   g_bLockingAfkTimeout;                   // Lock flag preventing recursion in director_afk_timeout callbacks
 float  g_fLastActiveTime[MAXPLAYERS + 1];      // Last activity timestamp for each player
 bool   g_bWasDead[MAXPLAYERS + 1];             // Whether the player was a "dead survivor" in the previous second (used to detect the respawn instant)
 bool   g_bAfkAtDeath[MAXPLAYERS + 1];          // Cumulative inactivity during death already exceeded the threshold → should become idle on respawn (the elapsed value is reset by the view switch at the respawn instant, so the flag is set in advance while dead)
@@ -627,12 +621,8 @@ public void OnPluginStart()
     if (!g_bHasGoAwayNative)
         PrintToServer("[All_round_team_manager] Warning: the current Left4DHooks is missing the L4D_GoAwayFromKeyboard native; restoring idle returning players will fall back to the command path and may be blocked by command listeners from other plugins.");
 
-    // AFK auto-move to spectator: handle acquisition and locking for director_afk_timeout
-    // Must come after CreateConVars() (which calls UpdateCvars to build the cache);
-    // otherwise g_iCvars[Cvar_AfkTimeoutOverride] is still 0 and the first sync here does not take effect.
-    EnsureAfkTimeoutConVar();
-    HandleAfkOverrideChanged();
-
+    // AFK auto-move to spectator: only Timer_AfkCheck uses this plugin's All_round_director_afk_timeout;
+    // the stock director_afk_timeout is no longer read, modified or locked, and remains fully controlled by the server config.
     g_hAfkCheckTimer = CreateTimer(1.0, Timer_AfkCheck, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
     KickAfk_EnsureTimer();
 
@@ -708,23 +698,7 @@ public void OnPluginEnd()
         g_bOldSearching[i] = false;
     }
 
-    // ========== 3. Release the director_afk_timeout lock and restore the original value ==========
-    if (g_bAfkTimeoutFound && g_cAfkTimeout != null)
-    {
-        UnhookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
-        if (g_bAfkTimeoutValueSaved)
-        {
-            g_bLockingAfkTimeout = true;
-            g_cAfkTimeout.SetInt(g_iAfkTimeoutOriginal);
-            g_bLockingAfkTimeout = false;
-        }
-
-        // Restore the original Flags (put back the FCVAR_NOTIFY removed in EnsureAfkTimeoutConVar).
-        // Must come after SetInt: restoring the flag first would make the write above broadcast another notice.
-        g_cAfkTimeout.Flags = g_iAfkTimeoutOriginalFlags;
-    }
-
-    // ========== 4. Restore the original survivor_limit state ==========
+    // ========== 3. Restore the original survivor_limit state ==========
     if (g_cSurLimit != null)
     {
         g_cSurLimit.Flags    = g_iSurLimitOriginalFlags;
@@ -733,68 +707,27 @@ public void OnPluginEnd()
             g_cSurLimit.SetBounds(ConVarBound_Upper, false, 0.0);
     }
 
-    // ========== 5. Restore sv_maxplayers and sv_visiblemaxplayers ==========
+    // ========== 4. Restore sv_maxplayers and sv_visiblemaxplayers ==========
     if (g_bSvMaxPlayersFound && sv_maxplayers != null)
         sv_maxplayers.SetInt(g_iSvMaxPlayersOriginal);
     if (g_bSvVisibleMaxPlayersFound && sv_visiblemaxplayers != null)
         sv_visiblemaxplayers.SetInt(g_iSvVisibleMaxPlayersOriginal);
 
-    // ========== 6. Clean up data structures ==========
+    // ========== 5. Clean up data structures ==========
     delete g_hOldPlayerTeams;
     delete g_aMeleeScripts;
 }
 
-/**
- * Obtain the director_afk_timeout handle and attach the change hook (idempotent, safe to call repeatedly)
- *
- * It is factored out because it can only take effect "after" two conditions are met:
- *   1) this plugin's CVar cache has been built (CreateConVars -> UpdateCvars),
- *      otherwise applying the lock value here reads an empty cache;
- *   2) the server/game has already created director_afk_timeout.
- * The handle is fetched only once and the original value recorded only once — otherwise a later call would store
- * the lock value this plugin wrote as the "original value", and unload restoration would restore the lock value.
- *
- * [Why FCVAR_NOTIFY is stripped here]
- *   director_afk_timeout is a game-provided ConVar and carries the FCVAR_NOTIFY flag,
- *   so the engine broadcasts "server 'director_afk_timeout' changed to X" in chat whenever its value changes.
- *   This plugin locks it to 0 on load and restores the original value on unload, so without stripping the flag every load and unload would spam notices.
- *   This matches the handling of survivor_limit below (g_cSurLimit.Flags &= ~FCVAR_NOTIFY).
- *   The flag stays stripped for the whole plugin lifetime and is restored in OnPluginEnd on unload.
- */
-void EnsureAfkTimeoutConVar()
-{
-    if (g_bAfkTimeoutFound)
-        return;
-
-    g_cAfkTimeout = FindConVar("director_afk_timeout");
-    if (g_cAfkTimeout == null)
-        return;    // Not created yet: retry in the next OnConfigsExecuted
-
-    HookConVarChange(g_cAfkTimeout, OnAfkTimeoutChanged);
-    g_bAfkTimeoutFound         = true;
-    g_iAfkTimeoutOriginal      = g_cAfkTimeout.IntValue;    // Save the original value and restore it on unload
-    g_bAfkTimeoutValueSaved    = true;
-
-    // Save the original Flags and strip NOTIFY so the engine does not broadcast a change notice when this plugin writes the value
-    g_iAfkTimeoutOriginalFlags = g_cAfkTimeout.Flags;
-    g_cAfkTimeout.Flags &= ~FCVAR_NOTIFY;
-}
-
 // ====================================================================================================
-//  AFK timeout override: locking policy for director_afk_timeout
+//  AFK auto-move to spectator: only uses this plugin's own All_round_director_afk_timeout
 // ----------------------------------------------------------------------------------------------------
-//  When All_round_director_afk_timeout >= 2: lock director_afk_timeout to 0,
-//      i.e. turn off the game's stock "auto idle to spectator" entirely and let this plugin's Timer_AfkCheck handle it completely.
-//      Why not write value+1: the stock timer and this plugin's timer are two independent pieces of logic; writing value+1 would only make the stock timer
-//      fire 1 second after this plugin's, and the two would interfere with each other (after the stock logic moves a player to spectators, this plugin's state checks get confused).
-//      Locking to 0 is an explicit "stock logic does not participate".
-//      (Side note: a 1-second threshold is unreasonable anyway, hence the "only enable above 1" boundary.)
-//  When All_round_director_afk_timeout == 1: do not lock the stock timer, but Timer_AfkCheck still runs with a 1-second threshold;
-//      if the server configures director_afk_timeout again, the stock timer and this plugin's timer will coexist.
-//  When All_round_director_afk_timeout == 0: do not write this cvar, release the lock, and shut Timer_AfkCheck down;
-//      stock behavior remains unchanged.
+//  - All_round_director_afk_timeout > 0: Timer_AfkCheck uses this value as the threshold;
+//  - All_round_director_afk_timeout == 0: disables this plugin's AFK auto-move to spectator.
+//  This plugin no longer FindConVar / hooks / reads or writes / strips flags from / locks / restores the stock
+//  director_afk_timeout; whether the stock AFK logic runs and its threshold are entirely controlled by the server/game.
+//  When both are enabled, each runs according to its own logic.
 // ====================================================================================================
-#define AFK_OVERRIDE_MIN        2    // Take over only when All_round_director_afk_timeout reaches this value (>1)
+
 
 // How long a player must idle before the "about to be kicked" warning is announced (seconds).
 //   Independent of the kick threshold: whatever the final threshold, the warning fires once this idle time is reached.
@@ -846,71 +779,6 @@ void EnsureAfkTimeoutConVar()
 #define START_AREA_NAV_SETTLE_TIME    1.5
 #define START_AREA_NAV_MAX_WAIT       3.0
 #define START_AREA_NAV_Z_OFFSET       18.0
-
-// Whether the "AFK detection taken over by this plugin" state is currently active
-bool IsAfkOverrideLockActive()
-{
-    return (g_iCvars[Cvar_AfkTimeoutOverride] >= AFK_OVERRIDE_MIN);
-}
-
-// Handle the AFK timeout override: lock director_afk_timeout
-void HandleAfkOverrideChanged()
-{
-    // Fetch the handle now if it has not been fetched yet (the first call happens after CVar creation but before handle acquisition)
-    EnsureAfkTimeoutConVar();
-
-    if (g_cAfkTimeout == null)
-        return;
-
-    if (IsAfkOverrideLockActive())
-    {
-        // Lock to 0: disable the game's stock idle handling so it does not interfere with the plugin's own timer
-        if (g_cAfkTimeout.IntValue != 0)
-        {
-            g_bLockingAfkTimeout = true;
-            g_cAfkTimeout.SetInt(0);
-            g_bLockingAfkTimeout = false;
-        }
-
-        DebugLog("[AFK] director_afk_timeout is locked to 0 (stock idle handling disabled; All_round_director_afk_timeout=%d)",
-                 g_iCvars[Cvar_AfkTimeoutOverride]);
-    }
-    // Do not modify when the takeover condition is not met; release the lock
-}
-
-/**
- * director_afk_timeout change callback
- * While takeover is active, block external changes and force the value back to 0 — fully silent, nothing is printed to chat
- * Do nothing when takeover is not active
- *
- * [Why silent] The VScript of many fun/story maps runs
- *   Convars.SetValue("director_afk_timeout", "9999") at the start of every map and area, intending to keep players who watch long cutscenes from being treated as idle.
- *   That intent matches this plugin exactly and is still achieved under the takeover; but a script sets it every time an area is entered
- *   (9 places in Melancholy 5's custom_weapon_lab_controller.nut), and a notice every time would flood chat.
- *   So it is uniformly silent: intercept and revert to 0, leaving only one debug log entry for reference.
- *   A manual change by a player also fails silently (the result is still 0, so no extra notice is needed).
- */
-public void OnAfkTimeoutChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-    if (g_bLockingAfkTimeout)
-        return;
-
-    if (!IsAfkOverrideLockActive())
-        return;    // Feature not taken over, do not lock
-
-    int actualValue = g_cAfkTimeout.IntValue;
-
-    if (actualValue != 0)
-    {
-        // Block the change and force the value back to the lock value 0
-        g_bLockingAfkTimeout = true;
-        g_cAfkTimeout.SetInt(0);
-        g_bLockingAfkTimeout = false;
-
-        // Silent exception: log one entry only when the debug switch is on, to confirm the change was really intercepted and not simply ignored
-        DebugLog("[AFK] Silently intercepted a change to director_afk_timeout: %s -> 0", newValue);
-    }
-}
 
 // ====================================================================================================
 //  Cutscene state detection
@@ -980,7 +848,8 @@ bool ShouldPauseAfkTimer(int client)
  *   - Living players (survivor/infected/idle): moved to spectators after All_round_director_afk_timeout seconds of inactivity;
  *   - Dead survivors: continue accumulating during death; at the threshold set the g_bAfkAtDeath flag and become idle on respawn (ForceGoAway);
  *   - Timer paused during cutscenes / Special Infected control;
- *   - The feature is disabled when All_round_director_afk_timeout is 0.
+ *   - Disables this plugin's feature when All_round_director_afk_timeout is 0;
+ *   - This timer is independent of the stock director_afk_timeout and neither reads nor modifies it.
  */
 public Action Timer_AfkCheck(Handle timer)
 {
@@ -1561,11 +1430,6 @@ public void OnMapStart()
     // Cache all cvar values
     UpdateCvars();
 
-    // Confirm the AFK locked value once more after the new map starts:
-    //   on a map change the game/server config may have rewritten director_afk_timeout,
-    //   so write it back per this plugin's setting here (fetching the handle too if not yet obtained).
-    HandleAfkOverrideChanged();
-
     // Load the melee weapon list and precache the weapon models (weapon assignment feature)
     GetMeleeStringTable();
     for (int i = 0; i < sizeof g_sWeaponModels; i++)
@@ -1734,13 +1598,6 @@ public void OnConfigsExecuted()
         UpdateServerNowPlayers();
     }
     GeCvars_Weapon();
-
-    // Re-confirm the AFK locked value after the configs are executed.
-    // The server's own cfg may write director_afk_timeout only after the plugin loads,
-    // overriding the value written in OnPluginStart — redo it here so this plugin's value finally wins.
-    // (HandleAfkOverrideChanged writes the override value into director_afk_timeout,
-    //   so every external change of director_afk_timeout triggers OnAfkTimeoutChanged to change it back.)
-    HandleAfkOverrideChanged();
 
     // AFK kick system: initialize the default switch (only when no admin has toggled it via sm_timer)
     if (!g_bKickAfkInit)
@@ -2441,7 +2298,7 @@ Action Timer_ShowSpectatorHint(Handle timer, int userid)
 
 /**
  * Unified callback for when a plugin-defined CVar changes
- * Refreshes the cache first, then handles side effects such as team cap corrections, survivor_limit sync, and AFK locking.
+ * Refreshes the cache first, then handles side effects such as team cap corrections and survivor_limit sync.
  */
 void OnCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
@@ -2615,10 +2472,6 @@ void OnCvarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 
         UpdateServerNowPlayers();
     }
-    else if (convar == g_hCvars[Cvar_AfkTimeoutOverride])
-    {
-        HandleAfkOverrideChanged();
-    }
 }
 
 // ============================================================
@@ -2653,11 +2506,11 @@ void CreateConVars()
     g_hCvars[Cvar_GiveTime]            = CreateConVar("All_round_give_time", "1", "=== When players are given equipment ===  \n=== 0: every time they spawn | 1: only when this plugin creates a Bot === ", CVAR_FLAGS);
 
     // ---- Auto-move AFK players to spectators ----
-    // Note: this item [deliberately does not use CVAR_FLAGS(FCVAR_NOTIFY)]:
-    //   FCVAR_NOTIFY broadcasts every value change to chat, and this plugin on load/unload
-    //   rewrites it (locks it to 0 / restores the original value); with NOTIFY this would spam hints on load/unload.
-    //   The other All_round_* cvars keep NOTIFY (they rarely change in normal operation, and this lets admins notice).
-    g_hCvars[Cvar_AfkTimeoutOverride]  = CreateConVar("All_round_director_afk_timeout", "45", "=== How many seconds of inactivity before a player is moved to spectators (0: disables the feature) === ", FCVAR_NONE, true, 0.0);
+    // This only controls the threshold of this plugin's Timer_AfkCheck; it does not read, modify or lock the stock
+    // director_afk_timeout. Whether the stock logic is enabled and its threshold are fully controlled by the server/game;
+    // if both are enabled, each runs according to its own logic.
+    // Keep FCVAR_NONE to avoid unnecessary changes to existing configs/notification behavior.
+    g_hCvars[Cvar_AfkTimeoutOverride]  = CreateConVar("All_round_director_afk_timeout", "45", "=== Seconds of inactivity before this plugin moves a player to spectators (0: disables this plugin's AFK auto-move; does not modify the stock director_afk_timeout) === ", FCVAR_NONE, true, 0.0);
 
     // ---- AFK kick system ----
     g_hCvars[Cvar_KickAfk]             = CreateConVar("All_round_afk_kick", "2", "=== Enable idle-timeout kicks for regular players or admins (master switch; when disabled the command switch is also unavailable) (0: disabled | 1: enabled (admins immune) | 2: enabled (including admins)) === ", FCVAR_NOTIFY);
@@ -3494,8 +3347,8 @@ public Action Cmd_AfkState(int client, int args)
     float now       = GetEngineTime();
 
     PrintToServer("===== sm_afk_state =====");
-    PrintToServer("Threshold (All_round_director_afk_timeout) = %d%s",
-                  threshold, (threshold <= 0) ? " (0: AFK auto-move to spectator disabled)" : "");
+    PrintToServer("Threshold (All_round_director_afk_timeout, this plugin) = %d%s",
+                  threshold, (threshold <= 0) ? " (0: this plugin's AFK auto-move to spectator disabled; stock director_afk_timeout is not controlled by this plugin)" : "");
     PrintToServer("Timer = %s", (g_hAfkCheckTimer != null) ? "running" : "stopped");
     PrintToServer("Fields: client / team / alive / deadLast / idleOnRespawn / elapsed/threshold");
 

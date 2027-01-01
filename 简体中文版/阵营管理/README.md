@@ -1,4 +1,4 @@
-﻿# 阵营管理
+# 阵营管理
 
 > [!WARNING]
 > 插件会在 `addons/sourcemod/data/All_round_team_restore.txt` 生成持久化文件，用于跨地图记录玩家阵营信息，请务必注意！
@@ -13,7 +13,7 @@
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.21**
+当前版本：**1.0.22**
 
 ## 支持环境
 
@@ -116,7 +116,7 @@
 | `All_round_give_slot4` | `0` | 药品给什么 0：不给 \| 3：所有 |
 | `All_round_give_type` | `0` | 根据什么来给玩家装备：0：不给 1：每个槽位的设置 \| 2：按其他存活生还者的主武器平均质量（仅主武器；副武器仍走槽位配置） |
 | `All_round_give_time` | `1` | 什么时候给玩家装备：0：每次出生时 \| 1：只在本插件创建Bot时 |
-| `All_round_director_afk_timeout` | `45` | 玩家无操作多少秒将其移动至旁观者（0：关闭功能） |
+| `All_round_director_afk_timeout` | `45` | 本插件判定玩家无操作多少秒后将其移动至旁观者（0：关闭本插件 AFK 移旁观；**不再修改/锁定原版 `director_afk_timeout`**） |
 | `All_round_afk_kick` | `2` | 启用普通玩家或管理员挂机超时踢出（总开关，禁用后指令开关也不可用）（0：禁用 \| 1：启用（管理员免疫） \| 2：启用（包括管理员）） |
 | `All_round_afk_kick_switch` | `1` | 设置默认开启或关闭自动踢出玩家或管理员? （输入指令!timer 关闭或开启）（0：关闭 \| 1：开启） |
 | `All_round_afk_player_kick_time` | `600` | 设置普通玩家挂机超时踢出的时间（秒，不建议低于300秒） |
@@ -195,6 +195,7 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.22**：移除对原版 `director_afk_timeout` 的锁定：不再 FindConVar / Hook / 读写 / 剥离 `FCVAR_NOTIFY` / 强制归零 / 卸载还原；`All_round_director_afk_timeout` 仅控制本插件 `Timer_AfkCheck`；原版是否启用及阈值完全交由服务器/游戏配置，两者同时启用时各自生效；
 - **1.0.21**：修复本地服务器 `OnSavingEntities` 时 `coop` 为空把过关场景降级为换图的问题：`info_changelevel` 有效时保留过关标记，`changelevel` 阶段用 `unify` 兜底记录；SteamID 增加 `validate=false` 兜底并过滤 `PENDING/LAN/BOT`；连接中但瞬时不在游戏内时使用缓存标识符；新增 `[Auth]`/`[断开]`/`[Unify]` 抓取诊断日志；
 - **1.0.20**：老玩家持久化文件清理改为在每次插件装载（`OnPluginStart`，含延迟加载/热重载）时无条件执行；移除仅 `late=false` 才清理的限制，并同步更新日志与相关注释；正常过关/换图仍由 `OnMapStart` 读取并删除文件；
 - **1.0.19**：修复老玩家恢复期间的安全区判定与离开拦截：改用 NavArea 的 `SPAWN_CHECKPOINT` / `PLAYER_START` 校验起点，离开时直接传送到已校验的 `PLAYER_START+CHECKPOINT` NavArea（速度清零），起点无效/已离开时立即解除 `calm_time` 等老玩家限制；完整移除按传送频率判断坏起点的旧兜底与 `warp_to_start_area` 传送；

@@ -4,10 +4,11 @@
 
 [返回项目首页](../README.md) · [English](../English/)
 
-## 最近更新 — 2027-01-01（阵营管理 v1.0.21）
+## 最近更新 — 2027-01-01（阵营管理 v1.0.22）
 
-`阵营管理` 更新至 **v1.0.21**：修复本地服务器 `OnSavingEntities` 时 `coop` 为空把过关场景降级为换图的问题，增加 SteamID 非严格校验/连接中缓存抓取兜底，并补充 `[Auth]`/`[断开]`/`[Unify]` 诊断日志。
+`阵营管理` 更新至 **v1.0.22**：移除对游戏原版 `director_afk_timeout` 的锁定，插件 AFK 自动移旁观仅由 `All_round_director_afk_timeout` 控制。
 
+- **移除原版 AFK 锁定（v1.0.22）：** 不再 `FindConVar` / Hook / 读写 / 剥离 `FCVAR_NOTIFY` / 强制归零 / 卸载还原原版 `director_afk_timeout`；`All_round_director_afk_timeout` 只控制本插件 `Timer_AfkCheck`。原版是否启用及阈值完全由服务器/游戏配置决定；两者同时启用时各自按自身逻辑运行。升级后若旧版曾把原版锁成 0，需重启服务器或在 cfg 中显式设置所需值。
 - **本地服务器 coop 为空 / SteamID 抓取（v1.0.21）：** `info_changelevel` 有效时不再因 `coop=0` 降级换图，`changelevel` 阶段用 `unify` 兜底记录；Steam2 严格校验失败后用 `validate=false` 再试并过滤 `PENDING/LAN/BOT`；客户端仍连接但瞬时 `IsClientInGame=false` 时回退缓存标识符；新增 `[Auth]`/`[断开]`/`[Unify]` 抓取汇总诊断（`All_round_debug_log 1`）。本地 listen server 主机退出/回大厅或 `auth=STEAM_ID_LAN/PENDING` 时建议改用 IP 匹配或专用服务器。
 - **持久化文件清理（v1.0.20）：** 移除仅服务器首次加载（`late=false`）才删除 `All_round_team_restore.txt` 的限制；只要 `OnPluginStart` 执行（服务器启动装载、地图运行中热重载/延迟加载）就删除残留文件，避免上一生命周期旧记录被当成本轮老玩家。正常过关/换图不重新执行 `OnPluginStart`，仍由下一张地图 `OnMapStart` 读取并删除，老玩家恢复不受影响。
 - **BUG（v1.0.19）：** `All_round_old_process_calm_time=45` 时老玩家尚未连接完成，多个生还者 / 人机先后离开会被全局传送频率误判为坏起点，随后只停止拦截离开、却仍保持老玩家限制，导致 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等被禁用；`warp_to_start_area` 还可能把生还者传到只有 `PLAYER_START` 的 NavArea，造成高频重复传送。
