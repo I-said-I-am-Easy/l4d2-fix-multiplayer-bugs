@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // Plugin name: All_round_team_manager (faction management)
-// Plugin version: 1.0.22
+// Plugin version: 1.0.24
 // Feature modules overview:
 //   1. Faction player count control — survivor/infected limits, server total player limit, automatic cvar sync
 //   2. Player command system — sm_away / sm_join / sm_join2 / sm_join3, sm_timer
@@ -42,16 +42,12 @@
 #include <sdktools>       // SDKTools extension, providing SDKCall, GameData, memory operations, etc.
 #include <left4dhooks>    // Left 4 Dead 2 specific extension, providing idle/takeover and other natives
 #include <dhooks>         // DHooks extension, providing DynamicDetour and MRESReturn and other dynamic hook features
-// Optional dependency: the allow-once interface of [L4D2] Block Auto Idle.
-// Its .inc is not included in the source, to avoid a hard compile-time dependency;
-// when the plugin is not installed, AskPluginLoad2 marks it optional and call sites skip it.
-native void BlockAutoIdle_AllowOnce(int client);
 
 // ==================== Plugin info ====================
 #define PLUGIN_NAME              "All_round_team_manager"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "All-Round Team Manager"
-#define PLUGIN_VERSION           "1.0.22"
+#define PLUGIN_VERSION           "1.0.24"
 #define PLUGIN_URL               ""
 
 // ==================== Constant definitions ====================
@@ -506,9 +502,6 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
     g_bLateLoad = late;
 
-    // [L4D2] Block Auto Idle is an optional dependency: this plugin loads normally when it is not installed.
-    MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
-
     // Register the plugin library identifier so other plugins can detect whether this plugin is loaded
     RegPluginLibrary("all_round_team_manager");
 
@@ -773,7 +766,8 @@ public void OnPluginEnd()
 //   NavArea with only PLAYER_START that would trigger "left the safe area" again and cause high-frequency teleports.
 //   - once Nav is ready, scan the whole map once for the initial safe area;
 //   - if no such combination exists, use living survivors' spawn LastKnownArea to confirm a CHECKPOINT start area;
-//   - readiness wait is at most START_AREA_NAV_MAX_WAIT seconds, with no polling afterwards;
+//   - while no living survivor exists yet, stay pending and wait for players/Bots to appear (never time out from map start);
+//   - after the first living survivor is seen, readiness wait is at most START_AREA_NAV_MAX_WAIT seconds, with no polling afterwards;
 //   - invalid start / missing natives / timeout → lift restrictions immediately and let players through.
 #define START_AREA_NAV_CHECK_INTERVAL 0.25
 #define START_AREA_NAV_SETTLE_TIME    1.5
@@ -5312,9 +5306,10 @@ void MarkStartAreaUnsafe(const char[] reason)
  *   1) Once Nav is ready (about 0.25 seconds after map start), scan the whole map once for PLAYER_START+CHECKPOINT:
  *      - found → use it as the teleport target, state=1, stop checking;
  *   2) Otherwise inspect living survivors' current areas:
+ *      - while no living survivor exists, stay pending and validate after players/Bots appear (do not disable early on an empty map start);
  *      - any survivor in a CHECKPOINT area → record that area (prefer one with PLAYER_START) as the target, state=1;
  *      - all survivors have LastKnownArea and none is in a CHECKPOINT area, after 1.5 seconds settle → invalid;
- *   3) readiness wait is at most 3 seconds; timeout, missing Nav natives, or no target → MarkStartAreaUnsafe lifts restrictions;
+ *   3) after the first living survivor is seen, wait at most 3 seconds; timeout, missing Nav natives, or no target → MarkStartAreaUnsafe lifts restrictions;
  *   4) once state is 1/2 or g_bStartAreaUnsafe=true, no further checks are made.
  */
 void CheckStartAreaByNav()
@@ -5411,11 +5406,13 @@ void CheckStartAreaByNav()
         }
     }
 
+    // No living survivor yet: keep the check pending and validate after players/Bots appear
+    // (do not disable early on an empty map). This matches xiaolinRM_aifortify: on a slow Linux
+    // map change, starting the timeout at map start can falsely invalidate the start after 3 seconds
+    // before any Bot or player has spawned.
     if (alive == 0)
     {
         g_fStartAreaNavFirstAlive = 0.0;
-        if ((now - g_fStartAreaNavMapStart) >= START_AREA_NAV_MAX_WAIT)
-            MarkStartAreaUnsafe("Nav check timeout: no living survivor found after map start");
         return;
     }
 
@@ -5438,7 +5435,7 @@ void CheckStartAreaByNav()
         return;
     }
 
-    // 4) Readiness wait limit
+    // 4) Wait limit after the first living survivor is seen
     if ((now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_MAX_WAIT)
         MarkStartAreaUnsafe("Nav check timeout: unable to determine the start safe area");
 }
@@ -9070,28 +9067,7 @@ public Action Timer_ForceGoAwayFromKeyboard(Handle timer, int userid)
         if (g_bHasGoAwayNative)
         {
             // Recommended path: call the game function directly, unaffected by any plugin command listener
-            //
-            // [Required] First request a one-time pass from [L4D2] Block Auto Idle.
-            //   That plugin intercepts at the entry of CTerrorPlayer::GoAwayFromKeyboard every
-            //   idle that is not "player-initiated". This path goes through the L4D_GoAwayFromKeyboard native,
-            //   SDKCalling the game function directly without command dispatch, so that plugin's
-            //   go_away_from_keyboard listener receives no signal at all —
-            //   without requesting the pass, an idler returning player's faction restore, and the automatic idle after respawn,
-            //   would both be blocked by it.
-            //
-            //   When that plugin is not installed the native does not exist, GetFeatureStatus reports unavailable, and this is skipped.
-            //
-            //   [Diagnostics] DebugLog records whether the pass request to BlockAutoIdle succeeded,
-            //   and whether this run used the native or the command fallback path; to diagnose, set
-            //   All_round_debug_log to 1 to see it in the server console.
-            FeatureStatus fs       = GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce");
-            bool          bGranted = (fs == FeatureStatus_Available);
-
-            if (bGranted)
-                BlockAutoIdle_AllowOnce(client);
-
-            DebugLog("[ForceGoAway] client=%d calling L4D_GoAwayFromKeyboard (AllowOnce=%s)",
-                     client, bGranted ? "requested" : "not requested");
+            DebugLog("[ForceGoAway] client=%d calling L4D_GoAwayFromKeyboard", client);
 
             L4D_GoAwayFromKeyboard(client);
         }

@@ -6,7 +6,7 @@
  */
 // ====================================================================================================
 // 插件名称：All_round_team_manager（阵营管理）
-// 插件版本：1.0.22
+// 插件版本：1.0.24
 // 功能模块一览：
 //   1. 阵营人数控制 —— 生还者/感染者上限、服务器总人数上限、cvar 自动同步
 //   2. 玩家指令系统 —— sm_away / sm_join / sm_join2 / sm_join3、sm_timer
@@ -42,16 +42,12 @@
 #include <sdktools>       // SDKTools 扩展，提供 SDKCall、GameData、内存操作等
 #include <left4dhooks>    // Left 4 Dead 2 专用扩展，提供闲置/接管等原生功能
 #include <dhooks>         // DHooks 扩展，提供 DynamicDetour 和 MRESReturn 等动态钩子功能
-// 可选依赖：[L4D2] Block Auto Idle 的放行接口。
-// 不在源码中 include 它的 .inc，避免编译期硬依赖；
-// 未安装该插件时由 AskPluginLoad2 标记为 optional，调用点跳过。
-native void BlockAutoIdle_AllowOnce(int client);
 
 // ==================== 插件信息 ====================
 #define PLUGIN_NAME              "阵营管理"
 #define PLUGIN_AUTHOR            "DeepSeek | Easy | DDRKhat, Marcus101RR, Merudo, Lux, Shadowysn, sorallll | 豆瓣酱な"
 #define PLUGIN_DESCRIPTION       "阵营管理"
-#define PLUGIN_VERSION           "1.0.22"
+#define PLUGIN_VERSION           "1.0.24"
 #define PLUGIN_URL               ""
 
 // ==================== 常量定义 ====================
@@ -506,9 +502,6 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
     g_bLateLoad = late;
 
-    // [L4D2] Block Auto Idle 是可选依赖：未安装时本插件照常加载。
-    MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
-
     // 注册插件库标识，供其他插件检测本插件是否加载
     RegPluginLibrary("all_round_team_manager");
 
@@ -771,7 +764,8 @@ public void OnPluginEnd()
 //   的 NavArea 后再次触发离开、造成高频重复传送。
 //   - Nav 就绪后先一次性扫描全图初始安全区；
 //   - 没有该组合时，用存活生还者出生后的 LastKnownArea 确认 CHECKPOINT 起点区；
-//   - 就绪等待最多 START_AREA_NAV_MAX_WAIT 秒，之后不再轮询；
+//   - 尚无存活生还者时保持未判定，等待玩家/Bot 出现后再校验（不按地图启动时间提前超时）；
+//   - 首次看到存活生还者后最多等待 START_AREA_NAV_MAX_WAIT 秒，之后不再轮询；
 //   - 起点无效 / 缺少原生 / 超时 → 直接解除限制并放行。
 #define START_AREA_NAV_CHECK_INTERVAL 0.25
 #define START_AREA_NAV_SETTLE_TIME    1.5
@@ -5309,9 +5303,10 @@ void MarkStartAreaUnsafe(const char[] reason)
  *   1) Nav 就绪（地图启动约 0.25 秒后）一次性扫描全图 PLAYER_START+CHECKPOINT：
  *      - 找到 → 直接作为传送目标，状态=1，停止检查；
  *   2) 否则看存活生还者当前区域：
+ *      - 尚无存活生还者时保持未判定，等玩家/Bot 出现后再校验（不因空图提前禁用）；
  *      - 任意生还者在 CHECKPOINT 区 → 记录该区（优先带 PLAYER_START 的）作为目标，状态=1；
  *      - 所有生还者 LastKnownArea 都可用且都不在 CHECKPOINT 区，settle 1.5 秒后 → 无效；
- *   3) 就绪等待最多 3 秒；超时、缺少 Nav 原生、无目标 → MarkStartAreaUnsafe 解除限制；
+ *   3) 首次看到存活生还者后最多等待 3 秒；超时、缺少 Nav 原生、无目标 → MarkStartAreaUnsafe 解除限制；
  *   4) 状态一旦为 1/2 或 g_bStartAreaUnsafe=true，后续不再检查。
  */
 void CheckStartAreaByNav()
@@ -5408,11 +5403,12 @@ void CheckStartAreaByNav()
         }
     }
 
+    // 尚无存活生还者：保持未判定，等玩家/Bot 出现后再校验（不因空图提前禁用）。
+    // 与 xiaolinRM_aifortify 一致：地图启动后尚无生还者时不能按地图启动时间起算超时，
+    // 否则 Linux 换图/加载慢、Bot 或玩家尚未出生时会在 3 秒后误判起点无效。
     if (alive == 0)
     {
         g_fStartAreaNavFirstAlive = 0.0;
-        if ((now - g_fStartAreaNavMapStart) >= START_AREA_NAV_MAX_WAIT)
-            MarkStartAreaUnsafe("Nav 校验超时：地图启动后未发现存活生还者");
         return;
     }
 
@@ -5435,7 +5431,7 @@ void CheckStartAreaByNav()
         return;
     }
 
-    // 4) 就绪等待上限
+    // 4) 首次看到存活生还者后的等待上限
     if ((now - g_fStartAreaNavFirstAlive) >= START_AREA_NAV_MAX_WAIT)
         MarkStartAreaUnsafe("Nav 校验超时：无法确定起点安全区");
 }
@@ -9067,28 +9063,7 @@ public Action Timer_ForceGoAwayFromKeyboard(Handle timer, int userid)
         if (g_bHasGoAwayNative)
         {
             // 推荐路径：直接调用游戏函数，不受任何插件指令监听器影响
-            //
-            // 【必须】先向 [L4D2] Block Auto Idle 申请放行一次。
-            //   那个插件会在 CTerrorPlayer::GoAwayFromKeyboard 的入口拦截一切
-            //   "非玩家主动"的闲置。本路径走 L4D_GoAwayFromKeyboard native，
-            //   直接 SDKCall 游戏函数、不经过命令分发，所以那边的
-            //   go_away_from_keyboard 监听器收不到任何信号 ——
-            //   不申请放行的话，闲置者老玩家的阵营恢复、以及复活后的自动闲置
-            //   都会被它拦掉。
-            //
-            //   未安装该插件时 native 不存在，GetFeatureStatus 返回不可用，直接跳过。
-            //
-            //   【诊断】通过 DebugLog 记录是否成功向 BlockAutoIdle 申请放行，
-            //   以及本次走的是 native 还是命令回退路径；排查时把
-            //   All_round_debug_log 设为 1 即可在服务器控制台看到。
-            FeatureStatus fs       = GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce");
-            bool          bGranted = (fs == FeatureStatus_Available);
-
-            if (bGranted)
-                BlockAutoIdle_AllowOnce(client);
-
-            DebugLog("[ForceGoAway] client=%d 调用 L4D_GoAwayFromKeyboard（AllowOnce=%s）",
-                     client, bGranted ? "已申请" : "未申请");
+            DebugLog("[ForceGoAway] client=%d 调用 L4D_GoAwayFromKeyboard", client);
 
             L4D_GoAwayFromKeyboard(client);
         }

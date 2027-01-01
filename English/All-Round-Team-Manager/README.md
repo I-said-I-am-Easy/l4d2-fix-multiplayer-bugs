@@ -15,7 +15,7 @@
 
 Plugin file: `All_round_team_manager.smx` Source: `All_round_team_manager.sp` gamedata: `All_round_team_manager.txt`
 
-Current version: **1.0.22**
+Current version: **1.0.24**
 
 ## Supported Environment
 
@@ -29,11 +29,10 @@ Current version: **1.0.22**
 | Plugin | Purpose | Required |
 |---|---|---|
 | `left4dhooks` | `L4D_*` natives and `L4D2_OnSavingEntities` forwarding | Required |
-| `All_round_block_auto_idle` | `BlockAutoIdle_AllowOnce` allowance interface; skipped automatically when not installed | Optional |
 
 ## Load Order
 
-Load `left4dhooks` first, then this plugin; `All_round_block_auto_idle` is optional and does not affect this plugin's loading when it is not installed.
+Load `left4dhooks` first, then this plugin; no Block Auto Idle native is required.
 
 ## Installation
 
@@ -69,7 +68,7 @@ By default the config file is generated at `left4dead2/cfg/sourcemod/All_round_t
 - The engine's `SurvivorsInSafeArea` only checks whether a living survivor's `LastKnownArea` has `SPAWN_CHECKPOINT`; `SPAWN_PLAYER_START` only marks the "round spawn point" and does not make an area safe by itself. The plugin validates the start from the same Nav attributes:
   1. once Nav is ready, scan the whole map once for an initial safe area carrying both `PLAYER_START + CHECKPOINT` and cache it as the teleport target;
   2. if the map has no such combination, use a `SPAWN_CHECKPOINT` start area confirmed from living survivors at spawn as the target;
-  3. invalid start, missing Nav natives, or a wait longer than 3 seconds → treat the start as unenforceable, lift all returning-player restrictions immediately, and let players through.
+  3. while no living survivor exists after map start, keep validation pending without a map-start timeout; once the first living survivor (player/Bot) appears, wait at most 3 seconds for the Nav check. Invalid start, missing Nav natives, or timeout → treat the start as unenforceable, lift all returning-player restrictions immediately, and let players through.
 - When a survivor tries to leave the safe area, `TeleportEntity` directly to the cached NavArea center (Z +18, velocity zeroed) and return `Plugin_Handled`; `warp_to_start_area` is no longer used, so survivors are not sent to a `PLAYER_START`-only NavArea.
 - While Nav validation is pending, return `Plugin_Handled` and wait without teleporting to an undetermined target; once the target is known, the next callback performs the teleport.
 - When the start is invalid, or the engine confirms survivors have left the safe area, `LiftOldPhaseRestrictions()` is called immediately: `calm_time` no longer restricts `go_away_from_keyboard`, `jointeam`, `sm_join*`, etc.; the returning-player phase itself continues until all players finish or `check_time` ends it.
@@ -170,6 +169,7 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 - Maps without `info_survivor_position`: fall back to `info_player_start`; if neither exists, keep the current position in ROAMING;
 - Safe-area validation and teleport (v1.0.19): on a normal map, expect one `[SafeArea] Nav check: whole-map PLAYER_START+CHECKPOINT initial safe area scan result=1` or `start valid (...)`; leaving should log `left the safe area → teleported back to NavArea start (PLAYER_START+CHECKPOINT preferred)` once, without repeated teleport spam;
 - Bad start / missing Nav natives / timeout: no `warp_to_start_area` teleport; the corresponding `MarkStartAreaUnsafe` message should appear and returning-player restrictions should be lifted immediately;
+- Map change / delayed spawn: if no living survivor exists for more than 3 seconds after map start, no `Nav check timeout: no living survivor found after map start` message should appear; validation stays pending and succeeds once Bots/players spawn in a `SPAWN_CHECKPOINT` start area;
 - `All_round_old_process_calm_time=45` scenario: when returning players are still unfinished but survivors have left the safe area or the start is invalid, `go_away_from_keyboard`, `jointeam` and `sm_join*` should become usable immediately instead of waiting for 45/120 seconds;
 - Mixed spawn points: after the engine fires the leave callback, survivors outside the safe area are teleported to the validated CHECKPOINT start area; if no target is usable, restrictions are lifted immediately;
 - Chapter-end idlers: a returning player recorded as an idler (bound to a Bot) should automatically return to idle after the engine restores them to the survivor team;
@@ -181,7 +181,7 @@ Compile dependency: SourceMod's own includes, Left4DHooks' `left4dhooks.inc` / `
 
 ## Notes
 
-- Compiling only requires `left4dhooks`; `BlockAutoIdle_AllowOnce` is an optional native, so `All_round_block_auto_idle` is not required to exist at runtime.
+- Compiling only requires `left4dhooks`; the legacy optional `BlockAutoIdle_AllowOnce` native dependency has been removed.
 
 ## Translations
 
@@ -197,6 +197,8 @@ This plugin provides team assignment, player count limits, AFK management, and e
 
 ## Version History (Excerpt)
 
+- **1.0.24**: fixed the premature "Nav check timeout: no living survivor found after map start" on map changes where no living survivor exists for more than 3 seconds. The start-area Nav check now stays pending until the first living survivor/Bot appears and starts its bounded 3-second wait only from that point (matching `xiaolinRM_aifortify`), instead of timing out from map start and lifting returning-player restrictions while the map is still loading / before spawns complete.
+- **1.0.23**: removed the legacy optional `BlockAutoIdle_AllowOnce` native dependency (declaration, optional mark, runtime check and call); plugin-initiated idle now uses the direct `L4D_GoAwayFromKeyboard` path or the command fallback only. If you still run an older Block-Auto-Idle release that intercepts direct GoAway calls, update or disable it before upgrading, otherwise plugin-initiated idle may be blocked.
 - **1.0.22**: removed the locking of the stock `director_afk_timeout`: it no longer calls FindConVar / hooks / reads or writes / strips `FCVAR_NOTIFY` / forces 0 / restores on unload; `All_round_director_afk_timeout` only controls this plugin's `Timer_AfkCheck`; whether the stock logic runs and its threshold are fully controlled by the server/game, and if both are enabled they each run on their own;
 - **1.0.21**: fixed local-server `OnSavingEntities` empty-`coop` downgrading a chapter end into a map change: retain the chapter-end flag when `info_changelevel` is valid and fall back to `unify` at the `changelevel` stage; added SteamID `validate=false` fallback filtering `PENDING/LAN/BOT`; use cached identifiers when a connected client is briefly not in game; added `[Auth]`/`[Disconnect]`/`[Unify]` capture diagnostics;
 - **1.0.20**: returning-player persistence-file cleanup now runs unconditionally on every plugin load (`OnPluginStart`, including late loads/hot reloads); removed the `late=false`-only restriction and updated related logs/comments; normal chapter/map transitions still read and delete the file in `OnMapStart`;

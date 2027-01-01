@@ -18,7 +18,7 @@ public Plugin myinfo =
     name        = "生还者闲置管理",
     author      = "小燐RM,修改：Easy",
     description = "使用 cvar 切换强制闲置和禁用闲置；闲置状态下双击右键切换自由视角",
-    version     = "1.0",
+    version     = "1.1",
     url         = "https://xiaolinRM.com"
 };
 
@@ -28,7 +28,7 @@ public Plugin myinfo =
 ConVar g_cGoAway;    // All_round_go_away 控制是否启用强制闲置
 ConVar g_cInterval;  // All_round_goafk_interval 闲置/接管延迟
 
-int    g_iGoAway;               // 缓存值（0=仅阻止, 1=完整功能）
+int    g_iGoAway;               // 缓存值（-1=完全交给原版，0=仅阻止, 1=完整功能）
 float  g_fIntervalTime;         // 闲置/取消闲置的延迟间隔（秒），不再区分角色组
 
 float  g_fOperationTime[MaxPlayers];    // 每个玩家下次可执行操作的时间戳
@@ -62,7 +62,7 @@ public void OnPluginStart()
     g_cInterval = CreateConVar("All_round_goafk_interval", "0.1", "=== 玩家闲置/接管的延迟间隔（防止有人恶意循环闲置接管，延迟期间支持预输入） === ", _, true, 0.0);
     g_cInterval.AddChangeHook(OnConVarChanged);
     g_fIntervalTime = g_cInterval.FloatValue;
-    g_cGoAway           = CreateConVar("All_round_go_away", "1", "=== 玩家输入go_away_from_keyboard时执行的操作（0：无操作（禁用闲置） | 1：强制闲置） === ", _, true, 0.0, true, 1.0);
+    g_cGoAway           = CreateConVar("All_round_go_away", "1", "=== 玩家输入go_away_from_keyboard时执行的操作（-1：使用原版引擎闲置，插件不处理 | 0：无操作（禁用闲置） | 1：强制闲置） === ", _, true, -1.0, true, 1.0);
     g_cGoAway.AddChangeHook(OnConVarChanged);
     g_iGoAway       = g_cGoAway.IntValue;
     // 自由视角切换开关（原 l4d2_observer_mode 功能）
@@ -124,8 +124,8 @@ public Action OnPlayerRunCmd(int client)
     {
         case 1:
         {
-            // 如果强制闲置功能已关闭，取消待执行的闲置操作
-            if (g_iGoAway == 0)
+            // 如果强制闲置功能已关闭（-1 原版处理 / 0 仅阻止），取消待执行的闲置操作
+            if (g_iGoAway <= 0)
                 g_iOperationType[client] = 0;
             else if (GetClientTeam(client) != 2 || !IsPlayerAlive(client))
                 g_iOperationType[client] = 0;
@@ -185,6 +185,10 @@ bool IsClientInCutscene(int client)
 // ==============================================================================
 public Action CommandListener_GoAwayFromKeyboard(int client, const char[] cmd, int arg)
 {
+    // -1：使用原版引擎手动闲置，插件完全不处理此命令（不做动画/禁用/冷却/写计时器处理）。
+    if (g_iGoAway == -1)
+        return Plugin_Continue;
+
     if (!client || !IsClientInGame(client) || IsFakeClient(client)) return Plugin_Continue;
     if (GetClientTeam(client) != 2 || !IsPlayerAlive(client)) return Plugin_Continue;
 

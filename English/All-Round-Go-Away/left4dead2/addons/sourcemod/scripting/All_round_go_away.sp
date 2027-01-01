@@ -18,7 +18,7 @@ public Plugin myinfo =
     name        = "Survivor Idle Manager",
     author      = "XiaolinRM, modified by Easy",
     description = "Toggle forced and disabled idle via cvars; double-tap right-click while idle to toggle free look",
-    version     = "1.0",
+    version     = "1.1",
     url         = "https://xiaolinRM.com"
 };
 
@@ -28,7 +28,7 @@ public Plugin myinfo =
 ConVar g_cGoAway;    // All_round_go_away controls whether forced idle is enabled
 ConVar g_cInterval;  // All_round_goafk_interval idle/takeover delay
 
-int    g_iGoAway;               // Cached value (0 = block only, 1 = full functionality)
+int    g_iGoAway;               // Cached value (-1 = stock engine handling, 0 = block only, 1 = full functionality)
 float  g_fIntervalTime;         // Delay interval for idle/un-idle in seconds; survivor sets are no longer distinguished
 
 float  g_fOperationTime[MaxPlayers];    // Timestamp when each player may next perform an operation
@@ -62,7 +62,7 @@ public void OnPluginStart()
     g_cInterval = CreateConVar("All_round_goafk_interval", "0.1", "=== Player idle/takeover delay interval (prevents malicious idle/takeover loops; buffered input is supported during the delay) === ", _, true, 0.0);
     g_cInterval.AddChangeHook(OnConVarChanged);
     g_fIntervalTime = g_cInterval.FloatValue;
-    g_cGoAway           = CreateConVar("All_round_go_away", "1", "=== Action performed when a player enters go_away_from_keyboard (0: no action (idle disabled) | 1: force idle) === ", _, true, 0.0, true, 1.0);
+    g_cGoAway           = CreateConVar("All_round_go_away", "1", "=== Action performed when a player enters go_away_from_keyboard (-1: use stock engine idle, plugin does not handle | 0: no action (idle disabled) | 1: force idle) === ", _, true, -1.0, true, 1.0);
     g_cGoAway.AddChangeHook(OnConVarChanged);
     g_iGoAway       = g_cGoAway.IntValue;
     // Free look toggle switch (formerly the l4d2_observer_mode feature)
@@ -124,8 +124,8 @@ public Action OnPlayerRunCmd(int client)
     {
         case 1:
         {
-            // If forced idle is disabled, cancel the pending idle operation
-            if (g_iGoAway == 0)
+            // If forced idle is disabled (-1 stock handling, 0 block only), cancel the pending idle operation
+            if (g_iGoAway <= 0)
                 g_iOperationType[client] = 0;
             else if (GetClientTeam(client) != 2 || !IsPlayerAlive(client))
                 g_iOperationType[client] = 0;
@@ -185,6 +185,11 @@ bool IsClientInCutscene(int client)
 // ==============================================================================
 public Action CommandListener_GoAwayFromKeyboard(int client, const char[] cmd, int arg)
 {
+    // -1: use the stock engine manual idle; the plugin does not handle this command at all
+    // (no cutscene/disable/cooldown/timer handling).
+    if (g_iGoAway == -1)
+        return Plugin_Continue;
+
     if (!client || !IsClientInGame(client) || IsFakeClient(client)) return Plugin_Continue;
     if (GetClientTeam(client) != 2 || !IsPlayerAlive(client)) return Plugin_Continue;
 

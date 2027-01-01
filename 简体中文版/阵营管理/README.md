@@ -13,7 +13,7 @@
 
 插件文件：`All_round_team_manager.smx`　源码：`All_round_team_manager.sp`　gamedata：`All_round_team_manager.txt`
 
-当前版本：**1.0.22**
+当前版本：**1.0.24**
 
 ## 支持环境
 
@@ -27,11 +27,10 @@
 | 插件 | 作用 | 是否必须 |
 |---|---|---|
 | `left4dhooks` | `L4D_*` native 与 `L4D2_OnSavingEntities` 转发 | 必须 |
-| `All_round_block_auto_idle` | `BlockAutoIdle_AllowOnce` 放行接口；未安装时自动跳过 | 可选 |
 
 ## 加载顺序
 
-先加载 `left4dhooks`，再加载本插件；`All_round_block_auto_idle` 可选，未安装不影响本插件加载。
+先加载 `left4dhooks`，再加载本插件；不再需要 Block Auto Idle native。
 
 ## 安装
 
@@ -67,7 +66,7 @@
 - 引擎 `SurvivorsInSafeArea` 只看存活生还者的 `LastKnownArea` 是否带 `SPAWN_CHECKPOINT`；`SPAWN_PLAYER_START` 只标识“回合出生点”，单独存在不算安全区。插件直接按同一份 Nav 属性校验起点：
   1. Nav 就绪后一次性扫描全图，优先缓存同时带 `PLAYER_START + CHECKPOINT` 的初始安全区作为传送目标；
   2. 地图没有该组合时，用存活生还者出生时确认过的 `SPAWN_CHECKPOINT` 起点区作为目标；
-  3. 起点无效、缺少 Nav 原生或等待超过 3 秒 → 直接判定无法作为安全区拦截，立即解除全部老玩家限制并放行。
+  3. 地图启动后尚无存活生还者时保持未判定，不按地图启动时间超时；首次出现存活生还者（玩家/Bot）后再等待最多 3 秒完成 Nav 校验。起点无效、缺少 Nav 原生或超时 → 直接判定无法作为安全区拦截，立即解除全部老玩家限制并放行。
 - 生还者试图离开安全区时，直接 `TeleportEntity` 到已缓存 NavArea 的中心（Z +18，速度清零），返回 `Plugin_Handled`；不再调用 `warp_to_start_area`，不会传到只有 `PLAYER_START` 的 NavArea。
 - Nav 判定尚未完成时只返回 `Plugin_Handled` 等待，不传送到未确定目标；目标确定后下一次回调再传送。
 - 判定起点无效，或引擎确认生还者已离开安全区时，立即调用 `LiftOldPhaseRestrictions()`：`calm_time` 不再限制 `go_away_from_keyboard`、`jointeam`、`sm_join*` 等操作；老玩家阶段本身继续等待/恢复，直到全部完成或 `check_time`。
@@ -168,6 +167,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 - 无 `info_survivor_position` 的地图：应回退 `info_player_start`；两者都没有时保持当前位置 ROAMING；
 - 安全区判定与传送（v1.0.19）：正常地图应出现一次 `[SafeArea] Nav 校验：全图 PLAYER_START+CHECKPOINT 初始安全区扫描结果=1` 或 `起点有效（...）`；离开安全区时应只出现 `已传送回 NavArea 起点（PLAYER_START+CHECKPOINT 优先）`，不会反复刷传送日志；
 - 坏起点 / 缺 Nav 原生 / 等待超时：不应有 `warp_to_start_area` 传送；应出现 `MarkStartAreaUnsafe` 对应提示并立即解除老玩家限制；
+- 换图/出生延迟：地图启动后超过 3 秒仍无存活生还者时，不应出现 `Nav 校验超时：地图启动后未发现存活生还者`；校验应保持等待，待 Bot/玩家在 `SPAWN_CHECKPOINT` 起点区出生后再判定有效；
 - `All_round_old_process_calm_time=45` 场景：老玩家尚未完成但生还者已离开安全区或起点无效时，`go_away_from_keyboard`、`jointeam`、`sm_join*` 应立即可用，不再等到 45/120 秒；
 - 混合出生点：引擎触发离开回调后，安全区外生还者被传送回已校验的 CHECKPOINT 起点区；目标不可用时直接解禁；
 - 过关闲置者：上一关为闲置者（绑定 Bot）的老玩家，下一关引擎恢复生还者后应自动回到闲置者；
@@ -179,7 +179,7 @@ spcomp64.exe left4dead2/addons/sourcemod/scripting/All_round_team_manager.sp -i 
 
 ## 备注
 
-- 编译只需要 `left4dhooks`；`BlockAutoIdle_AllowOnce` 是 optional native，运行时不要求 `All_round_block_auto_idle` 存在。
+- 编译只需要 `left4dhooks`；旧版可选的 `BlockAutoIdle_AllowOnce` native 依赖已移除。
 
 ## 翻译
 
@@ -195,6 +195,8 @@ AFK 倒计时和踢出原因也使用此翻译文件；时间单位按客户端�
 
 ## 版本记录（节选）
 
+- **1.0.24**：修复换图后超过 3 秒仍无存活生还者时误报 `Nav 校验超时：地图启动后未发现存活生还者` 的问题。起点 Nav 校验现在会保持未判定，等首个存活生还者/Bot 出现后才开始最多 3 秒的等待（与 `xiaolinRM_aifortify` 一致），不再因地图加载/出生延迟从地图启动时间起算超时并提前解除老玩家限制。
+- **1.0.23**：移除旧版可选的 `BlockAutoIdle_AllowOnce` native 依赖（声明、optional 标记、运行时检查与调用）；插件主动闲置只走直接 `L4D_GoAwayFromKeyboard` 或命令回退路径。若仍运行会拦截直接 GoAway 的旧版 Block-Auto-Idle，请先更新或停用，否则插件主动闲置可能被其拦截。
 - **1.0.22**：移除对原版 `director_afk_timeout` 的锁定：不再 FindConVar / Hook / 读写 / 剥离 `FCVAR_NOTIFY` / 强制归零 / 卸载还原；`All_round_director_afk_timeout` 仅控制本插件 `Timer_AfkCheck`；原版是否启用及阈值完全交由服务器/游戏配置，两者同时启用时各自生效；
 - **1.0.21**：修复本地服务器 `OnSavingEntities` 时 `coop` 为空把过关场景降级为换图的问题：`info_changelevel` 有效时保留过关标记，`changelevel` 阶段用 `unify` 兜底记录；SteamID 增加 `validate=false` 兜底并过滤 `PENDING/LAN/BOT`；连接中但瞬时不在游戏内时使用缓存标识符；新增 `[Auth]`/`[断开]`/`[Unify]` 抓取诊断日志；
 - **1.0.20**：老玩家持久化文件清理改为在每次插件装载（`OnPluginStart`，含延迟加载/热重载）时无条件执行；移除仅 `late=false` 才清理的限制，并同步更新日志与相关注释；正常过关/换图仍由 `OnMapStart` 读取并删除文件；

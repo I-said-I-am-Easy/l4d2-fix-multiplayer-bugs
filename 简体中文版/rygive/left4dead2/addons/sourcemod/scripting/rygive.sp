@@ -4,16 +4,13 @@
 #include <colors>
 #include <left4dhooks>
 #include <l4d2_survivor_teleport_origin>
-// 可选依赖：[L4D2] Block Auto Idle 的放行接口。
-// 不在源码中 include 它的 .inc，避免编译期硬依赖。
-native void BlockAutoIdle_AllowOnce(int client);
 
 ConVar g_hDebug;
 
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "多功能物品菜单"
-#define PLUGIN_VERSION     "1.2.9"
+#define PLUGIN_VERSION     "1.2.10"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -172,8 +169,6 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
     g_bLateLoad = late;
 
-    // [L4D2] Block Auto Idle 是可选依赖：未安装时本插件照常加载。
-    MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
     return APLRes_Success;
 }
 
@@ -2060,14 +2055,6 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                         {
                             if (team == 2)
                             {
-                                // 通知 [L4D2] Block Auto Idle 放行这次"插件主动闲置"。
-                                //   本插件会在 CTerrorPlayer::GoAwayFromKeyboard 入口拦截所有
-                                //   非玩家主动的闲置，所以必须先申请放行，否则下面
-                                //   L4D_GoAwayFromKeyboard 触发的闲置会被它拦掉，玩家无法进入闲置。
-                                //   未安装该插件时 native 不存在，GetFeatureStatus 会返回不可用，直接跳过。
-                                if (GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce") == FeatureStatus_Available)
-                                    BlockAutoIdle_AllowOnce(target);
-
                                 // 直接同步执行引擎闲置（CTerrorPlayer::GoAwayFromKeyboard）：
                                 //   目标立即切换到旁观者，并把自己原来的生还者角色交给 AI Bot、
                                 //   设置 humanSpectator 关联；这样本次回调末尾立即刷新菜单时，

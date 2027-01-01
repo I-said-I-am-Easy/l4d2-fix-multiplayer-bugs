@@ -5,13 +5,8 @@
 		"Functions"
 		{
 			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this)
-			 *
-			 * The only entry point that turns a player into an idle player. Disassembly confirms (2243):
-			 *   Its only E8 caller is CTerrorPlayer::PreThink @0x009c7ed2
-			 *   Internally the function calls SurvivorBot::SetHumanSpectator() to complete the idle transition
-			 *
-			 * Superceding at the entry point blocks every engine-initiated idle,
-			 * while a manual go_away_from_keyboard from the player is preserved through a one-shot credit.
+			 * Final entry point for auto-idle and manual idle; this plugin only blocks when the timer has expired,
+			 * and clears the timer.
 			 */
 			"DD::CTerrorPlayer::GoAwayFromKeyboard"
 			{
@@ -20,17 +15,67 @@
 				"return"	"void"
 				"this"		"entity"
 			}
+
+			/* CTerrorPlayer::IsAwayFromKeyboard(void) const
+			 * Engine PreThink's AFK check entry point; this plugin blocks auto AFK idle here:
+			 *   - with a manual command credit -> return true;
+			 *   - all other living human survivors -> return false.
+			 */
+			"DD::CTerrorPlayer::IsAwayFromKeyboard"
+			{
+				"signature"	"CTerrorPlayer::IsAwayFromKeyboard"
+				"callconv"	"thiscall"
+				"return"	"bool"
+				"this"		"entity"
+			}
+
+			/* CTerrorPlayer::Input_GoAwayFromKeyboard(void)
+			 * Engine manual idle entry point (the go_away_from_keyboard command ultimately enters here).
+			 * The engine only calls it when the command has not been intercepted by another plugin, so granting
+			 * a manual credit here will not bypass All_round_go_away's transition/disable/cooldown protections
+			 * or other command-intercepting plugins.
+			 */
+			"DD::CTerrorPlayer::Input_GoAwayFromKeyboard"
+			{
+				"signature"	"CTerrorPlayer::Input_GoAwayFromKeyboard"
+				"callconv"	"thiscall"
+				"return"	"void"
+				"this"		"entity"
+			}
 		}
 
 		"Signatures"
 		{
-			/* CTerrorPlayer::GoAwayFromKeyboard(CTerrorPlayer *__hidden this) */
+			/* The same GoAwayFromKeyboard signature as All_round_block_auto_idle;
+			 * the Windows wildcard signature has been verified to uniquely match both 2243 and 2155 server.dll.
+			 */
 			"CTerrorPlayer::GoAwayFromKeyboard"
 			{
 				"library"	"server"
 				"linux"		"@_ZN13CTerrorPlayer18GoAwayFromKeyboardEv"
 				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x53\x56\x57\x8B\x2A\x8B\x2A\x8B\x90\x2A\x2A\x2A\x2A\x8B"
-				/* ? ? ? ? ? ? 53 56 57 8B ? 8B ? 8B 90 ? ? ? ? 8B */
+			}
+
+			/* IsAwayFromKeyboard: Linux uses a symbol;
+			 * the Windows 120-byte wildcard signature has been verified to uniquely match once each in 2243 and 2155 server.dll
+			 * (wildcards cover absolute addresses, relative calls, vtable offsets, and the m_flLastMovement field offset).
+			 */
+			"CTerrorPlayer::IsAwayFromKeyboard"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK13CTerrorPlayer18IsAwayFromKeyboardEv"
+				"windows"	"\x55\x8B\xEC\x51\xA1\x2A\x2A\x2A\x2A\xF3\x0F\x10\x40\x2C\x0F\x2E\x05\x2A\x2A\x2A\x2A\x9F\x56\x8B\xF1\xF3\x0F\x11\x45\xFC\xF6\xC4\x44\x7B\x56\x8B\x16\x8B\x82\x2A\x2A\x00\x00\xFF\xD0\x84\xC0\x75\x48\x8B\xCE\xE8\x2A\x2A\x2A\x2A\xF3\x0F\x10\x45\xFC\x83\xF8\x01\x75\x08\xF3\x0F\x5C\x05\x2A\x2A\x2A\x2A\xF3\x0F\x10\x8E\x2A\x2A\x2A\x2A\x8B\x0D\x2A\x2A\x2A\x2A\xF3\x0F\x58\xC8\xF3\x0F\x10\x41\x0C\x0F\x2F\xC1\x76\x13\x8B\x15\x2A\x2A\x2A\x2A\x83\x7A\x30\x00\x75\x07\xB0\x01\x5E\x8B\xE5\x5D"
+			}
+
+			/* Input_GoAwayFromKeyboard: Linux uses a symbol;
+			 * the Windows 97-byte wildcard signature has been verified to uniquely match once each in 2243 and 2155 server.dll
+			 * (wildcards cover absolute addresses, relative calls, and the m_flLastMovement field offset).
+			 */
+			"CTerrorPlayer::Input_GoAwayFromKeyboard"
+			{
+				"library"	"server"
+				"linux"		"@_ZN13CTerrorPlayer24Input_GoAwayFromKeyboardEv"
+				"windows"	"\x57\x8B\xF9\xE8\x2A\x2A\x2A\x2A\x84\xC0\x75\x53\x56\x6A\x00\x6A\x02\xE8\x2A\x2A\x2A\x2A\x6A\x00\x6A\x03\x8B\xF0\xE8\x2A\x2A\x2A\x2A\x83\xC4\x10\x83\xFE\x01\x5E\x75\x10\x85\xC0\x75\x0C\x8B\xCF\xE8\x2A\x2A\x2A\x2A\x83\xF8\x02\x74\x25\xA1\x2A\x2A\x2A\x2A\x8B\x0D\x2A\x2A\x2A\x2A\xF3\x0F\x10\x40\x0C\xF3\x0F\x5C\x41\x2C\xF3\x0F\x5C\x05\x2A\x2A\x2A\x2A\xF3\x0F\x11\x87\x2A\x2A\x2A\x2A\x5F\xC3"
 			}
 		}
 	}

@@ -6,8 +6,9 @@
 
 - Plugin: `All_round_go_away.smx`
 - Source: `All_round_go_away.sp`
-- Version: `1.0`
+- Version: `1.1`
 - Author: XiaolinRM; Modification: Easy
+- Unified-format cfg: `left4dead2/cfg/sourcemod/All_round_go_away.cfg`
 
 ## Supported Environment
 
@@ -29,10 +30,14 @@ left4dead2/addons/sourcemod/plugins/All_round_go_away.smx
 
 | cvar | Default | Description |
 |---|---|---|
-| `All_round_go_away` | `1` | Action to perform when a player enters `go_away_from_keyboard` (0: no action / disable idle; 1: force idle) |
+| `All_round_go_away` | `1` | Action to perform when a player enters `go_away_from_keyboard` (`-1`: use stock engine idle and let the plugin skip the command; `0`: no action / disable idle; `1`: force idle) |
 | `All_round_goafk_interval` | `0.1` | Delay interval for player idle/takeover, preventing malicious idle-takeover loops |
 | `All_round_go_away_observer_mode` | `1` | Whether to allow double-tapping the right mouse button to switch to free look while idling (0: no; 1: yes) |
 | `All_round_coop_join3_disable` | `0` | Whether to disable `jointeam 3` in campaign mode (0: no; 1: yes) |
+
+When `All_round_go_away` is `-1`, the plugin does not handle player-initiated idle at all: the command is passed straight to the stock engine behavior (no cutscene block, no forced-idle delay/timer rewrite, no disable option).
+
+The unified-format cfg keeps all cvars commented out by default; uncomment or set the values you need in the server config.
 
 ## Compiling
 

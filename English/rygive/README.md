@@ -2,12 +2,13 @@
 
 Admin give/item menu plugin for Left 4 Dead 2 servers.
 
-- Version: `1.2.9`
+- Version: `1.2.10`
 - Author: sorallll
 - Source: `rygive.sp` · Compiled: `rygive.smx`
 
 ## Key improvements
 
+- **Removed legacy Block Auto Idle native dependency**: removed the optional `BlockAutoIdle_AllowOnce` native declaration, optional mark and call; Team Control → Idle now calls `L4D_GoAwayFromKeyboard` directly. If you still run an older Block-Auto-Idle release that intercepts direct GoAway calls, update or disable it, otherwise plugin-initiated idle may be blocked.
 - **Chainsaw moved into the melee list**: The chainsaw uses the primary weapon slot and is absent from the engine's `meleeweapons` table; it is now added to the melee menu with a localized name so it can be given directly.
 - **Hanging-survivor teleport landing**: Admin teleports and post-respawn teleports targeting a survivor hanging from a ledge prefer `m_hangStandPos` (the stand position after being pulled up), avoiding a drop into the air behind the hanging body. Normal targets land 10 units behind their eye direction; if `m_hangStandPos` is invalid, the plugin falls back to the target's current position.
 - **Ammo item fills reserve ammo directly**: Items → Ammo fills the primary weapon's clip + reserve to the engine's ammo-pile cap, reading the per-weapon `MaxCarry` at runtime, so per-weapon caps and infinite-ammo settings are respected.
@@ -25,7 +26,6 @@ Merge this directory's `left4dead2` folder into the server root (includes `plugi
 |---|---|
 | Left 4 Dead 2 + MetaMod:Source 1.11+ + SourceMod 1.11+ (1.12 recommended) | Runtime (Windows / Linux dedicated server) |
 | Left4DHooks | Required |
-| `All_round_block_auto_idle` | Optional; used for the one-shot idle allowance, skipped automatically when missing |
 | WeaponHandling | Optional; enables the Weapon Handling menu |
 
 ## Commands and cvars

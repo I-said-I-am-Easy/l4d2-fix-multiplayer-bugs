@@ -4,16 +4,13 @@
 #include <colors>
 #include <left4dhooks>
 #include <l4d2_survivor_teleport_origin>
-// Optional dependency: the allow-once interface of [L4D2] Block Auto Idle.
-// Its .inc is not included in the source to avoid a hard compile-time dependency.
-native void BlockAutoIdle_AllowOnce(int client);
 
 ConVar g_hDebug;
 
 #define PLUGIN_NAME        "rygive"
 #define PLUGIN_AUTHOR      "sorallll"
 #define PLUGIN_DESCRIPTION "Multi-purpose item menu"
-#define PLUGIN_VERSION     "1.2.9"
+#define PLUGIN_VERSION     "1.2.10"
 #define PLUGIN_URL         ""
 
 #define GAMEDATA           "rygive"
@@ -172,8 +169,6 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 {
     g_bLateLoad = late;
 
-    // [L4D2] Block Auto Idle is an optional dependency: this plugin loads normally when it is not installed.
-    MarkNativeAsOptional("BlockAutoIdle_AllowOnce");
     return APLRes_Success;
 }
 
@@ -2061,13 +2056,6 @@ int SwitchPlayerTeam_MenuHandler(Menu menu, MenuAction action, int client, int p
                         {
                             if (team == 2)
                             {
-                                // Notify [L4D2] Block Auto Idle to allow this plugin-initiated idle once.
-                                //   It intercepts all non-player-initiated idle at the CTerrorPlayer::GoAwayFromKeyboard
-                                //   entry, so request one-time approval before calling the engine idle function below.
-                                //   When that plugin is not installed the native does not exist and GetFeatureStatus returns unavailable, so just skip it.
-                                if (GetFeatureStatus(FeatureType_Native, "BlockAutoIdle_AllowOnce") == FeatureStatus_Available)
-                                    BlockAutoIdle_AllowOnce(target);
-
                                 // Call the engine idle function synchronously:
                                 //   the target switches to spectator immediately, and their survivor character is handed to
                                 //   an AI survivor bot with the human-spectator relation set. The immediate menu refresh below

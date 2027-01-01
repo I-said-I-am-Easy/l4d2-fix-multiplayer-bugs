@@ -4,8 +4,9 @@
 
 - 插件：`All_round_go_away.smx`
 - 源码：`All_round_go_away.sp`
-- 版本：`1.0`
+- 版本：`1.1`
 - 作者：小燐RM；修改：Easy
+- 统一格式 cfg：`left4dead2/cfg/sourcemod/All_round_go_away.cfg`
 
 ## 支持环境
 
@@ -27,10 +28,14 @@ left4dead2/addons/sourcemod/plugins/All_round_go_away.smx
 
 | cvar | 默认值 | 说明 |
 |---|---|---|
-| `All_round_go_away` | `1` | 玩家输入 `go_away_from_keyboard` 时执行的操作（0：无操作/禁用闲置；1：强制闲置） |
+| `All_round_go_away` | `1` | 玩家输入 `go_away_from_keyboard` 时执行的操作（`-1`：使用原版引擎闲置，插件不处理该命令；`0`：无操作/禁用闲置；`1`：强制闲置） |
 | `All_round_goafk_interval` | `0.1` | 玩家闲置/接管的延迟间隔，防止恶意循环闲置接管 |
 | `All_round_go_away_observer_mode` | `1` | 闲置状态下是否允许双击右键切换自由视角（0：否；1：是） |
 | `All_round_coop_join3_disable` | `0` | 是否在战役模式禁用 `jointeam 3`（0：否；1：是） |
+
+当 `All_round_go_away` 为 `-1` 时，插件完全不处理玩家手动闲置：命令直接交给原版引擎行为（不做动画拦截、不做强制闲置延迟/计时器写入，也不禁用闲置）。
+
+统一格式 cfg 中的 cvar 默认全部注释掉，需要覆盖默认值时取消注释或直接在服务器配置中设置。
 
 ## 编译
 
